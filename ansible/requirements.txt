@@ -1,0 +1,6 @@
+# The controller's virtualenv (~/homelab/.venv). homelab-restore installs this file, so
+# a rebuilt controller gets the same tools. Upgrade deliberately, then run the gates.
+ansible==15.0.0
+ansible-core==2.22.0
+ansible-lint==26.11.1
+yamllint==1.38.0

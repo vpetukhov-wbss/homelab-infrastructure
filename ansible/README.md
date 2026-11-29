@@ -42,7 +42,7 @@ instead of trusting names.
 
 | Playbook | Hosts | Roles | Notes |
 |---|---|---|---|
-| `base.yml` | node2 and node4; node1–4; node4 | `docker`; `base_packages`, `host_hardening`; `wifi_power_save`, `lxd_disabled` | Docker was preinstalled on node1 and node3. On node4 the account stays out of the `docker` group |
+| `base.yml` | node2 and node4; node1–4; node4 | `docker`; `base_packages`, `host_hardening`, `lxd_disabled`; `wifi_power_save` | Docker was preinstalled on node1 and node3. On node4 the account stays out of the `docker` group |
 | `overlay.yml` | node1–4 | `wireguard` | One play, so every peer's key is known before templating; `--limit` does not work. Reloads `wg1`, never restarts it |
 | `security.yml` | node1–4 | `firewall`, `ssh_hardening` | Asserts the live rules, the overlay guard and `sshd -T`. On node4 follow [the runbook](../docs/runbooks/firewall-with-rollback.md) |
 | `fail2ban.yml` | node1–4 | `fail2ban` | Includes the laptop: its SSH is forwarded from the Internet |
@@ -56,8 +56,9 @@ instead of trusting names.
 | `sftp-mirror.yml` | node3; node1 | `node_exports`; `sftp_mirror` | Sync account and exports first, then the mirror (needs `edge.yml`) |
 | `backup.yml` | node1 | `backup` | Runs after every service: it snapshots what they created |
 | `mongodb.yml` | node4 | `mongodb` | Written, not deployed and not in `site.yml` yet (roadmap M5) |
-| `controller.yml` | node4 | `persistent_session` | User-level, needs no become password |
-| `restore-drill.yml` | node4 | `restore_drill` | Not in `site.yml`: deploys nothing. About monthly |
+| `controller.yml` | node4 | `persistent_session`, `restore_drill_schedule` | User-level, needs no become password |
+| `restore-drill.yml` | node4 | `restore_drill` | Not in `site.yml`: deploys nothing. Monthly, by a timer on node4 |
+| `recovery-bundle.yml` | node4 | tasks in the play | Not in `site.yml`. The controller's encrypted bundle, `/etc/wireguard` included |
 
 On a machine built from scratch, this order matters. node3's exports snapshot Gitea and
 the app host's SQLite, and the backup pulls those exports.
@@ -85,16 +86,19 @@ the app host's SQLite, and the backup pulls those exports.
 | `gitea` | Gitea + act_runner. Jobs run without the Docker socket and with CPU/RAM/PID caps |
 | `backup` | See [`backup`](#backup) below |
 | `wifi_power_save` | On node4: Wi-Fi power saving off, bound to the interface. Asserts the live setting |
-| `lxd_disabled` | On node4: empties the `lxd` group and masks the LXD installer's socket. Asserts both |
+| `lxd_disabled` | On every node: empties the `lxd` group, masks the installer socket, disables the LXD snap (never one with instances). Asserts all |
+| `restore_drill_schedule` | On node4: the monthly user timer that runs `restore-drill.yml` |
 | `restore_drill` | Restores the newest archive into throwaway containers without a network, in a RAM mount, and checks every part ([runbook](../docs/runbooks/backup-restore.md)) |
 | `persistent_session` | On node4: every interactive SSH login attaches to the tmux session `main`, which outlives the connection. Asserts that logind does not kill it |
 
 ### `host_hardening`
 
 - smartd;
-- a hardware watchdog (iTCO, falling back to softdog), fed by systemd;
+- a hardware watchdog (iTCO, falling back to softdog), fed by systemd; the boot loader
+  names the driver that owns the device;
 - sysctls that panic on a lockup;
-- Docker daemon settings: log rotation and `live-restore`;
+- Docker daemon settings: log rotation and `live-restore`, keeping the data root and
+  image store dockerd runs on, and asserting that a restart keeps the store;
 - Docker starts after `wg1`.
 
 ### `firewall`
@@ -108,7 +112,8 @@ the app host's SQLite, and the backup pulls those exports.
 ### `backup`
 
 - runs nightly and writes an encrypted archive that it verifies itself;
-- discovers the PostgreSQL primary and Redis master at run time;
+- discovers the PostgreSQL primary and Redis master at run time, and dumps every database;
+- archives what it can when a part fails, and then fails the run;
 - copies the archive to node3.
 
 ## Conventions

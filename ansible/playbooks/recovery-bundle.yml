@@ -1,0 +1,51 @@
+---
+# Build the controller's encrypted recovery bundle with /etc/wireguard in it, so the
+# root-only keys cannot be forgotten. Not part of site.yml: it deploys nothing. Run it
+# after every meaningful change, from ansible/:
+#   ~/homelab/.venv/bin/ansible-playbook playbooks/recovery-bundle.yml
+# Then copy the files off this machine (docs/runbooks/controller-recovery.md).
+- name: Build the controller's recovery bundle
+  hosts: controller
+  gather_facts: true
+  tasks:
+    # In memory (tmpfs) and mode 0700: the tar holds private keys and must not reach disk.
+    - name: Make a private work directory in memory
+      ansible.builtin.tempfile:
+        state: directory
+        path: /dev/shm
+        prefix: homelab-recovery-
+      register: recovery_work
+
+    - name: Build the bundle
+      block:
+        # tar, not a module: homelab-restore unpacks exactly this layout.
+        - name: Tar /etc/wireguard, which only root can read  # noqa: command-instead-of-module
+          ansible.builtin.command:
+            cmd: tar -C /etc -cf {{ recovery_work.path }}/etc-wireguard.tar wireguard
+          changed_when: true
+          become: true
+
+        - name: Give the tar to the account that builds the bundle
+          ansible.builtin.file:
+            path: "{{ recovery_work.path }}/etc-wireguard.tar"
+            owner: "{{ ansible_facts.user_id }}"
+            mode: "0600"
+          become: true
+
+        - name: Build the bundle and prove that it decrypts
+          ansible.builtin.command:
+            cmd: >-
+              {{ playbook_dir }}/../../scripts/make-recovery-bundle.sh
+              --etc-wireguard-tar {{ recovery_work.path }}/etc-wireguard.tar
+          register: recovery_bundle
+          changed_when: true
+
+        - name: Report names and counts
+          ansible.builtin.debug:
+            var: recovery_bundle.stdout_lines
+      always:
+        - name: Remove the work directory
+          ansible.builtin.file:
+            path: "{{ recovery_work.path }}"
+            state: absent
+          become: true

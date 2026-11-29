@@ -43,7 +43,7 @@ Never more than one node at a time — two Sentinels down means no failover at a
 |---|---|---|---|
 | 1 | node1 | — | Edge (Caddy, Gitea UI, app), RabbitMQ, Vault (re-seals!) for ~1.5 min |
 | 2 | node3 | Fail Redis away if node3 is master | Read-only PostgreSQL standby, Gitea, app host |
-| 3 | node2 | Fail Redis away if node2 is master; **remove the Windows USB stick** | **No PostgreSQL writes** for ~1.5 min |
+| 3 | node2 | Fail Redis away if node2 is master; **remove the Windows USB stick**; its address is a DHCP lease, so reserve it on the router first | **No PostgreSQL writes** for ~1.5 min |
 
 ~~~bash
 cd ansible
@@ -59,11 +59,16 @@ ip route show type unreachable                     # 10.44.0.0/24 metric 4000
 cat /sys/class/watchdog/watchdog0/state            # active
 sudo wg show wg1 latest-handshakes                 # both peers recent
 sudo docker ps -a                                  # every container Up
+docker info | grep -E 'Storage Driver|driver-type' # as before the reboot
 systemctl --failed                                 # nothing
 ~~~
 
 Plus, for data nodes: PostgreSQL standby `streaming` (`select status from
-pg_stat_wal_receiver`), Redis role and link as above, Sentinel `ckquorum` OK.
+pg_stat_wal_receiver`), Redis role and link as above, Sentinel `ckquorum` OK. On node1
+`vault status` shows it sealed until the owner unseals it.
+
+If Docker comes up without containers, do not recreate them: see
+[node-restart](node-restart.md).
 
 ## If a node does not come back
 

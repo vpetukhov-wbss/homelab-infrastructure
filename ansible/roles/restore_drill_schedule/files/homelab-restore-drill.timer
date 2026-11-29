@@ -1,0 +1,12 @@
+# Managed by Ansible (homelab), roles/restore_drill_schedule
+[Unit]
+Description=Monthly homelab restore drill
+
+[Timer]
+# After the nightly backup, which starts at midnight UTC and takes minutes.
+OnCalendar=*-*-25 03:00:00 UTC
+RandomizedDelaySec=15min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

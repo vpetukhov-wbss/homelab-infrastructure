@@ -69,7 +69,7 @@ LAN via SSH. The laptop's unrelated legacy `wg0`
 ### Edge
 
 `node1-gateway` is the only machine that listens on a public port other than SSH.
-Caddy serves `:80` and `:443`. Everything else — databases, Vault, Sentinel, SFTP —
+Caddy serves `:80`; `:443` is published but nothing listens behind it until TLS (M6). Everything else — databases, Vault, Sentinel, SFTP —
 is overlay-only and is never reachable from the LAN, let alone the Internet. Binding to
 the overlay address is not enough on its own (Docker's DNAT bypasses ufw); the overlay
 guard in the `firewall` role is what makes it hold — see
@@ -82,11 +82,11 @@ reachable only over WireGuard.
 
 | Service | Node | Version | Listens on | State lives in | Backed up | Failover / runbook |
 |---|---|---|---|---|---|---|
-| Caddy (edge) | node1 | 2.11.9 | `0.0.0.0:80`, `:443` (LAN only — no router forward) | `caddy_data` volume | config in this repo | — |
-| Vault | node1 | 1.18.5 | overlay `:8200` (initialised; re-seals on restart) | Raft data dir | not yet — raft snapshot planned (M7) | [vault-init](../runbooks/vault-init.md) |
+| Caddy (edge) | node1 | 2.11.9 | `0.0.0.0:80` (LAN only — no router forward); `:443` published, nothing behind it | `caddy_data` volume | config in this repo | — |
+| Vault | node1 | 1.18.5 | overlay `:8200` (initialised; re-seals on restart; sealed since 2026-11-26) | Raft data dir | not yet — raft snapshot planned (M7) | [vault-init](../runbooks/vault-init.md) |
 | SFTP | node1 | atmoz/sftp (digest-pinned) | overlay `:2022` | `~/stacks/edge/sftp_data` | nightly tree + live mirror on node3 | promote the mirror (`chown 1001:1001`) |
 | RabbitMQ | node1 | 3.13.7 | overlay `:5672`, `:15672` (UI) | volume | definitions nightly (not messages) | — |
-| PostgreSQL primary | node2 | 16.16 | overlay `:5432` | volume | nightly `pg_dump` + globals | manual — [postgres-promotion](../runbooks/postgres-promotion.md) |
+| PostgreSQL primary | node2 | 16.16 | overlay `:5432` | volume | nightly `pg_dump` of every database + globals | manual — [postgres-promotion](../runbooks/postgres-promotion.md) |
 | PostgreSQL standby | node3 | 16.16 | overlay `:5432` | volume | — (a replica is not a backup) | promoted by hand |
 | Redis (master/replica) | node2, node3 | 7.4.12 | overlay `:6379` | data dir (AOF) | nightly RDB from the live master | automatic — [redis-failover](../runbooks/redis-failover-and-reboots.md) |
 | Redis Sentinel ×3 | node1–3 | 7.4.12 | overlay `:26379` | config dir (owned by Sentinel) | — | quorum 2 of 3 |
@@ -94,7 +94,7 @@ reachable only over WireGuard.
 | Gitea | node3 | 1.22.6 | overlay `:3000` (HTTP), `:2223` (SSH); `/git/` via Caddy | volume | nightly `gitea dump` | [backup-restore](../runbooks/backup-restore.md) |
 | act_runner | node3 | 0.6.1 | — | runner data dir | — (re-registers) | — |
 | SFTP mirror | node1 → node3 | lsyncd → rrsync | SSH over `wg1` | `/srv/homelab-sync/data/sftp-mirror` | — (it is a mirror) | — |
-| Backup job | node1 (+ copy on node3) | — | — | `~/backups` (21 kept), node3 30 days | — | [backup-restore](../runbooks/backup-restore.md) |
+| Backup job | node1 (+ copy on node3) | — | — | `~/backups` (21 complete), node3 30 days and always the newest 14 | monthly restore drill from node4 | [backup-restore](../runbooks/backup-restore.md) |
 
 Planned on node4 (not deployed): MongoDB 8, Vaultwarden, LocalStack, HomeLab Pulse —
 see the [roadmap](../roadmap.md).
@@ -186,13 +186,15 @@ Nightly, on a systemd timer, stored on **node1** — a third machine, so losing 
 data node does not take the backups with it — and **copied to node3's disk** after every
 run, so node1's single old HDD never holds the only copy.
 
-The job covers `pg_dump` of the PostgreSQL primary plus its roles (`pg_dumpall
---globals-only`), a Redis RDB snapshot, RabbitMQ definitions, the SFTP tree and node1's
+The job covers `pg_dump` of every database on the PostgreSQL primary plus its roles
+(`pg_dumpall --globals-only`), a Redis RDB snapshot, RabbitMQ definitions, the SFTP tree and node1's
 WireGuard configuration. node3 snapshots its own SQLite databases and Gitea (`gitea
 dump`) at 23:40 and the job pulls them through the rrsync-confined `homelab-sync`
 account. Archives are **AES-256 encrypted at rest**, because none of these disks are
-encrypted and the hardware is second-hand. Retention is 21 archives on node1, 30 days
-on node3. Restore: [`docs/runbooks/backup-restore.md`](../runbooks/backup-restore.md).
+encrypted and the hardware is second-hand. A part that cannot be read costs only itself:
+the rest is archived and copied, and the run fails. Retention is 21 archives on node1,
+pruned only by a complete run, and 30 days on node3, which always keeps the newest 14.
+Restore: [`docs/runbooks/backup-restore.md`](../runbooks/backup-restore.md).
 
 Two properties matter more than the schedule:
 
@@ -203,9 +205,10 @@ Two properties matter more than the schedule:
 - **Every run verifies its own archive** by decrypting and listing it, and deletes it
   on failure. An unverified backup is a guess.
 
-The current format was restored end to end on 2026-11-24, into throwaway containers on
-node4 and from node3's copy. The drill is a playbook, `restore-drill.yml`, and its limits
-are in [the runbook](../runbooks/backup-restore.md#drill-about-monthly-an-untested-backup-is-a-guess).
+The current format was restored end to end on 2026-11-29, into throwaway containers on
+node4 and from node3's copy. The drill is a playbook, `restore-drill.yml`, run monthly by
+a timer on node4; its limits are in
+[the runbook](../runbooks/backup-restore.md#drill-about-monthly-an-untested-backup-is-a-guess).
 
 Note that neither the PostgreSQL standby nor the SFTP mirror is a backup — both
 propagate `DROP TABLE` and corruption within milliseconds. Only these archives do.
@@ -240,11 +243,12 @@ rebuilt from an encrypted recovery bundle that the installer stick carries
 HashiCorp Vault 1.18.5 runs on node1 with Raft storage behind self-signed TLS. It was
 **initialised on 2026-11-21** (one unseal key, held offline by the owner) and is published
 on the overlay only; it re-seals on every restart and is unsealed by hand. It holds no
-secrets yet — see [Planned](#planned-not-deployed) and
+secrets yet, and has been sealed since node1's restart on 2026-11-26 — see
+[Planned](#planned-not-deployed) and
 [`docs/runbooks/vault-init.md`](../runbooks/vault-init.md).
 
-Gitea 1.22.6 and its Actions runner run on **node3** (moved off the laptop); jobs run in
-containers without the Docker socket.
+Gitea 1.22.6 and its Actions runner run on **node3** (moved off the laptop); job
+containers are configured without the Docker socket, and no job has run yet.
 
 ## Planned, not deployed
 
@@ -257,7 +261,7 @@ containers without the Docker socket.
   and monitoring (M5). On `wg1` since 2026-11-24.
 - **Remote access over WireGuard.** Today the owner's only remote path is SSH to
   node4 through a router forward (port 2345), a tracked gap.
-- **TLS at the edge.** Caddy listens on `:443` but no TLS site is configured; the
+- **TLS at the edge.** `:443` is published but no TLS site is configured; the
   Caddyfile sets `auto_https off` and defines only a `:80` block.
 - **Public ingress.** No router port-forward to node1 exists, so `:80`/`:443` are
   reachable on the LAN only.

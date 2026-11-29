@@ -9,6 +9,9 @@
 # a PostgreSQL promotion moves the primary, so hardcoding a host would silently start
 # backing up a read-only standby.
 #
+# One fault costs one part, never the night: a part that cannot be read is logged, the
+# others are still archived and copied, and the run ends non-zero so that it is noticed.
+#
 # Secrets never appear in argv (visible in `ps`): they are exported only for the
 # docker CLI call that needs them and passed through with a bare `-e NAME`.
 set -euo pipefail
@@ -30,52 +33,77 @@ cleanup() { rm -rf "$TMP"; rm -f "$OUT.part" "${MONGO_CONF:-}"; }
 trap cleanup EXIT
 
 log() { echo "[$(date +%H:%M:%S)] $*"; }
+# A part is missing or incomplete: say so, carry on, fail the run at the end.
+missing() { log "ERROR: $*"; STATUS=1; }
 in_overlay() { case "$1" in "$OVERLAY_PREFIX"*) return 0 ;; *) return 1 ;; esac; }
 
-pg() { PGPASSWORD="$PG_PASSWORD" docker run --rm -e PGPASSWORD "$@"; }
+pg() { PGPASSWORD="$PG_PASSWORD" docker run --rm -e PGPASSWORD -e PGCONNECT_TIMEOUT=10 "$@"; }
 
-# --- 1. locate the PostgreSQL primary — exactly one, or stop -------------------
+# --- 1. locate the PostgreSQL primary — exactly one, or dump nothing -----------
 # After a promotion, the old primary can come back writable. Taking "the first host
 # that is not in recovery" would then silently dump stale data, so probe them all.
 PRIMARIES=""
 NPRIMARY=0
 for ip in {{ backup_pg_candidates | join(' ') }}; do
-  state="$(pg {{ image_postgres }} psql -h "$ip" -U postgres -d {{ backup_db_name }} -At \
+  state="$(pg {{ image_postgres }} psql -h "$ip" -U postgres -d postgres -At \
             -c 'select pg_is_in_recovery();' 2>/dev/null || true)"
   if [ "$state" = "f" ]; then PRIMARIES="$PRIMARIES $ip"; NPRIMARY=$((NPRIMARY + 1)); fi
 done
-if [ "$NPRIMARY" -ne 1 ]; then
-  log "FATAL: expected exactly one PostgreSQL primary, found $NPRIMARY:${PRIMARIES:- none}"
-  exit 1
-fi
-PRIMARY="${PRIMARIES# }"
-log "PostgreSQL primary: $PRIMARY"
 
-# --- 2. dump PostgreSQL: database + cluster globals (roles) --------------------
+# --- 2. dump PostgreSQL: every database + cluster globals (roles) --------------
+# Every database that is not a template, so a new one is backed up the night it appears.
 # Custom format (-Fc) so pg_restore can do selective restores and parallel loads.
 # Roles live outside any database; without the globals a restore has no owners.
-pg -v "$TMP:/out" {{ image_postgres }} \
-  pg_dump -h "$PRIMARY" -U postgres -d {{ backup_db_name }} -Fc -f /out/postgres.dump
-[ -s "$TMP/postgres.dump" ] || { log "FATAL: empty PostgreSQL dump"; exit 1; }
-pg -v "$TMP:/out" {{ image_postgres }} \
-  sh -c 'pg_dumpall -h "$1" -U postgres --globals-only > /out/postgres-globals.sql' _ "$PRIMARY"
-[ -s "$TMP/postgres-globals.sql" ] || { log "FATAL: empty PostgreSQL globals dump"; exit 1; }
-log "PostgreSQL dump: $(du -h "$TMP/postgres.dump" | cut -f1) + globals"
+if [ "$NPRIMARY" -ne 1 ]; then
+  missing "PostgreSQL: expected exactly one primary, found $NPRIMARY:${PRIMARIES:- none}"
+else
+  PRIMARY="${PRIMARIES# }"
+  log "PostgreSQL primary: $PRIMARY"
+  mkdir "$TMP/postgres"
+  if pg {{ image_postgres }} psql -h "$PRIMARY" -U postgres -d postgres -At \
+       -c 'select datname from pg_database where not datistemplate order by datname collate "C";' \
+       > "$TMP/postgres/databases.txt" && [ -s "$TMP/postgres/databases.txt" ]; then
+    while IFS= read -r db <&3; do
+      # The name becomes a file name; the drill accepts the same characters.
+      case "$db" in *[!A-Za-z0-9_-]*) missing "PostgreSQL: unsupported database name: $db"; continue ;; esac
+      if pg -v "$TMP/postgres:/out" {{ image_postgres }} \
+           pg_dump -h "$PRIMARY" -U postgres -d "$db" -Fc -f "/out/$db.dump" \
+         && [ -s "$TMP/postgres/$db.dump" ]; then
+        log "PostgreSQL dump: $db, $(du -h "$TMP/postgres/$db.dump" | cut -f1)"
+      else
+        missing "PostgreSQL: the dump of $db failed"
+        rm -f "$TMP/postgres/$db.dump"
+      fi
+    done 3< "$TMP/postgres/databases.txt"
+  else
+    missing "PostgreSQL: could not list the databases"
+    rm -f "$TMP/postgres/databases.txt"
+  fi
+  if pg -v "$TMP:/out" {{ image_postgres }} \
+       sh -c 'pg_dumpall -h "$1" -U postgres --globals-only > /out/postgres-globals.sql' _ "$PRIMARY" \
+     && [ -s "$TMP/postgres-globals.sql" ]; then
+    log "PostgreSQL globals: saved"
+  else
+    missing "PostgreSQL: the globals dump failed"
+    rm -f "$TMP/postgres-globals.sql"
+  fi
+fi
 
 # --- 3. locate the Redis master and snapshot it -------------------------------
 # Sentinel requires a password. Its answer decides where we send the Redis password
 # next, so refuse anything outside the overlay.
 REDIS_MASTER="$(REDISCLI_AUTH="$REDIS_PASSWORD" docker exec -e REDISCLI_AUTH redis-sentinel \
-                 redis-cli -p 26379 sentinel get-master-addr-by-name homelab-redis 2>/dev/null | head -1)"
+                 redis-cli -p 26379 sentinel get-master-addr-by-name homelab-redis 2>/dev/null | head -1 || true)"
 if [ -z "$REDIS_MASTER" ] || ! in_overlay "$REDIS_MASTER"; then
-  log "FATAL: Sentinel reported no usable Redis master ('$REDIS_MASTER')"
-  exit 1
+  missing "Redis: Sentinel reported no usable master ('$REDIS_MASTER')"
+elif REDISCLI_AUTH="$REDIS_PASSWORD" docker run --rm -e REDISCLI_AUTH -v "$TMP:/out" {{ image_redis }} \
+       redis-cli -h "$REDIS_MASTER" --rdb /out/redis.rdb >/dev/null 2>&1 \
+     && [ -s "$TMP/redis.rdb" ]; then
+  log "Redis snapshot: $(du -h "$TMP/redis.rdb" | cut -f1) from the master $REDIS_MASTER"
+else
+  missing "Redis: the snapshot from $REDIS_MASTER failed"
+  rm -f "$TMP/redis.rdb"
 fi
-log "Redis master: $REDIS_MASTER"
-REDISCLI_AUTH="$REDIS_PASSWORD" docker run --rm -e REDISCLI_AUTH -v "$TMP:/out" {{ image_redis }} \
-  redis-cli -h "$REDIS_MASTER" --rdb /out/redis.rdb >/dev/null 2>&1
-[ -s "$TMP/redis.rdb" ] || { log "FATAL: empty Redis snapshot"; exit 1; }
-log "Redis snapshot: $(du -h "$TMP/redis.rdb" | cut -f1)"
 
 # --- 4. RabbitMQ definitions (topology, not message bodies) -------------------
 # rabbitmqctl authenticates with the Erlang cookie, so no password is needed.
@@ -85,8 +113,7 @@ if docker exec rabbitmq rabbitmqctl -q export_definitions /tmp/definitions.json 
   docker exec rabbitmq rm -f /tmp/definitions.json || true
   log "RabbitMQ definitions: saved"
 else
-  log "WARN: RabbitMQ export failed (not running?)"
-  STATUS=1
+  missing "RabbitMQ: the export failed (not running?)"
 fi
 
 # --- 4b. node3's own exports (SQLite snapshots, Gitea dump) -------------------
@@ -101,26 +128,37 @@ if rsync -a -e "$SYNC_SSH" "$SYNC_DEST:exports/current/" "$TMP/node3-exports/" 2
   age_h=$(( ( $(date +%s) - $(date -d "$exported_at" +%s 2>/dev/null || echo 0) ) / 3600 ))
   log "node3 exports: $(find "$TMP/node3-exports" -type f | wc -l) file(s), exported $exported_at (${age_h}h ago)"
   if [ "$age_h" -gt {{ backup_exports_max_age_hours }} ]; then
-    log "WARN: node3 exports are stale (> {{ backup_exports_max_age_hours }}h) — check homelab-exports.service there"
-    STATUS=1
+    missing "node3 exports are stale (> {{ backup_exports_max_age_hours }}h): check homelab-exports.service there"
   fi
 else
-  log "WARN: could not pull node3 exports: $(tr '\n' ' ' < "$TMP/rsync.log")"
-  STATUS=1
+  missing "could not pull node3 exports: $(tr '\n' ' ' < "$TMP/rsync.log")"
 fi
 rm -f "$TMP/rsync.log"
 
 # --- 4c. local state with no other copy --------------------------------------
 # The SFTP mirror propagates deletes, so it is not a backup of the SFTP tree.
-tar -C "{{ backup_sftp_dir }}" -cf "$TMP/sftp-tree.tar" . && log "SFTP tree: $(du -h "$TMP/sftp-tree.tar" | cut -f1)"
+# tar exits 1 when a file changed while it was read: the archive is still written.
+rc=0
+tar -C "{{ backup_sftp_dir }}" -cf "$TMP/sftp-tree.tar" . || rc=$?
+if [ "$rc" -le 1 ]; then
+  log "SFTP tree: $(du -h "$TMP/sftp-tree.tar" | cut -f1)"
+else
+  missing "SFTP tree: tar failed"
+  rm -f "$TMP/sftp-tree.tar"
+fi
 # This node's WireGuard identity (private keys — the archive is encrypted).
-tar -C /etc -cf "$TMP/etc-wireguard.tar" wireguard && log "WireGuard config: saved"
+if tar -C /etc -cf "$TMP/etc-wireguard.tar" wireguard; then
+  log "WireGuard config: saved"
+else
+  missing "WireGuard config: tar failed"
+  rm -f "$TMP/etc-wireguard.tar"
+fi
 
 {% if backup_mongodb_enabled %}
 # --- 4d. MongoDB on node4 -----------------------------------------------------
-# A warning, not fatal: node4 is a laptop on Wi-Fi, and its absence must not cost the
-# other dumps. --oplog makes the dump consistent as of its end. The password goes in a
-# config file outside the archived directory, never in argv.
+# node4 is a laptop on Wi-Fi, and its absence must not cost the other dumps. --oplog
+# makes the dump consistent as of its end. The password goes in a config file outside
+# the archived directory, never in argv.
 MONGO_CONF="$(mktemp)"
 chmod 600 "$MONGO_CONF"
 printf 'password: "%s"\n' "$MONGO_BACKUP_PASSWORD" > "$MONGO_CONF"
@@ -131,13 +169,25 @@ if docker run --rm --entrypoint mongodump -v "$MONGO_CONF:/run/mongo.yaml:ro" -v
      2>"$TMP/mongo.log" && [ -s "$TMP/mongodb.archive.gz" ]; then
   log "MongoDB dump: $(du -h "$TMP/mongodb.archive.gz" | cut -f1)"
 else
-  log "WARN: MongoDB dump failed: $(tail -n 2 "$TMP/mongo.log" | tr '\n' ' ')"
+  missing "MongoDB: the dump failed: $(tail -n 2 "$TMP/mongo.log" | tr '\n' ' ')"
   rm -f "$TMP/mongodb.archive.gz"
-  STATUS=1
 fi
 rm -f "$MONGO_CONF" "$TMP/mongo.log"
 
 {% endif %}
+# --- 4e. nothing missing without a word ---------------------------------------
+# The restore drill's list of parts. What is absent here would fail the next drill.
+for part in postgres/databases.txt postgres-globals.sql redis.rdb rabbitmq-definitions.json \
+            sftp-tree.tar etc-wireguard.tar node3-exports/EXPORTED_AT node3-exports/gitea-dump.zip \
+            {{ 'mongodb.archive.gz' if backup_mongodb_enabled else '' }}; do
+  [ -s "$TMP/$part" ] || missing "the archive lacks $part"
+done
+if [ -s "$TMP/postgres/databases.txt" ]; then
+  while IFS= read -r db; do
+    [ -s "$TMP/postgres/$db.dump" ] || missing "the archive lacks postgres/$db.dump"
+  done < "$TMP/postgres/databases.txt"
+fi
+
 # --- 5. archive and encrypt (to .part; only a verified archive gets its name) -
 # There is no disk encryption on these machines, so the archive is encrypted at rest.
 tar -C "$TMP" -czf - . \
@@ -160,18 +210,23 @@ log "verified: $OUT ($(du -h "$OUT" | cut -f1))"
 if rsync -a -e "$SYNC_SSH" "$OUT" "$SYNC_DEST:backups/" 2>"$TMP/rsync.log"; then
   log "off-node copy: $SYNC_DEST:backups/$(basename "$OUT")"
 else
-  log "WARN: off-node copy failed: $(tr '\n' ' ' < "$TMP/rsync.log")"
-  STATUS=1
+  missing "off-node copy failed: $(tr '\n' ' ' < "$TMP/rsync.log")"
 fi
 
 # --- 7. retention -------------------------------------------------------------
-# shellcheck disable=SC2012
-ls -1t "$DEST"/homelab-*.tar.gz.enc 2>/dev/null | tail -n +$((KEEP + 1)) | while read -r old; do
-  log "pruning $(basename "$old")"
-  rm -f "$old"
-done
+# Only a complete run prunes: nights of incomplete archives must not push out the last
+# complete ones.
+if [ "$STATUS" -eq 0 ]; then
+  # shellcheck disable=SC2012
+  ls -1t "$DEST"/homelab-*.tar.gz.enc 2>/dev/null | tail -n +$((KEEP + 1)) | while read -r old; do
+    log "pruning $(basename "$old")"
+    rm -f "$old"
+  done
+else
+  log "this run is incomplete: older archives are kept"
+fi
 
-log "done; $(ls -1 "$DEST"/homelab-*.tar.gz.enc 2>/dev/null | wc -l) archive(s) retained"
+log "done; $(find "$DEST" -maxdepth 1 -name 'homelab-*.tar.gz.enc' | wc -l) archive(s) retained"
 
 # Archive written, but something was incomplete: fail the unit so it is noticed.
 exit "$STATUS"

@@ -14,10 +14,10 @@
   roles:
     - base_packages
     - host_hardening
+    - lxd_disabled
 
-- name: The laptop's own - Wi-Fi without power saving, no LXD
+- name: The laptop's own - Wi-Fi without power saving
   hosts: controller
   gather_facts: true
   roles:
     - wifi_power_save
-    - lxd_disabled

@@ -209,13 +209,12 @@ did not come up, plug in a cable after the first boot; do not plug it in during 
      again;
    - `~/.local/bin/claude --version`: the script prints "installed" even when the download
      failed;
-   - `install -m 600 ~/.homelab_vault_pass ~/.homelab_recovery_pass`: the next
-     `make-recovery-bundle.sh` needs it and the restore does not write it;
    - `git config --global user.name` and `user.email`: `~/.gitconfig` is not in the bundle,
      and the repository is public.
 4. If step 7 aborted for lack of network, steps 1 to 6 are done. Once the network works:
-   `sudo apt-get install -y python3-venv && python3 -m venv ~/homelab/.venv &&
-   ~/homelab/.venv/bin/pip install --upgrade pip ansible && sudo touch
+   `sudo apt-get install -y python3-venv shellcheck && python3 -m venv ~/homelab/.venv &&
+   ~/homelab/.venv/bin/pip install -r
+   ~/Projects/homelab-infrastructure/ansible/requirements.txt && sudo touch
    /var/lib/homelab-restore/restored`.
 5. The install generated new SSH host keys. Compare the fingerprint from `ssh-keygen -lf
    /etc/ssh/ssh_host_ed25519_key.pub` on the console before you accept it on a client,

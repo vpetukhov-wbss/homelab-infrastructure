@@ -2,7 +2,8 @@
 # Managed by Ansible (homelab) — restores a backup archive into throwaway containers.
 #
 #   homelab-restore-drill <archive>
-#   stdin, one per line: archive passphrase, PostgreSQL password, RabbitMQ password
+#   stdin, one per line: archive passphrase, PostgreSQL password, RabbitMQ password,
+#   the database names of the live primary (separated by spaces)
 #
 # Decrypted data exists only in a RAM mount that cannot be swapped out, and every
 # container runs without a network, so a restored service can reach nothing. Only names
@@ -15,6 +16,7 @@ ARCHIVE="${1:?usage: homelab-restore-drill <archive>}"
 IFS= read -r ARCHIVE_PASS
 IFS= read -r PG_PASS
 IFS= read -r MQ_PASS
+IFS= read -r LIVE_DATABASES
 
 W="{{ restore_drill_mount }}"
 A="$W/archive"
@@ -90,23 +92,30 @@ drill_archive() {
   printf '%s\n' "$ARCHIVE_PASS" \
     | openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass stdin -in "$ARCHIVE" \
     | tar -xz --numeric-owner -C "$A" || fail "does not decrypt or unpack"
-  for f in postgres-globals.sql postgres.dump redis.rdb rabbitmq-definitions.json sftp-tree.tar \
-           etc-wireguard.tar node3-exports/EXPORTED_AT node3-exports/gitea-dump.zip; do
+  for f in postgres-globals.sql postgres/databases.txt redis.rdb rabbitmq-definitions.json \
+           sftp-tree.tar etc-wireguard.tar node3-exports/EXPORTED_AT node3-exports/gitea-dump.zip; do
     [ -s "$A/$f" ] || fail "missing or empty: $f"
   done
+  while IFS= read -r f; do
+    [ -s "$A/postgres/$f.dump" ] || fail "missing or empty: postgres/$f.dump"
+  done < "$A/postgres/databases.txt"
   # A new kind of backup must get a step here, not be silently skipped.
   unknown="$(cd "$A" && find . -type f ! -path './node3-exports/sqlite/*' -printf '%P\n' \
-    | grep -vxE 'postgres-globals\.sql|postgres\.dump|redis\.rdb|rabbitmq-definitions\.json|sftp-tree\.tar|etc-wireguard\.tar|node3-exports/(EXPORTED_AT|gitea-dump\.zip)' || true)"
+    | grep -vxE 'postgres-globals\.sql|postgres/(databases\.txt|[A-Za-z0-9_-]+\.dump)|redis\.rdb|rabbitmq-definitions\.json|sftp-tree\.tar|etc-wireguard\.tar|node3-exports/(EXPORTED_AT|gitea-dump\.zip)' || true)"
   [ -z "$unknown" ] || fail "no drill step for: $(echo "$unknown" | tr '\n' ' ')"
   echo "$(basename "$ARCHIVE"), ${age}h old; node3 exported at $(cat "$EXPORTS/EXPORTED_AT")"
 }
 
 drill_postgres() {
-  local errors tables_dump tables rows_dump rows logins repl
-  psql_drill() { dexec drill-postgres psql -U postgres -d {{ restore_drill_pg_db }} -Atc "$1"; }
+  local errors archived live db databases=0 tables=0 rows=0 n n_dump logins repl
+  psql_drill() { dexec drill-postgres psql -U postgres -d "$1" -Atc "$2"; }
+  # A database that exists on the live primary and not in the archive has no backup.
+  archived="$(sort "$A/postgres/databases.txt" | tr '\n' ' ')"
+  live="$(tr ' ' '\n' <<< "$LIVE_DATABASES" | sed '/^$/d' | sort | tr '\n' ' ')"
+  [ "$archived" = "$live" ] || fail "the archive holds [ $archived], the live primary [ $live]"
   mkdir "$W/postgres"
   POSTGRES_PASSWORD="$(openssl rand -hex 16)" run postgres -e POSTGRES_PASSWORD \
-    -e POSTGRES_DB={{ restore_drill_pg_db }} -e POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 \
+    -e POSTGRES_INITDB_ARGS=--auth-host=scram-sha-256 \
     -v "$W/postgres:/var/lib/postgresql/data" {{ image_postgres }}
   # The image's init phase listens on the socket only, so ask over TCP.
   wait_for 90 dexec drill-postgres pg_isready -h 127.0.0.1 -U postgres || fail "does not start"
@@ -116,26 +125,32 @@ drill_postgres() {
     < "$A/postgres-globals.sql" >/dev/null 2>"$W/pg-globals.err"
   errors="$(grep ERROR "$W/pg-globals.err" | grep -vc 'role "postgres" already exists$' || true)"
   [ "$errors" -eq 0 ] || fail "globals: $errors unexpected error(s)"
-  dexec -i drill-postgres pg_restore -U postgres -d {{ restore_drill_pg_db }} \
-    --clean --if-exists --exit-on-error < "$A/postgres.dump" || fail "pg_restore failed"
 
-  tables_dump="$(dexec -i drill-postgres pg_restore --list < "$A/postgres.dump" | grep -c ' TABLE DATA ' || true)"
-  tables="$(psql_drill 'select count(*) from pg_stat_user_tables')"
-  [ "$tables" = "$tables_dump" ] || fail "$tables tables, the dump has $tables_dump"
-  rows_dump="$(dexec -i drill-postgres pg_restore --data-only -f - < "$A/postgres.dump" \
-    | awk '/^COPY .* FROM stdin;$/ {c = 1; next} /^\\\.$/ {c = 0} c {n++} END {print n + 0}')"
-  rows="$(psql_drill "select coalesce(sum((xpath('/row/n/text()', query_to_xml(format('select count(*) as n from %I.%I', schemaname, relname), false, true, '')))[1]::text::bigint), 0) from pg_stat_user_tables")"
-  [ "$rows" = "$rows_dump" ] || fail "$rows rows, the dump has $rows_dump"
+  while IFS= read -r db <&3; do
+    [ "$db" = postgres ] || dexec drill-postgres createdb -U postgres "$db" || fail "cannot create $db"
+    dexec -i drill-postgres pg_restore -U postgres -d "$db" \
+      --clean --if-exists --exit-on-error < "$A/postgres/$db.dump" || fail "pg_restore of $db failed"
+    n_dump="$(dexec -i drill-postgres pg_restore --list < "$A/postgres/$db.dump" | grep -c ' TABLE DATA ' || true)"
+    n="$(psql_drill "$db" 'select count(*) from pg_stat_user_tables')"
+    [ "$n" = "$n_dump" ] || fail "$db: $n tables, the dump has $n_dump"
+    tables=$((tables + n))
+    n_dump="$(dexec -i drill-postgres pg_restore --data-only -f - < "$A/postgres/$db.dump" \
+      | awk '/^COPY .* FROM stdin;$/ {c = 1; next} /^\\\.$/ {c = 0} c {n++} END {print n + 0}')"
+    n="$(psql_drill "$db" "select coalesce(sum((xpath('/row/n/text()', query_to_xml(format('select count(*) as n from %I.%I', schemaname, relname), false, true, '')))[1]::text::bigint), 0) from pg_stat_user_tables")"
+    [ "$n" = "$n_dump" ] || fail "$db: $n rows, the dump has $n_dump"
+    rows=$((rows + n))
+    databases=$((databases + 1))
+  done 3< "$A/postgres/databases.txt"
 
   # The real password must work after the restore, and a wrong one must not.
   PGPASSWORD="$PG_PASS" dexec -e PGPASSWORD drill-postgres \
-    psql -h 127.0.0.1 -U postgres -d {{ restore_drill_pg_db }} -Atc 'select 1' >/dev/null || fail "the vault's password is refused"
+    psql -h 127.0.0.1 -U postgres -d postgres -Atc 'select 1' >/dev/null || fail "the vault's password is refused"
   if PGPASSWORD=wrong dexec -e PGPASSWORD drill-postgres \
-    psql -h 127.0.0.1 -U postgres -d {{ restore_drill_pg_db }} -Atc 'select 1' >/dev/null; then fail "any password is accepted"; fi
-  logins="$(psql_drill 'select count(*) from pg_roles where rolcanlogin')"
-  repl="$(psql_drill "select count(*) from pg_roles where rolreplication and rolname <> 'postgres'")"
+    psql -h 127.0.0.1 -U postgres -d postgres -Atc 'select 1' >/dev/null; then fail "any password is accepted"; fi
+  logins="$(psql_drill postgres 'select count(*) from pg_roles where rolcanlogin')"
+  repl="$(psql_drill postgres "select count(*) from pg_roles where rolreplication and rolname <> 'postgres'")"
   [ "$repl" -ge 1 ] || fail "the replication role is missing"
-  echo "$tables table(s), $rows row(s), $logins login role(s) with their passwords"
+  echo "$databases database(s), $tables table(s), $rows row(s), $logins login role(s) with their passwords"
 }
 
 drill_redis() {

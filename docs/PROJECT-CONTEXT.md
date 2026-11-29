@@ -5,7 +5,9 @@
 > but *why it is the way it is*, including the compromises, the decisions that were
 > reversed, and the traps that cost real debugging time.
 >
-> Last verified against the running systems: **2026-11-21**; node4 on **2026-11-24**.
+> Last verified against the running systems: **2026-11-29** (a read-only audit on
+> 2026-11-28, then fixes on 2026-11-29). What the audit found and what is still open is in
+> [`audit-remediation-plan.md`](audit-remediation-plan.md).
 >
 > [`docs/architecture/overview.md`](architecture/overview.md) describes the topology.
 > [`docs/security/posture.md`](security/posture.md) records verified security controls.
@@ -44,7 +46,7 @@ table before proposing anything.
 | Disk | Seagate ST3250312AS 233 G **HDD** | WD WD2500AAKX 233 G **HDD** | WD WD5000AAKX 466 G **HDD** | Samsung MZ7LN256 238 G **SSD** |
 | Root filesystem | 227 G | 227 G | 456 G | 233 G |
 | OS | Ubuntu 22.04.5 | Ubuntu **24.04.5** | Ubuntu 22.04.5 | Ubuntu **26.04.1** |
-| Kernel | 5.15.0-204 | 6.8.0-149 | 5.15.0-181 | 7.0.0-30 (-44 installed, reboot pending) |
+| Kernel | 5.15.0-204 | 6.8.0-149 (-151 installed, reboot pending) | 5.15.0-181 (-204 installed, reboot pending) | 7.0.0-30 (-44 installed, reboot pending) |
 | NIC | `eno1`, wired | `eno1`, wired | `enp0s25`, wired | `wlp5s0` **Wi-Fi** (`enp0s31f6` unplugged) |
 | LAN | 192.168.0.101 **and** .23 | 192.168.0.28 | 192.168.0.103 | 192.168.0.35 |
 | Overlay | 10.44.0.1 | 10.44.0.2 | 10.44.0.3 | 10.44.0.4 |
@@ -77,6 +79,12 @@ Note `node1` holds **two addresses on one NIC**: .101 is static
 (`/etc/netplan/00-installer-config.yaml`) and .23 is a DHCP lease, because
 `50-cloud-init.yaml` still sets `dhcp4: true` on the same interface. This has caused
 confusion before — it is one machine, not two.
+
+node3's address is static and comes from a hand-written
+`/etc/systemd/network/10-enp0s25-static.network`. netplan's file there says `dhcp4: true`
+and cloud-init rewrites it at every boot. The hand-written file sorts first and wins, so
+do not "fix" the netplan file without it. node2's address is a DHCP lease that the router
+does not reserve.
 
 ---
 
@@ -365,6 +373,29 @@ the owner's habit is to paste the whole terminal as the "done" signal. Vault was
 empty, so it was reset and initialised again. For any step that prints a secret: write
 it down, run `clear`, and reply with "done" only.
 
+### A config that disagrees with the running daemon waits for the next restart
+
+On 2026-11-21 `host_hardening` wrote `"storage-driver": "overlay2"` into node2's and
+node3's `daemon.json`, while their Docker ran the containerd image store. dockerd was only
+reloaded, a reload ignores that key, and nothing happened for a week. The next restart
+would have started dockerd on the other store, without a single container or image.
+
+A rehearsal on node4 (2026-11-29) showed that it is worse than an outage: with
+`live-restore` the old processes keep running while Docker no longer lists them. Creating
+the containers again in that state would put two PostgreSQL processes on one data
+directory. The way back is to name the store that holds the containers in `daemon.json`
+and restart dockerd; the same container returns with the same process.
+
+The role now writes back the data root and the store that dockerd runs on, validates the
+file, and asserts that a restart would keep the store.
+
+### "Is there a watchdog device?" is the wrong question
+
+The watchdog task loaded the hardware driver, and where no device appeared it loaded
+softdog and wrote softdog into the boot loader. On its second run softdog's device
+already existed, so it wrote the locked `iTCO_wdt` into node3's loader. node3 would have
+booted without a watchdog. The role now asks which driver owns `watchdog0`.
+
 ### Smaller ones
 
 - **`${#array[@]}` in a `.j2` bash template opens a Jinja comment** (`{#`): "Missing end
@@ -424,6 +455,16 @@ it down, run `clear`, and reply with "done" only.
   verified by killing a real connection under a running process. tmux runs its panes
   under the user manager, so the role also enables linger. A reboot still ends it;
   `claude --continue` resumes the conversation.
+- **dockerd reads the log options at start, never on reload,** and a container keeps the
+  options it was created with. No container on node2 or node3 rotates its log until it is
+  recreated (plan R5.5).
+- **`redis-cli --rdb` registers as a replica** for a few seconds, and every Sentinel keeps
+  `10.44.0.1:0` in its list from then on. It is harmless to failover; count replicas from
+  the master's `INFO`.
+- **The lint tools vanished with the 2026-11-22 reinstall** because `homelab-restore`
+  installed only Ansible. It installs `ansible/requirements.txt` and shellcheck now.
+- **Git on Windows ignores case,** so `.gitignore`'s `Backup*/` also hid new files under
+  `ansible/roles/backup/`. An exception line covers it.
 
 ### Toolchain mechanics
 
@@ -479,9 +520,22 @@ the relocation reverted.
 
 ---
 
+### 2026-11-26: node1 restarted on its own
+
+At 06:20 UTC node1's journal stops on routine ufw lines, and the next boot starts two and
+a half minutes later. There is no shutdown record, pstore is empty and the watchdog's
+`bootstatus` is 0. A hang that the watchdog ended, or a short power cut at its plug, both
+fit; node2 and node3 kept running. Everything came back by itself except Vault, which
+stayed sealed. Nothing alerts, so nobody noticed until the audit two days later.
+
+node1's journal ends the same way on 2026-11-05 and 2026-11-14. Whether someone reset it
+on those days is not known.
+
+---
+
 ## 9. Current state
 
-### Deployed and verified (2026-11-21, against the running systems)
+### Deployed and verified (against the running systems; last on 2026-11-29)
 
 - WireGuard full mesh (node4 joined on 2026-11-24 without a lost packet on the other
   tunnels); all peers handshaking. **Overlay guard** live on all four machines; the LAN-route attack re-tested: 14 of 14 overlay ports blocked.
@@ -492,22 +546,34 @@ the relocation reverted.
   Sentinels with authentication, quorum OK, state persisted (`myid`, peers, epoch 7).
 - Edge: Caddy proxying to Gitea and the app host, with security headers.
 - Vault 1.18.5 initialised (one unseal key, on paper with the owner), on the overlay only
-  (`10.44.0.1:8200`, LAN-route test blocked). Holds no secrets yet; re-seals on restart.
+  (`10.44.0.1:8200`, LAN-route test blocked). Holds no secrets yet; re-seals on restart,
+  and has been sealed since node1's restart on 2026-11-26. Its TLS key is readable only by
+  its owner and the group Vault runs in (2026-11-29).
 - RabbitMQ 3.13.7. nginx app host + SQLite on node3.
 - Gitea 1.22.6 + act_runner 0.6.1: runner declared to Gitea, stable (0 restarts), jobs
   without the Docker socket and resource-capped. No job has been run as a test yet.
 - SFTP mirror node1 → node3 through the rrsync-confined `homelab-sync` account; shell
   access with the key refused.
-- Nightly encrypted backups: PostgreSQL (+ roles), Redis, RabbitMQ definitions, SQLite,
-  **Gitea dump**, **SFTP tree**, **node1's WireGuard config**; verified, then **copied to
-  node3**. Restored in full on 2026-11-24 on node4, from node3's copy
-  (`playbooks/restore-drill.yml`); production data is still tiny, Redis and Gitea are empty.
+- Nightly encrypted backups: **every PostgreSQL database** (+ roles), Redis, RabbitMQ
+  definitions, SQLite, **Gitea dump**, **SFTP tree**, **node1's WireGuard config**;
+  verified, then **copied to node3**. Since 2026-11-29 a part that fails costs only itself
+  and fails the run, only a complete run prunes node1 to 21 archives, node3 always keeps
+  its newest 14, and `backup.yml` passes at any hour. The restore drill passed on the new
+  layout that day, through the monthly timer on node4 (next run 2026-12-25). Production
+  data is still tiny, Redis and Gitea are empty.
 - Key-only SSH, X11/agent forwarding off, SSH accepted from the LAN subnet and `wg1` only.
   Ansible verifies host keys.
-- Fail2Ban on all four; only loopback, overlay and the controller are exempt.
-- smartd on every server (all three HDDs PASSED, 0 reallocated/pending sectors);
-  watchdog active on all three; Docker log rotation and `live-restore`; Docker starts
+- Fail2Ban on all four; only loopback, overlay and the controller are exempt. All four
+  read the same journal units, and each counted one test login on 2026-11-29.
+- LXD is closed on all four (2026-11-29): the group is empty, the installer socket masked
+  on node2 and node4, the snap disabled on node1 and node3.
+- smartd on every server (all three HDDs PASSED, 0 reallocated/pending sectors), but its
+  warnings reach nobody; watchdog active on all three; Docker `live-restore`; Docker starts
   after `wg1`. Every image pinned (`inventory/group_vars/all/images.yml`).
+- Since 2026-11-29 node2's and node3's `daemon.json` names the containerd store their
+  Docker runs, and node3's watchdog loader names softdog. Both are proven on disk and on
+  node4, not yet by a reboot of node2 or node3. Log rotation is configured but not in
+  effect for their existing containers.
 - node1 rebooted onto kernel -204 and came back on its own with everything above intact.
 - **node4 reinstalled on 2026-11-22** (verified 2026-11-23): Ubuntu Server 26.04.1,
   Wi-Fi on its old static address, sshd on 2345 offering `publickey` only, suspend,
@@ -520,16 +586,18 @@ the relocation reverted.
 
 | Item | Why it is not done |
 |---|---|
-| **Vault in use** | Initialised 2026-11-21. Still to do: admin policy + identity, then revoke the root token; raft snapshot in the backup; first consumers (roadmap M7). |
+| **Audit findings** | The open ones are in [`audit-remediation-plan.md`](audit-remediation-plan.md). |
+| **Vault** | Sealed since 2026-11-26: the owner unseals it. Then: admin policy + identity, revoke the root token, raft snapshot in the backup, first consumers (roadmap M7). |
 | **node3 reboot (kernel -181 → -204, libc)** | Needs a controlled Redis failover first; failovers need the user's go-ahead. Runbook ready. |
-| **Pull the Windows USB stick out of node2** | Physical. node2 is on its newest kernel, so no reboot is pending. |
+| **node2 reboot (kernel -149 → -151, since 11-25)** | The Windows USB stick comes out first, and its DHCP address should be reserved on the router. |
 | **100 Mb/s links, BIOS power-on-after-AC-loss** | Physical/BIOS. |
-| **node4 converged (roadmap M3)** | `security` and `fail2ban` applied 2026-11-24. `wg1` joined the same day. `base`, `host_hardening` and Docker followed. Wi-Fi power saving is off and LXD is out of reach. Still to do: the reboot onto kernel -44, which also proves that the firewall comes back. Its SSH (2345, key-only) stays open to any source until M4. |
-| **TLS, router forwards, remote access (WireGuard road warrior)** | Need a DNS name and a decision on which `wg0` to keep. |
+| **node4 converged (roadmap M3)** | Only the reboot onto kernel -44 is left, which also proves that the firewall comes back. Its SSH (2345, key-only) stays open to any source until M4. |
+| **TLS at the edge** | Needs a DNS name decision. |
+| **Remote access over WireGuard** | Prepared ([runbook](runbooks/remote-access.md)); waits for the router's forwards and the devices' keys. |
 | **Backup key offline (`age`), off-site copy** | Design decision on where the key and the off-site copy live. |
 | **Gitea has no user** | Registration is off and no admin was ever created, so nobody can sign in (found 2026-11-24). The owner creates the first one in their own terminal. |
-| **`backup.yml` fails in the daytime** | Its proof run wants node3's exports younger than 6 h and they are made at 23:40 UTC, so it ends with an error although the archive is written, verified and copied (2026-11-24). Run it after the export, or start `homelab-exports.service` on node3 first; the role could do that itself. |
-| **Monitoring and metrics** | HomeLab Pulse, planned on node4; not deployed, and it sends no alerts yet. |
+| **Alerts** | Nothing alerts on any failure. |
+| **Monitoring and metrics** | HomeLab Pulse, planned on node4; not deployed. |
 
 ### The single largest risk
 
@@ -551,12 +619,12 @@ vault password that also lives only on the laptop.
 
 The 2026-11-20 recovery bundle was written to `/tmp`, which is tmpfs on the laptop: it
 vanished with the next reboot. **Never put anything that must survive in `/tmp`.** The
-bundle is now produced by `scripts/make-recovery-bundle.sh` into `~/homelab-recovery/`,
-sealed with the homelab password (`scripts/set-homelab-password.sh` lets the user pick
-one they can remember), and the node4 installer stick carries it together with
-`homelab-restore`. The reinstall used it on 2026-11-22. node4 itself no longer has
-`~/homelab-recovery/`, so the stick, and any copy the owner made, is the controller's
-only backup.
+bundle is now produced by `playbooks/recovery-bundle.yml` into `~/homelab-recovery/` on
+node4, sealed with the homelab password (`scripts/set-homelab-password.sh` lets the user
+pick one they can remember). The node4 installer stick carries an older one together
+with `homelab-restore`; the reinstall used it on 2026-11-22. A bundle made on 2026-11-29
+sits on node4 only. Until the owner copies it off the machine, the stick's bundle is the
+controller's only backup elsewhere, and it lacks what changed since 2026-11-21.
 
 ---
 
@@ -580,8 +648,18 @@ $V/ansible-playbook playbooks/rabbitmq.yml      # node1
 $V/ansible-playbook playbooks/gitea.yml         # node3
 $V/ansible-playbook playbooks/sftp-mirror.yml   # node3 sync account + exports, then node1 mirror
 $V/ansible-playbook playbooks/backup.yml        # after every service: snapshots what they create
-$V/ansible-playbook playbooks/controller.yml    # node4: tmux session that outlives a connection
+$V/ansible-playbook playbooks/controller.yml    # node4: persistent tmux session, monthly drill timer
 ```
+
+Not part of `site.yml`, because they deploy nothing:
+
+```bash
+$V/ansible-playbook playbooks/restore-drill.yml     # also monthly, by the timer on node4
+$V/ansible-playbook playbooks/recovery-bundle.yml   # after every meaningful change
+```
+
+Quality gates: `ansible-lint`, `yamllint .` and shellcheck, pinned in
+`ansible/requirements.txt` (see `CONTRIBUTING.md`).
 
 On a machine built from scratch the order matters: node3's exports snapshot Gitea and
 the app host's SQLite, so `sftp-mirror.yml` (which installs them) runs after both.
@@ -594,10 +672,11 @@ Secrets are `ansible-vault` files unlocked by `~/.homelab_vault_pass`, configure
 under the inventory names.
 
 Runbooks: `docs/runbooks/` — Vault init, Redis failover and rolling reboots, PostgreSQL
-promotion, restoring a backup, controller recovery, node4's firewall with a rollback.
+promotion, restoring a backup, controller recovery, a node that restarted on its own,
+node4's firewall with a rollback, remote access.
 
 Scripts: `scripts/set-homelab-password.sh` (re-key the vault to a password you choose),
-`scripts/make-recovery-bundle.sh` (encrypted controller bundle),
+`scripts/make-recovery-bundle.sh` (encrypted controller bundle, run by the playbook),
 `scripts/build-installer-iso.py` + `scripts/write-installer-usb.sh` (node installer).
 
 ### Conventions worth keeping

@@ -20,12 +20,15 @@ same path whether a person or Claude Code makes it.
 
 ## Checks
 
+The tools are pinned in `ansible/requirements.txt` (the controller's virtualenv);
+shellcheck comes from apt.
+
 ~~~bash
 cd ansible
 for p in playbooks/*.yml; do ~/homelab/.venv/bin/ansible-playbook --syntax-check "$p" || break; done
 cd ..
 ~/homelab/.venv/bin/ansible-lint ansible/playbooks ansible/roles   # config: .ansible-lint
-yamllint -d relaxed ansible inventory/*.example.yml inventory/group_vars/all
+~/homelab/.venv/bin/yamllint .                                     # config: .yamllint
 shellcheck scripts/*.sh installer/*.sh
 gitleaks git --pre-commit --staged --redact .    # before a commit: what is staged
 gitleaks git --redact .                          # before a push: the whole history

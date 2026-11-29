@@ -1,8 +1,12 @@
 # Roadmap
 
-> Last updated **2026-11-24**. A box is ticked only when the result was verified on the
+> Last updated **2026-11-29**. A box is ticked only when the result was verified on the
 > running systems, not when the code exists. Evidence for the ticked items is in
 > [`PROJECT-CONTEXT.md` §9](PROJECT-CONTEXT.md#9-current-state).
+
+An audit on 2026-11-28 found problems that come before the open milestones. Their stages
+are in [`audit-remediation-plan.md`](audit-remediation-plan.md); part of them was done on
+2026-11-29. The audit also changed how M3 to M8 have to be done, noted there and below.
 
 ## The goal
 
@@ -54,11 +58,13 @@ the password manager never shares a host with CI jobs.
   failover was survived on 2026-11-18.
 - [x] Edge (Caddy), Vault (initialised, on the overlay), SFTP with an rrsync-confined mirror,
   RabbitMQ, app host.
-- [x] Gitea + Actions runner on node3. The runner is registered, and jobs run without
-  the Docker socket.
+- [x] Gitea + Actions runner on node3. The runner is registered, and job containers are
+  configured without the Docker socket. No job has run yet.
 - [x] Nightly backups: encrypted, self-verifying, including Gitea, SFTP and WireGuard,
   with a copy on node3.
-- [x] SMART monitoring, watchdogs, Docker log rotation, pinned images.
+- [x] SMART monitoring (its warnings reach nobody yet), watchdogs, pinned images. Docker
+  log rotation is configured; node2's and node3's containers take it up when they are
+  recreated (plan R5.5).
 - [x] Unattended installer stick for node4: Wi-Fi, key-only SSH, recovery bundle and
   `homelab-restore`.
 - [x] The repository describes the deployed platform and this goal.
@@ -83,8 +89,9 @@ the password manager never shares a host with CI jobs.
   (`homelab-recovery-20261121-1821.tar.gpg`, rebuilt after the Vault work and the VM test). Verified: it opens with the new password
   (119 entries) and includes the GitHub deploy key and the laptop's `/etc/wireguard`.
   The old bundle was deleted.
-- [ ] The owner keeps a copy of the bundle, with `RESTORE.txt`, somewhere other than the
-  stick. node4 no longer has `~/homelab-recovery/`, so the stick may be the only copy.
+- [ ] The owner keeps a copy of the bundle somewhere other than the stick. The stick's
+  copy dates from 2026-11-21. node4 built a new one on 2026-11-29
+  (`playbooks/recovery-bundle.yml`), which is only on node4 until the owner copies it.
 - [x] The installer stick was rebuilt and verified on 2026-11-21. It carries Wi-Fi, SSH
   on 2345 and the bundle, with the three fixes found by the VM test. Its
   `homelab-restore` also fast-forwards the repository from GitHub, so commits pushed
@@ -174,7 +181,11 @@ the password manager never shares a host with CI jobs.
 - [x] Decide where the endpoint lives (owner, 2026-11-24): on every node. A device peers
   with each node directly, so no node forwards traffic and no node is a single point of
   failure.
-- [ ] Decide what happens to the laptop's legacy `wg0` (10.10.10.0/24).
+- [ ] Decide what happens to the laptop's legacy `wg0` (10.10.10.0/24) and node1's end of
+  it, which forwards into the LAN.
+- [ ] Give the owner's devices their own address range, or rules per port. At
+  `10.44.0.11` to `.13` they would sit inside the range that ufw (`on wg1`), Fail2Ban's
+  `ignoreip` and `pg_hba` trust like servers.
 - [ ] Add the owner's devices (Linux, macOS, iPhone). The role, the client script and the
   [runbook](runbooks/remote-access.md) are ready; the devices' public keys are missing.
 - [ ] The owner adds four UDP forwards on the router, one per node.
@@ -199,7 +210,9 @@ Each service goes through `/service-onboard`, which produces:
   The role and the backup step are written and were tried on node4 with MongoDB 7.0 and
   throwaway passwords (2026-11-24): idempotent, authentication enforced, a dump, drop and
   restore returned 500 of 500 documents. Blocked by node4's kernel until the M3 reboot.
-  No HA is claimed. WiredTiger cache capped; `mongodump` in the nightly backup.
+  No HA is claimed. WiredTiger cache capped; `mongodump` in the nightly backup. Order: the
+  reboot, both passwords into the vault, `mongodb.yml`, `backup.yml`, then a drill step.
+  With the backup password but no MongoDB, every nightly backup fails.
 - [ ] **LocalStack**: licensing decision first (see below).
 - [ ] **Monitoring**: HomeLab Pulse (decided 2026-11-24, instead of Prometheus and
   Grafana): the agent on all four machines, the receiver and dashboard on node4. It is
@@ -211,6 +224,10 @@ Each service goes through `/service-onboard`, which produces:
   - replication lag;
   - Sentinel quorum;
   - SMART.
+
+  It still needs a receiver role, tokens in the vault, collectors for backup age, Vault's
+  seal, quorum and replication lag, and a sender. Until then plan R2 adds a small check
+  script.
 - [ ] **Vaultwarden**: behind Caddy with HTTPS (M6, or Caddy's internal CA while it is
   WireGuard-only). Signups off, admin token in ansible-vault. Its SQLite database and
   attachments go into the backup.
@@ -220,7 +237,7 @@ Each service goes through `/service-onboard`, which produces:
 ## M6 — TLS at the edge
 
 - [ ] Choose a DNS name (decision below), then Caddy certificates and redirection from
-  HTTP to HTTPS.
+  HTTP to HTTPS, port 443 in use, Gitea's `ROOT_URL` on the HTTPS name.
 
 **Done when** every public route is HTTPS-only with a valid certificate and HSTS.
 
@@ -231,6 +248,7 @@ Each service goes through `/service-onboard`, which produces:
   output was pasted into a chat, so the empty Vault was reset and initialised again.
 - [x] Vault published on the overlay (`10.44.0.1:8200`). Reachable from node2 and
   node3; the LAN-route test is blocked.
+- [ ] Upgrade Vault first: 1.18 is out of support, and it is still empty (plan R6.3).
 - [ ] An admin policy and identity, then revoke the initial root token.
 - [ ] Back up Vault (Raft snapshot) and test the restore.
 - [ ] Move the first consumers from ansible-vault to Vault.
@@ -249,9 +267,10 @@ been drilled.
 - [x] The backup job on node1 no longer reports success without RabbitMQ (2026-11-24).
   The archive it wrote was restored by the drill the same evening, 8 of 8. The failing
   branch was exercised with a stubbed `docker`, not by stopping the live broker.
-- [ ] Reboot node3 onto its pending kernel, after a controlled Redis failover (needs the
-  owner's go-ahead; see the [runbook](runbooks/redis-failover-and-reboots.md)).
-- [ ] Have the PostgreSQL dump use a `pg_read_all_data` role instead of the superuser.
+- [x] A monthly timer on node4 runs the drill since 2026-11-29; it passed that day on the
+  new archive layout (every database).
+- [ ] The reboot of node3 moved to plan R5, and the `pg_read_all_data` role for the dump
+  to plan R3.4.
 
 **Done when** the whole platform can be restored from the off-site copy and the paper
 password alone.
@@ -265,20 +284,17 @@ power-on after AC loss, DHCP reservations, a longer Wi-Fi password).
 
 ## Backlog (no milestone)
 
-- **`ansible-lint` (26.11, 2026-11-21).** Apart from the deliberate skip in
-  `.ansible-lint`, it reports:
-  - 8 `risky-shell-pipe`: these need `set -o pipefail` and `executable: /bin/bash`,
-    because dash on 22.04 lacks pipefail;
-  - 3 `no-changed-when`;
-  - 9 `name[casing]`;
-  - 2 Jinja spacing.
-
-  None of them hides a failure that a later assertion would not catch. Fix each with a
-  live re-run of its role.
-- **A pipeline** in Gitea Actions that runs the quality gates on every push. The runner
-  exists; no pipeline does yet.
+- **`ansible-lint`.** The tools are back on node4, pinned in `ansible/requirements.txt`.
+  On 2026-11-29, 20 findings were left (`name[casing]`, `risky-shell-pipe`,
+  `no-changed-when`, `jinja[spacing]`), none in the tasks changed that day. Fix each with
+  a live re-run of its role.
+- **A pipeline** in Gitea Actions that runs the quality gates on every push (plan R7.7).
+  The runner exists; no pipeline does yet.
 
 ## Decisions pending (owner)
+
+The audit added more, with recommendations, in
+[the plan's table](audit-remediation-plan.md#decisions), starting with where alerts go.
 
 | Decision | Options | Blocks |
 |---|---|---|

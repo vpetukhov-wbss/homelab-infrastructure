@@ -31,9 +31,12 @@
 - name: Read SMART health of every disk
   ansible.builtin.shell:
     cmd: |
+      set -o pipefail
       for d in $(lsblk -dno NAME,TYPE | awk '$2=="disk"{print $1}'); do
         h=$(smartctl -H /dev/$d 2>/dev/null | sed -n 's/.*overall-health self-assessment test result: //p')
-        a=$(smartctl -A /dev/$d 2>/dev/null | awk '$1==5{r=$10} $1==9{h=$10} $1==197{p=$10} $1==198{u=$10} $1==194{t=$10} END{printf "reallocated=%s pending=%s uncorrectable=%s power_on_h=%s temp=%s", r,p,u,h,t}')
+        a=$(smartctl -A /dev/$d 2>/dev/null | awk '
+          $1==5{r=$10} $1==9{h=$10} $1==197{p=$10} $1==198{u=$10} $1==194{t=$10}
+          END{printf "reallocated=%s pending=%s uncorrectable=%s power_on_h=%s temp=%s", r,p,u,h,t}')
         echo "/dev/$d $(lsblk -dno MODEL /dev/$d | xargs): health=${h:-n/a} $a"
       done
     executable: /bin/bash
@@ -83,6 +86,22 @@
     path: /dev/watchdog0
   register: watchdog_dev
 
+# A device left by an earlier run says nothing about which driver made it. Trusting its
+# presence wrote the locked iTCO_wdt into node3's loader on the second run, so its next
+# boot would have had no watchdog. Ask the device.
+- name: Read which driver provides the watchdog device
+  ansible.builtin.command:
+    cmd: cat /sys/class/watchdog/watchdog0/identity
+  register: watchdog_identity
+  changed_when: false
+  check_mode: false
+  when: watchdog_dev.stat.exists
+
+- name: Choose the module that the next boot must load
+  ansible.builtin.set_fact:
+    watchdog_boot_module: "{{ 'softdog' if watchdog_identity.stdout == 'Software Watchdog' else watchdog_module }}"
+  when: watchdog_dev.stat.exists
+
 - name: Load the chosen watchdog driver at every boot
   ansible.builtin.copy:
     dest: /etc/systemd/system/homelab-watchdog-module.service
@@ -97,7 +116,7 @@
       [Service]
       Type=oneshot
       RemainAfterExit=yes
-      ExecStart=/sbin/modprobe {{ watchdog_module if watchdog_hw.stat.exists else 'softdog' }}
+      ExecStart=/sbin/modprobe {{ watchdog_boot_module }}
 
       [Install]
       WantedBy=sysinit.target
@@ -136,7 +155,8 @@
   when: watchdog_dev.stat.exists
   register: watchdog_conf
 
-- name: Re-execute systemd so it starts feeding the watchdog
+# Not a handler: the state below is read in this play.
+- name: Re-execute systemd so it starts feeding the watchdog  # noqa: no-handler
   ansible.builtin.systemd:
     daemon_reexec: true
   become: true
@@ -148,6 +168,7 @@
       echo "device=$( [ -e /dev/watchdog0 ] && echo present || echo absent)"
       echo "identity=$(cat /sys/class/watchdog/watchdog0/identity 2>/dev/null || echo none)"
       echo "systemd_runtime_watchdog=$(systemctl show -p RuntimeWatchdogUSec --value)"
+      echo "boot_module=$(sed -n 's#^ExecStart=/sbin/modprobe ##p' /etc/systemd/system/homelab-watchdog-module.service 2>/dev/null)"
     executable: /bin/bash
   register: watchdog_state
   changed_when: false
@@ -156,6 +177,16 @@
 - name: Report the watchdog state
   ansible.builtin.debug:
     var: watchdog_state.stdout_lines
+
+- name: Assert that the next boot loads the driver in use now
+  ansible.builtin.assert:
+    that: >-
+      watchdog_state.stdout_lines[3] ==
+      'boot_module=' ~ ('softdog' if watchdog_state.stdout_lines[1] == 'identity=Software Watchdog'
+      else watchdog_module)
+    fail_msg: "{{ watchdog_state.stdout_lines }}"
+    quiet: true
+  when: watchdog_dev.stat.exists and not ansible_check_mode
 
 # --- Kernel tunables ---------------------------------------------------------------
 - name: Kernel and VM tunables (all servers)
@@ -188,21 +219,31 @@
 - name: Docker daemon config and ordering
   when: dockerd_bin.stat.exists
   block:
-    # node1 keeps its images and volumes on a separate data root; never move it silently.
-    - name: Read Docker's current data root
+    # Two things must never move silently. The data root: node1 keeps its images and
+    # volumes on a separate one. The image store: node2 and node3 run Docker's
+    # containerd store, and a daemon.json that named overlay2 would have started their
+    # next dockerd on an empty store, without a single container (audit, 2026-11-28).
+    # So both are read from the running daemon and written back as they are.
+    - name: Read Docker's data root and image store
       ansible.builtin.command:
-        cmd: docker info --format '{{ "{{" }}.DockerRootDir{{ "}}" }}'
-      register: docker_root
+        cmd: docker info --format '{% raw %}{{.DockerRootDir}};{{.Driver}};{{.DriverStatus}}{% endraw %}'
+      register: docker_live
       changed_when: false
       check_mode: false   # it only reads; skipped, --check would show an empty data root
       become: true
 
-    - name: Template daemon.json (log rotation, live-restore, data root preserved)
+    - name: Template daemon.json (log rotation, live-restore, data root and image store kept)
       ansible.builtin.copy:
         dest: /etc/docker/daemon.json
         content: "{{ docker_daemon | to_nice_json }}\n"
         mode: "0644"
+        validate: dockerd --validate --config-file %s
       vars:
+        docker_live_root: "{{ docker_live.stdout.split(';')[0] }}"
+        docker_image_store: >-
+          {{ {'features': {'containerd-snapshotter': true}}
+             if 'io.containerd.snapshotter' in docker_live.stdout
+             else {'storage-driver': docker_live.stdout.split(';')[1]} }}
         docker_daemon_base:
           log-driver: json-file
           log-opts:
@@ -210,15 +251,15 @@
             max-file: "{{ docker_log_max_file | string }}"
           # Containers keep running while dockerd restarts (upgrades, config reloads).
           live-restore: true
-          storage-driver: overlay2
         docker_daemon: >-
-          {{ docker_daemon_base | combine({'data-root': docker_root.stdout | trim})
-             if (docker_root.stdout | trim) != '/var/lib/docker' else docker_daemon_base }}
+          {{ docker_daemon_base | combine(docker_image_store,
+             {'data-root': docker_live_root} if docker_live_root != '/var/lib/docker' else {}) }}
       become: true
       register: daemon_json
 
     # SIGHUP applies live-restore; log options apply to containers created afterwards.
-    - name: Reload dockerd (no container restarts)
+    # Not a handler: the settings are verified below, in this play.
+    - name: Reload dockerd (no container restarts)  # noqa: no-handler
       ansible.builtin.systemd:
         name: docker
         state: reloaded
@@ -238,16 +279,40 @@
       become: true
       register: docker_dropin
 
-    - name: Reload systemd units
+    - name: Reload systemd units  # noqa: no-handler
       ansible.builtin.systemd:
         daemon_reload: true
       become: true
       when: docker_dropin.changed
 
-    - name: Verify the effective Docker settings
+    - name: Read the effective Docker settings
       ansible.builtin.command:
-        cmd: docker info --format '{{ "{{" }}.LoggingDriver{{ "}}" }} live_restore={{ "{{" }}.LiveRestoreEnabled{{ "}}" }} root={{ "{{" }}.DockerRootDir{{ "}}" }}'
+        cmd: >-
+          docker info --format '{% raw %}{{.LoggingDriver}} live_restore={{.LiveRestoreEnabled}}
+          root={{.DockerRootDir}};{{.Driver}};{{.DriverStatus}}{% endraw %}'
       register: docker_effective
       changed_when: false
       failed_when: "'json-file live_restore=true' not in docker_effective.stdout"
       become: true
+
+    - name: Read daemon.json as the next start of dockerd will see it
+      ansible.builtin.slurp:
+        src: /etc/docker/daemon.json
+      register: docker_daemon_file
+      become: true
+      when: not ansible_check_mode
+
+    - name: Assert that a restart of dockerd keeps the image store
+      ansible.builtin.assert:
+        that: configured_store == running_store
+        fail_msg: "daemon.json says {{ configured_store }}, dockerd runs on {{ running_store }}"
+        quiet: true
+      vars:
+        configured: "{{ docker_daemon_file.content | b64decode | from_json }}"
+        configured_store: >-
+          {{ 'containerd' if (configured.features | default({}))['containerd-snapshotter'] | default(false)
+             else configured['storage-driver'] | default('unset') }}
+        running_store: >-
+          {{ 'containerd' if 'io.containerd.snapshotter' in docker_effective.stdout
+             else docker_effective.stdout.split(';')[1] }}
+      when: not ansible_check_mode

@@ -75,6 +75,17 @@
     daemon_reload: true
   become: true
 
+# The proof run wants exports younger than backup_exports_max_age_hours, and the timer
+# makes them at night: make a fresh set first, so that the role passes at any hour. A
+# failure here is not hidden: the proof run then reports the part that is missing.
+- name: Refresh node3's exports
+  ansible.builtin.systemd:
+    name: homelab-exports.service
+    state: started
+  delegate_to: "{{ backup_sync_host }}"
+  become: true
+  failed_when: false
+
 # A backup system that has never run is an assumption, not a safeguard. Run it once
 # now; the script fails loudly if the archive does not decrypt and list cleanly.
 - name: Run the backup once to prove it works

@@ -25,6 +25,30 @@
     restore_drill_newest: >-
       {{ restore_drill_found.results | map(attribute='files') | map('sort', attribute='path') | map('last') | list }}
 
+# The archive must hold every database the live primary has, so ask it: only names
+# leave it. A node in recovery answers with nothing.
+- name: Ask both PostgreSQL nodes for the primary's databases
+  ansible.builtin.shell:
+    cmd: |
+      set -o pipefail
+      c=$(docker ps --format '{% raw %}{{.Names}}{% endraw %}' | grep -xE 'postgres-(primary|replica)')
+      docker exec -u postgres "$c" psql -XAtc "select string_agg(datname, ' ') from pg_database where not datistemplate and not pg_is_in_recovery()"
+    executable: /bin/bash
+  delegate_to: "{{ item }}"
+  loop: "{{ groups['data_primary'] + groups['data_replica'] }}"
+  register: restore_drill_asked
+  changed_when: false
+
+- name: Assert that exactly one node answers as the primary
+  ansible.builtin.assert:
+    that: restore_drill_asked.results | map(attribute='stdout') | select | list | length == 1
+    fail_msg: Expected exactly one PostgreSQL primary.
+    quiet: true
+
+- name: Remember the live databases
+  ansible.builtin.set_fact:
+    restore_drill_live_databases: "{{ restore_drill_asked.results | map(attribute='stdout') | select | first }}"
+
 - name: Install the drill
   ansible.builtin.template:
     src: restore-drill.sh.j2
@@ -59,6 +83,7 @@
           {{ vault_backup_passphrase }}
           {{ vault_pg_password }}
           {{ vault_rabbitmq_password }}
+          {{ restore_drill_live_databases }}
       register: restore_drill_run
       changed_when: false
       failed_when: false

@@ -1,7 +1,7 @@
 # Security Posture
 
-> **Status:** verified by direct inspection, last updated **2026-11-21** (node4:
-> **2026-11-24**). Every control
+> **Status:** verified by direct inspection, last updated **2026-11-29** (a full audit on
+> 2026-11-28, fixes on 2026-11-29). Every control
 > below was checked against the running systems, not against the Ansible roles that are
 > supposed to produce them. The two had diverged more than once — see
 > [the overlay binding that protected nothing](#the-overlay-binding-that-protected-nothing)
@@ -16,7 +16,7 @@ What each machine listens on, and from where it can be reached.
 
 | Host | Reachable from the LAN | Overlay only (`10.44.0.x`, via `wg1`) | Loopback only |
 |---|---|---|---|
-| node1-gateway | 2222 SSH (LAN subnet + legacy `wg0` only), 80, 443 Caddy | 2022 SFTP, 8200 Vault, 26379 Sentinel, 5672 + 15672 RabbitMQ | — |
+| node1-gateway | 2222 SSH (LAN subnet + legacy `wg0` only), 80 Caddy; 443 is published but nothing listens behind it | 2022 SFTP, 8200 Vault, 26379 Sentinel, 5672 + 15672 RabbitMQ | — |
 | node2-data-replica | 22 SSH (LAN subnet only) | 5432 PostgreSQL, 6379 Redis, 26379 Sentinel | — |
 | node3-data | 22 SSH (LAN subnet only) | 5432 PostgreSQL, 6379 Redis, 26379 Sentinel, 8080 nginx, 3000 + 2223 Gitea | — |
 | node4 (laptop) | 2345 SSH from any source, including the router forward (the tracked exception), 51821/udp WireGuard | — (no service published yet) | — |
@@ -27,6 +27,12 @@ the servers. Verified: from node1, 2345 is open and a listener on another port i
 `sshd -T`; a new login from outside. It joined `wg1` the same day: a test listener on
 `10.44.0.4` answered node2 over the tunnel and was blocked over the LAN, with the guard's
 drop counter rising. A reboot has not yet proven that the controls come back (roadmap M3).
+
+The audit of 2026-11-28 repeated the tests: from a LAN host only SSH and node1's `:80`
+answer, the LAN-route attack reaches none of the 14 overlay ports, and of 28 TCP ports
+probed from the Internet none answered (2345, open by design, was left out). The ufw
+rules and Docker's published ports cover IPv6 too, so "LAN only" relies on the router and
+on the machines having no global IPv6 address.
 
 ## The overlay guard — the control that actually keeps services private
 
@@ -68,7 +74,18 @@ this network".
 Key-only on every machine, verified against `sshd -T` and a real password attempt.
 Since 2026-11-21 also: `X11Forwarding no`, `AllowAgentForwarding no`,
 `AllowTcpForwarding local`, `MaxAuthTries 3`. ufw accepts SSH only from the LAN subnet
-and `wg1` — never "Anywhere" — so an accidental router forward cannot expose it.
+and `wg1` — never "Anywhere" — so an accidental router forward cannot expose it. The
+exception is node4's 2345, open to any source until M4.
+
+Admin keys that each node accepts for `vpetukhov` (2026-11-28). No role manages this
+list yet (plan R4.1):
+
+| Node | Keys |
+|---|---|
+| node1 | the owner's workstation key, the controller key |
+| node2 | the controller key |
+| node3 | the controller key, node4's GitHub account key (to be removed) |
+| node4 | the owner's workstation key, the controller key |
 
 ### Ansible verifies host keys
 
@@ -104,7 +121,9 @@ Initialised on 2026-11-21 with **one unseal key** (single owner). The key and th
 root token are on paper with the owner — never on a node, in the repository or in a chat.
 Only after init was it moved from `127.0.0.1` to the overlay (`10.44.0.1:8200`): node2
 and node3 reach it over `wg1`, and the LAN-route test is blocked for 8200 as for every
-other overlay port. Vault re-seals on every restart and is unsealed by hand.
+other overlay port. Vault re-seals on every restart and is unsealed by hand; it has been
+sealed since node1's restart on 2026-11-26. Since 2026-11-29 its TLS key is mode 0640:
+its owner and the group Vault runs in can read it (the role checks that).
 
 The first init's output was pasted into a chat transcript. Vault was still empty, so it
 was reset (data directory replaced) and initialised again; the leaked key opens nothing.
@@ -119,26 +138,30 @@ held passwords at `0644` (the old single-file Redis and Sentinel configs) were r
 
 ### Fail2Ban
 
-sshd jail active on all four, banning through `ufw` (the role asserts the action). On
-node4 a failed login from node1 raised the jail's count from 0 to 1 (2026-11-24); no ban
-has been triggered as a test. `ignoreip` is loopback, the
-overlay and the controller's own address — **not** the whole LAN, which is hostile and
-must be bannable. The role fails the play if that policy does not hold.
+sshd jail active on all four, banning through `ufw` (the role asserts the action). Since
+2026-11-29 all four read `ssh.service`, `sshd` and `sshd-session` from the journal (the
+role asserts it), and on that day one failed login from another node was counted on each
+of the four. No ban has been triggered as a test. The jail runs in normal mode: it counts
+failed authentication attempts, not scanners that disconnect before trying. `ignoreip` is
+loopback, the overlay and the controller's own address — **not** the whole LAN, which is
+hostile and must be bannable. The role fails the play if that policy does not hold.
 
-### LXD on node4
+### LXD
 
-Ubuntu's installer puts the first account in the `lxd` group, and
-`lxd-installer.socket` installs LXD for that group on request. Together they are root
-without a password, which would undo keeping the account out of `docker`. Since
-2026-11-24 (role `lxd_disabled`) the group is empty and the socket masked and gone,
-asserted on every run. On node1–3 the account is still in `lxd`; there it adds nothing to
-the `docker` gap below.
+Ubuntu's installer puts the first account in the `lxd` group. Where
+`lxd-installer.socket` exists it installs LXD for that group on request, and LXD starts
+privileged containers for it: root without a password. Since 2026-11-29 (role
+`lxd_disabled`, asserted on every run) the group is empty on all four, the installer
+socket is masked on node2 and node4, and the LXD snap is disabled on node1 and node3.
 
 ### Backups
 
 AES-256 encrypted (openssl, pbkdf2, 200k iterations), verified by decrypting and listing
 before the archive is given its name, and **copied to node3's disk** after every run.
-Credentials reach the tools through environment variables, never argv.
+Credentials reach the tools through environment variables, never argv. Since 2026-11-29
+every PostgreSQL database is dumped, a missing part fails the run, and an incomplete run
+prunes nothing. A monthly timer on node4 restores the newest archive (see
+[the runbook](../runbooks/backup-restore.md)).
 
 ### Sync key (SFTP mirror and backup)
 
@@ -151,23 +174,31 @@ restrict,from="10.44.0.1",command="/usr/bin/rrsync /srv/homelab-sync/data" ssh-e
 ~~~
 
 The account's `authorized_keys` is root-owned and outside the rrsync root. The role
-proves a shell command is refused. Before 2026-11-21 the key logged in as `vpetukhov` —
+proves a shell command is refused. rrsync still allows delete inside its root, so root on
+node1 can delete node3's backup copies (a known gap). Before 2026-11-21 the key logged in as `vpetukhov` —
 root through the `docker` group — so root on node1 meant root on node3.
 
 ## Known gaps
 
 | Gap | Risk | Fix |
 |---|---|---|
+| **Nothing alerts** | A failed backup, a sealed Vault or a restarted node goes unnoticed (Vault was sealed for two days) | Plan R2, later HomeLab Pulse |
 | **Vault holds nothing yet; the root token is live** | Secrets still sit in ansible-vault files; the initial root token can do anything | Admin policy + identity, then revoke the root token; raft snapshot in the backup (roadmap M7) |
-| **No TLS at the edge** | Gitea logins cross the LAN in clear text | A DNS name + certificate before any router forward |
+| **No TLS at the edge** | Gitea logins cross the LAN in clear text, and anyone on the LAN sees the sign-in page | Restrict `/git/` to the overlay until M6 (plan R4.5); a DNS name + certificate before any router forward |
 | **Backup key next to the archives** | Whoever takes node1's disk can decrypt its archives | Encrypt to an `age` public key; keep the identity offline |
 | **No off-site backup** | Both copies are in the same building | Weekly copy off site |
-| **`docker` group = root** | The admin SSH key alone is root on node1–3; on node4 the account is in neither `docker` nor `lxd` | Move compose tasks to `become`, drop both groups |
+| **node1's sync key can delete node3's copies** | Root on node1 can destroy both copies | A write-only key without delete for the archive push (plan R3.5) |
+| **No disk is encrypted** | Whoever takes node4's disk gets the vault password file and three SSH keys without a passphrase | Owner's decision: disk encryption at a reinstall, a typed vault password, or accept it |
+| **node4's account is root on every node** | The vault password file opens the sudo passwords; the account takes logins from the Internet | M4 removes the Internet path; plan R8.9 |
+| **`docker` group = root** | The admin SSH key alone is root on node1–3; node4's account is in neither `docker` nor `lxd` | Move compose tasks to `become`, drop the group |
 | **node4 SSH is Internet-forwarded** | The one genuinely public attack surface; key-only auth and Fail2Ban stand in front of it, and the firewall has to let 2345 in from anywhere | M4: remove the forward and the exception (`inventory/group_vars/controller/firewall.yml`), use WireGuard for remote access |
-| **Legacy `wg0` on node1 (and node4's restored copy)** | node1: an open port and a tunnel with one SSH login in the journal (2026-05-07) and no handshake since the 2026-11-21 boot. node4: the config was restored to `/etc/wireguard/restored-from-laptop/` and is inactive | Decide on one remote-access design; remove the other |
+| **Legacy `wg0` on node1 (and node4's restored copy)** | node1: an open port, and whoever holds the old client key is forwarded and masqueraded into the LAN; no role manages it, no handshake since at least 2026-11-21. node4: the restored config is inactive | Remove it (plan R4.2) |
+| **CI job containers reach overlay services** | A job can open connections to PostgreSQL, Redis and RabbitMQ; only passwords stop it | Rules in `DOCKER-USER` before the first pipeline (plan R4.8) |
 | **Reused sudo password** | node1–3 share one sudo password (node4 has its own) | Per-host passwords, kept in Vault (initialised, still empty) |
 | **PostgreSQL superuser over the overlay** | Every user incl. superuser may connect from `10.44.0.0/24` | A `pg_read_all_data` role for backups; superuser local-only |
-| **End-of-life versions** | Gitea 1.22, RabbitMQ 3.13 no longer receive fixes | Planned upgrades, after a backup |
+| **Kernel updates wait for reboots** | node2, node3 and node4 run older kernels than installed | Plan R5 |
+| **Docker Engine is not updated automatically** | Four different versions; unattended-upgrades skips Docker's repository | One pinned version, a monthly window (plan R6.5, R6.6) |
+| **End-of-life versions** | Gitea 1.22, RabbitMQ 3.13, Vault 1.18 and nginx 1.27 no longer receive fixes; Ubuntu 22.04 (node1, node3) leaves standard support in 2027 | Planned upgrades, after a backup (plan R6) |
 
 ## The overlay binding that protected nothing
 

@@ -13,17 +13,26 @@ Lose these and recovery means a monitor and keyboard at every node.
 
 ## Make a bundle (after every meaningful change)
 
+From `ansible/` on node4:
+
 ~~~bash
-scripts/make-recovery-bundle.sh
-# root-only material, e.g. this machine's /etc/wireguard:
-sudo tar -C /etc -cf /root/etc-wireguard.tar wireguard && sudo install -m 600 -o "$USER" /root/etc-wireguard.tar ~/etc-wireguard.tar
-scripts/make-recovery-bundle.sh --etc-wireguard-tar ~/etc-wireguard.tar && shred -u ~/etc-wireguard.tar
+~/homelab/.venv/bin/ansible-playbook playbooks/recovery-bundle.yml
 ~~~
+
+The playbook adds this machine's root-only `/etc/wireguard`, built in memory.
+`scripts/make-recovery-bundle.sh` on its own leaves it out.
 
 Output: `~/homelab-recovery/homelab-recovery-YYYYMMDD-HHMM.tar.gpg` (+ `.sha256`),
 encrypted with the homelab password, verified by decrypting and listing it.
 
-**Copy it to at least two places that are not this machine.** Keep the password
+**Copy it to at least two places that are not this machine.** From your own computer:
+
+~~~bash
+scp -P 2345 'vpetukhov@<address>:homelab-recovery/*' .
+sha256sum -c homelab-recovery-*.sha256
+~~~
+
+ Keep the password
 somewhere else (password manager *and* paper). Never in `/tmp`: on Ubuntu it is tmpfs,
 which is how the 2026-11-20 bundle was lost.
 
@@ -36,7 +45,7 @@ To change the homelab password to one you can remember:
 run `sudo homelab-restore`. It asks for the homelab password once and restores the SSH
 identity, the vault password, the repository with full history plus the git-ignored
 inventory, the WireGuard backups, Claude Code's project memory, and recreates the Ansible
-virtualenv.
+virtualenv from `ansible/requirements.txt`.
 
 Then bring back the terminal session that survives a dropped connection:
 

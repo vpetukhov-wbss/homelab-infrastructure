@@ -1,0 +1,10 @@
+# Managed by Ansible (homelab), roles/restore_drill_schedule
+[Unit]
+Description=Homelab restore drill: the newest backup into throwaway containers
+
+[Service]
+Type=oneshot
+Environment=LANG=C.UTF-8
+WorkingDirectory=%h/Projects/homelab-infrastructure/ansible
+ExecStart=%h/homelab/.venv/bin/ansible-playbook playbooks/restore-drill.yml
+TimeoutStartSec=1h
