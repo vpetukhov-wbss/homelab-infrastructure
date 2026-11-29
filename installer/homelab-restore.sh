@@ -49,8 +49,9 @@ echo "  ssh keys, config, known_hosts .......... restored"
 install -m 600 -o "$U" -g "$U" "$SRC/.homelab_vault_pass" "$H/.homelab_vault_pass"
 echo "  ~/.homelab_vault_pass .................. restored"
 
-# 3. Side directories: WireGuard config backup, old Ansible workspace, audit notes.
-for d in homelab-backups homelab homelab-audit; do
+# 3. Side directories: WireGuard config backup, old Ansible workspace, audit notes, the
+#    client script and peer list for the owner's devices.
+for d in homelab-backups homelab homelab-audit homelab-remote; do
   [[ -d "$SRC/$d" ]] || continue
   [[ -e "$H/$d" ]] && mv "$H/$d" "$H/$d.before-restore.$(date +%s)"
   cp -a "$SRC/$d" "$H/$d"; chown -R "$U:$U" "$H/$d"
@@ -94,8 +95,8 @@ else
   fi
 fi
 
-# 6. The old laptop's /etc/wireguard (road-warrior wg0). Copied, NOT enabled: its address
-#    collides with node1's wg0 and needs a decision first.
+# 6. The bundled /etc/wireguard of the old controller. Copied, NOT enabled: the overlay
+#    role writes wg1 again, and an old road-warrior wg0 collides with node1's.
 if [[ -f "$STAGE/etc-wireguard.tar" ]]; then
   install -d -m 700 /etc/wireguard/restored-from-laptop
   tar -xf "$STAGE/etc-wireguard.tar" -C /etc/wireguard/restored-from-laptop --strip-components=1
@@ -107,11 +108,15 @@ fi
 # Refresh the package lists first: an install without a cable runs offline from the ISO,
 # and its lists point at versions the mirror no longer serves (404 on install).
 apt-get update -qq >/dev/null
-apt-get install -y -qq git python3-venv >/dev/null
+apt-get install -y -qq git python3-venv shellcheck >/dev/null
 if [[ ! -x "$H/homelab/.venv/bin/ansible-playbook" ]]; then
   echo "  creating the Ansible virtualenv (needs network) ..."
   as_user python3 -m venv "$H/homelab/.venv"
-  as_user "$H/homelab/.venv/bin/pip" install -q --upgrade pip ansible
+  # Pinned versions, lint tools included. An older repository may not carry the file.
+  PIP_ARGS=(ansible)
+  [[ -f "$R/ansible/requirements.txt" ]] && PIP_ARGS=(-r "$R/ansible/requirements.txt")
+  as_user "$H/homelab/.venv/bin/pip" install -q --upgrade pip
+  as_user "$H/homelab/.venv/bin/pip" install -q "${PIP_ARGS[@]}"
 fi
 echo "  Ansible ................................ $(as_user "$H/homelab/.venv/bin/ansible" --version | head -1)"
 

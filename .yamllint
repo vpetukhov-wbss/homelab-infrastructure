@@ -1,0 +1,21 @@
+---
+# yamllint for the platform's YAML. The same rules as ansible-lint's, so that both tools
+# agree. The application under apps/ and the Claude setup have their own checks.
+extends: default
+
+rules:
+  braces:
+    max-spaces-inside: 1
+  comments:
+    min-spaces-from-content: 1
+  comments-indentation: false
+  line-length:
+    max: 160
+  octal-values:
+    forbid-implicit-octal: true
+    forbid-explicit-octal: true
+
+ignore: |
+  /apps/
+  /.claude/
+  /installer/build/

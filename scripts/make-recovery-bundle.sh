@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # Build the encrypted controller recovery bundle: everything that exists only on the
-# controller, sealed with the homelab password (~/.homelab_recovery_pass).
+# controller, sealed with the homelab password (~/.homelab_recovery_pass, or else
+# ~/.homelab_vault_pass, which holds the same password).
 #
 # Contents: ~/.ssh, ~/.homelab_vault_pass, ~/homelab-backups, ~/homelab (minus the
-# venv), ~/homelab-audit, Claude Code project memory, a git bundle of the repository
-# (all refs, including unpushed commits) plus a tar of uncommitted and git-ignored
-# files (real inventory, ansible-vault files), and optionally /etc/wireguard.
+# venv), ~/homelab-audit, ~/homelab-remote, Claude Code project memory, a git bundle of
+# the repository (all refs, including unpushed commits) plus a tar of uncommitted and
+# git-ignored files (real inventory, ansible-vault files), and optionally
+# /etc/wireguard. playbooks/recovery-bundle.yml runs this with /etc/wireguard.
 #
 # Prints names and counts only — never contents. Restore with installer/homelab-restore.sh
 # (the installer stick runs it as `sudo homelab-restore`).
@@ -23,6 +25,9 @@ EOF
 H="$HOME"
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PASS="$H/.homelab_recovery_pass"
+# set-homelab-password.sh writes the same password to both files, and a restored
+# controller has only the vault one. Falling back needs no second copy of the secret.
+[[ -s "$PASS" ]] || PASS="$H/.homelab_vault_pass"
 OUT="$H/homelab-recovery"
 WG_TAR=""
 while [[ $# -gt 0 ]]; do
@@ -34,7 +39,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 die() { echo "error: $*" >&2; exit 1; }
-[[ -s "$PASS" ]] || die "missing $PASS (run scripts/set-homelab-password.sh)"
+[[ -s "$PASS" ]] || die "missing ~/.homelab_vault_pass (run scripts/set-homelab-password.sh)"
 for c in gpg git tar; do command -v "$c" >/dev/null || die "missing command: $c"; done
 
 umask 077
@@ -66,7 +71,7 @@ fi
 
 # 3. Stream everything into one encrypted file (no plaintext tarball on disk).
 paths=(home/vpetukhov/.ssh home/vpetukhov/.homelab_vault_pass)
-for p in homelab-backups homelab homelab-audit; do
+for p in homelab-backups homelab homelab-audit homelab-remote; do
   [[ -e "$H/$p" ]] && paths+=("home/vpetukhov/$p")
 done
 # Claude Code: project MEMORY only — not session transcripts (they hold tool output).
