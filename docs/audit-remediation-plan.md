@@ -9,10 +9,9 @@
 > is done, its lasting facts move into `PROJECT-CONTEXT.md`, `security/posture.md` and
 > the roadmap. Delete this file when the last stage is done.
 >
-> **Progress on 2026-11-29:** the steps that needed neither the owner nor a restart of a
-> service are done: R0 except the owner's copy, and parts of R3, R4 and R7. R1 is written.
-> The code and documents are on branch `fix/audit-remediation`, in a pull request that
-> waits for the owner's review. The live machines already run them.
+> **Progress on 2026-11-29:** the steps that needed neither the owner nor a reboot are
+> done and merged (pull request #23): R0 except the owner's copy of the bundle, R1, and
+> parts of R3, R4 and R7. The machines run what `main` holds.
 
 ## What the audit confirmed
 
@@ -117,10 +116,9 @@ that at any time.
 
 M1 is done only while "no deployed claim is false". The audit found sentences that are
 false or stale today. The repository is public, so this stage follows R0 at once.
-Written on 2026-11-29. The boxes stay open until the pull request is merged and GitHub
-shows the result.
+Done on 2026-11-29, in pull request #23 and a short follow-up to it.
 
-- [ ] R1.1 `PROJECT-CONTEXT.md`.
+- [x] R1.1 `PROJECT-CONTEXT.md`.
   - Section 8: node1's unplanned restart on 2026-11-26 at 06:20 UTC. The journal stops
     without a shutdown and the machine is back 2.5 minutes later. The cause is not
     known. Vault stayed sealed and nobody noticed for two days.
@@ -131,14 +129,14 @@ shows the result.
     start and never on reload; the backup's `redis-cli --rdb` leaves a phantom replica
     `10.44.0.1:0` in every Sentinel; the lint tools were lost in the reinstall because
     `homelab-restore` installs only Ansible.
-- [ ] R1.2 `roadmap.md`. The "Done" list says more than was observed:
+- [x] R1.2 `roadmap.md`. The "Done" list says more than was observed:
   - CI: job containers are configured without the Docker socket, and no job has run;
   - SMART: the disks are watched, and the warnings reach nobody;
   - Docker log rotation: not in effect for the containers on node2 and node3 until R5.
 
   Also a pointer to this plan before M4, the header date, the gaps of `posture.md` that
   have no item anywhere, and the changes listed under "What changes in the roadmap".
-- [ ] R1.3 `security/posture.md`. Add what is missing: no disk is encrypted; kernel
+- [x] R1.3 `security/posture.md`. Add what is missing: no disk is encrypted; kernel
   reboots are pending on three nodes; Docker Engine is outside unattended-upgrades;
   Vault 1.18 and nginx 1.27 are out of support and Ubuntu 22.04 leaves standard support
   in 2027; published ports and ufw rules also cover IPv6, so "LAN only" rests on the
@@ -147,19 +145,19 @@ shows the result.
   manages it; the LXD snap is installed on node1 and node3; Fail2Ban runs in normal
   mode, which ignores scanners that never try to log in. Add the list of admin keys
   each node accepts.
-- [ ] R1.4 `architecture/overview.md` and `README.md`. Port 443 is published and
+- [x] R1.4 `architecture/overview.md` and `README.md`. Port 443 is published and
   nothing listens behind it. node4 has been on `wg1` since 2026-11-24. The service
   catalog rows for Vault and the backup say what is true today.
-- [ ] R1.5 `security/secrets-management.md`, `runbooks/controller-recovery.md` and
+- [x] R1.5 `security/secrets-management.md`, `runbooks/controller-recovery.md` and
   `inventory/secrets.example.yml`: the recovery password file, node4's own vault file,
   and every secret variable in use.
-- [ ] R1.6 `owner-checklist.md`, in Bulgarian. Add: unseal Vault; two copies of the
+- [x] R1.6 `owner-checklist.md`, in Bulgarian. Add: unseal Vault; two copies of the
   bundle off node4; the stick out of node2 and the go-ahead for its reboot; the
   go-ahead for node3's reboot; the BIOS and router checks of this plan. Rewrite the
   Wi-Fi password step: node4 has only Wi-Fi, so the step as written cuts off node4,
   Claude Code and the only remote path. The new step is done at home, with node4 on a
   cable, so that it stays reachable while the key changes on the router and on node4.
-- [ ] R1.7 Runbooks. A new one for "a node restarted on its own": check the guard,
+- [x] R1.7 Runbooks. A new one for "a node restarted on its own": check the guard,
   `wg1`, the containers, quorum and replication, unseal Vault, record it in section 8.
   Add `vault status` to the checks after a reboot.
 

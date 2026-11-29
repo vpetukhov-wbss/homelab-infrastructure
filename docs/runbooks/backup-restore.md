@@ -10,6 +10,9 @@
 Nightly at 00:00 UTC (`homelab-backup.timer`, node1). node3 snapshots its own SQLite and
 Gitea at 23:40 UTC (`homelab-exports.timer`) for the job to pull.
 
+There is no point-in-time recovery. After a mistake in PostgreSQL the way back is the
+last nightly dump, so up to about 24 hours of changes can be lost (plan R3.10 and R8.3).
+
 A part that cannot be read costs only itself. The job still archives and copies the rest,
 logs `ERROR:` with the part's name, prunes nothing and fails the systemd unit. The same
 holds for node3's exports. Check `systemctl --failed` and `journalctl -u homelab-backup`

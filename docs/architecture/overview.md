@@ -1,6 +1,7 @@
 # Architecture Overview
 
-> **Status:** describes the platform **as actually deployed**, verified on 2026-11-21,
+> **Status:** describes the platform **as actually deployed**, last checked against the
+> running systems on 2026-11-29,
 > on the four machines that exist. Anything not deployed is listed under
 > [Planned](#planned-not-deployed) or [Explicitly cut](#explicitly-cut) and is not
 > implied anywhere else in this document. The goal and milestones are in
@@ -27,7 +28,7 @@ Two constraints shape every decision here, and both are hardware-imposed:
 | `node1-gateway` | 192.168.0.101 (also .23) | 10.44.0.1 | Ubuntu 22.04.5 | Edge: Caddy, Vault, SFTP primary, Sentinel, RabbitMQ, backup job |
 | `node2-data-replica` | 192.168.0.28 | 10.44.0.2 | Ubuntu 24.04 | PostgreSQL **primary**, Redis, Sentinel |
 | `node3-data` | 192.168.0.103 | 10.44.0.3 | Ubuntu 22.04.5 | PostgreSQL standby, Redis, SFTP mirror, Sentinel, **app host** (nginx + SQLite) |
-| laptop (`node4`) | 192.168.0.35 (Wi-Fi, static) | 10.44.0.4 | Ubuntu 26.04.1 | Ansible + Claude Code controller, headless since 2026-11-22; joins the platform in [roadmap](../roadmap.md) M3 |
+| laptop (`node4`) | 192.168.0.35 (Wi-Fi, static) | 10.44.0.4 | Ubuntu 26.04.1 | Ansible + Claude Code controller, headless since 2026-11-22, on `wg1` since 2026-11-24; one reboot left in [roadmap](../roadmap.md) M3 |
 
 **Host and container names do not reliably indicate current role.** After a Redis
 failover the names invert: `node2-data-replica` holds the PostgreSQL *primary*, and
