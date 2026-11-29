@@ -39,7 +39,7 @@ One owner, four machines, and:
 | Hardware | Lenovo desktop, Pentium G620 | Lenovo desktop, Pentium G630 | Dell OptiPlex 755, Core 2 Duo | ThinkPad L470, i5-6200U |
 | RAM / disk | 3.7 GB / 250 GB HDD | 3.7 GB / 250 GB HDD | 3.7 GB / 500 GB HDD | 7.3 GB / 256 GB SSD |
 | Network | wired | wired | wired | Wi-Fi |
-| Runs | **Edge**: Caddy, Vault, SFTP, RabbitMQ, Sentinel, backups | PostgreSQL **primary**, Redis, Sentinel | PostgreSQL standby, Redis, Sentinel, app host, Gitea + CI runner, SFTP mirror, backup copy | **Controller** (Ansible, Claude Code), headless since 2026-11-22. Next: joins wg1, then MongoDB, Vaultwarden, LocalStack and monitoring |
+| Runs | **Edge**: Caddy, Vault, SFTP, RabbitMQ, Sentinel, backups | PostgreSQL **primary**, Redis, Sentinel | PostgreSQL standby, Redis, Sentinel, app host, Gitea + CI runner, SFTP mirror, backup copy | **Controller** (Ansible, Claude Code), headless since 2026-11-22, on wg1 since 2026-11-24. Next: a reboot, WireGuard remote access, then MongoDB, Vaultwarden, LocalStack and monitoring |
 
 The CPUs have two cores and the disks spin. **Disk I/O is the ceiling**, and containers
 do not change that. Memory is not the limit yet. Measured on the live machines on
@@ -119,7 +119,7 @@ flowchart LR
     internet -. "planned: four UDP ports for WireGuard<br/>then 2345 is closed" .-> peer
 
     lanhost -- "SSH, LAN subnet only" --> nodessh["node1 :2222<br/>node2 :22 · node3 :22<br/>keys only · Fail2Ban"]
-    lanhost -- "HTTP / HTTPS" --> caddy["node1 Caddy<br/>:80 / :443<br/>no router forward yet"]
+    lanhost -- "HTTP" --> caddy["node1 Caddy<br/>:80 (no TLS yet)<br/>no router forward yet"]
     lanhost -- "adds a route<br/>to 10.44.0.x" --x guard{{"overlay guard<br/>raw table: drops overlay<br/>traffic not from wg1"}}
     peer --> guard
     caddy -- "reverse proxy" --> guard
@@ -147,15 +147,16 @@ flowchart TB
         direction LR
         exp["23:40 · node3<br/>SQLite .backup<br/>gitea dump"] -- "pulled via<br/>rrsync" --> job["00:00–00:15 · node1<br/>backup job finds today's<br/>primary and master first<br/>+ RabbitMQ definitions<br/>+ WireGuard config"]
         job --> arc[("AES-256 archive<br/>node1 · 21 kept<br/>verified by decrypt")]
-        arc --> copy[("copy on node3<br/>30 days")]
+        arc --> copy[("copy on node3<br/>30 days, newest 14 always")]
         copy -.-> off[/"off-site copy:<br/>not yet"/]
     end
-    live -. "pg_dump + roles from the primary<br/>RDB from the master · SFTP tree" .-> nightly
+    live -. "every database + roles from the primary<br/>RDB from the master · SFTP tree" .-> nightly
 ~~~
 
 A standby and a mirror copy a `DROP TABLE` within milliseconds, so only the encrypted
 archives count as backups. The current archive format was restored in full, into throwaway
-containers, on 2026-11-24 (`restore-drill.yml`); there is no off-site copy (roadmap M8).
+containers, on 2026-11-29, and a monthly timer repeats that (`restore-drill.yml`); there is
+no off-site copy (roadmap M8).
 
 ## When a machine dies
 
@@ -223,7 +224,7 @@ here with their tests, and a Compose file for local development. **It is not dep
 yet**: only the agent has an Ansible role. How it works, with sequence diagrams and
 flowcharts: [apps/homelab-pulse/README.md](apps/homelab-pulse/README.md).
 
-## Status on 2026-11-24
+## Status on 2026-11-29
 
 **Running, and checked against the live systems:**
 
@@ -233,8 +234,9 @@ flowcharts: [apps/homelab-pulse/README.md](apps/homelab-pulse/README.md).
 - Vault (initialised, on the overlay only, no secrets in it yet; unsealed by hand after
   every restart);
 - Gitea with its Actions runner (registered, no pipelines yet);
-- nightly encrypted backups with an off-node copy;
-- key-only SSH, Fail2Ban, SMART monitoring and watchdogs on every server.
+- nightly encrypted backups with an off-node copy and a monthly restore drill;
+- key-only SSH, Fail2Ban, SMART monitoring and watchdogs on every server. Nothing sends
+  an alert yet.
 
 **In development:** HomeLab Pulse (see above).
 
@@ -242,9 +244,11 @@ flowcharts: [apps/homelab-pulse/README.md](apps/homelab-pulse/README.md).
 2026-11-24 it has the firewall, the overlay guard and Fail2Ban, and it is on wg1;
 Docker, smartd and the watchdog run there too. Its SSH (2345, keys only) is the one port the router forwards.
 
-**Next:** reboot node4 to prove that all of it comes back. After that come
-WireGuard remote access, and then MongoDB, Vaultwarden, LocalStack and monitoring on
-node4. Open security gaps are listed in [docs/security/posture.md](docs/security/posture.md).
+**Next:** the fixes that an audit found, in
+[docs/audit-remediation-plan.md](docs/audit-remediation-plan.md), including pending
+reboots. After that come WireGuard remote access, and then MongoDB, Vaultwarden,
+LocalStack and monitoring on node4. Open security gaps are listed in
+[docs/security/posture.md](docs/security/posture.md).
 
 ## Rebuild and operate
 

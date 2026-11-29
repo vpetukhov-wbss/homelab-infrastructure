@@ -4,17 +4,20 @@
 
 | Copy | Location |
 |---|---|
-| Primary | node1 `/home/vpetukhov/backups/homelab-YYYYMMDD-HHMMSS.tar.gz.enc` (newest 21) |
-| Second disk | node3 `/srv/homelab-sync/data/backups/` (pruned after 30 days by node3) |
+| Primary | node1 `/home/vpetukhov/backups/homelab-YYYYMMDD-HHMMSS.tar.gz.enc` (newest 21; pruned only by a complete run) |
+| Second disk | node3 `/srv/homelab-sync/data/backups/` (node3 prunes copies older than 30 days, and always keeps the newest 14) |
 
 Nightly at 00:00 UTC (`homelab-backup.timer`, node1). node3 snapshots its own SQLite and
-Gitea at 23:40 UTC (`homelab-exports.timer`) for the job to pull. A failed or partial
-run fails the systemd unit: check `systemctl --failed` and
-`journalctl -u homelab-backup` on node1.
+Gitea at 23:40 UTC (`homelab-exports.timer`) for the job to pull.
 
-`backup.yml` runs the job once. More than 6 h after the nightly export that run ends with
-`node3 exports are stale` and an error, although the archive is complete: start
-`homelab-exports.service` on node3 first.
+A part that cannot be read costs only itself. The job still archives and copies the rest,
+logs `ERROR:` with the part's name, prunes nothing and fails the systemd unit. The same
+holds for node3's exports. Check `systemctl --failed` and `journalctl -u homelab-backup`
+on node1. Nothing alerts yet.
+
+`backup.yml` makes node3 export first and then runs the job once, so it passes at any
+hour. A run of `backup.sh` by hand more than 6 h after the nightly export reports stale
+exports: start `homelab-exports.service` on node3 first.
 
 ## Decrypt
 
@@ -35,7 +38,7 @@ it with `-pass stdin` rather than putting it on a command line.
 | File | Restore |
 |---|---|
 | `postgres-globals.sql` | **First**, roles and their passwords: `psql -h <primary> -U postgres -f postgres-globals.sql` |
-| `postgres.dump` | Into the **primary**: `pg_restore -h <primary> -U postgres -d homelab --clean --if-exists postgres.dump` |
+| `postgres/<database>.dump` | One per database, listed in `postgres/databases.txt`. Into the **primary**: `createdb -h <primary> -U postgres <database>` if it is gone, then `pg_restore -h <primary> -U postgres -d <database> --clean --if-exists postgres/<database>.dump`. Archives from before 2026-11-29 hold one `postgres.dump` of `homelab` instead |
 | `redis.rdb` | Stop Redis, start it with `appendonly no` and this file as `/data/dump.rdb`, then `CONFIG SET appendonly yes` — with AOF on, Redis ignores the RDB |
 | `rabbitmq-definitions.json` | Copy it into the container, then `rabbitmqctl import_definitions <file>` (topology only, not messages). From a file: on standard input it waits forever |
 | `node3-exports/sqlite/*` | Stop the app, copy into `~/stacks/apphost/sqlite/` on node3 |
@@ -83,7 +86,7 @@ and `RESULT: everything restored`; any other result fails the play.
 | Step | What passes |
 |---|---|
 | `archive` | newer than 26 h, decrypts, every expected part present, **no part without a step below** |
-| `postgres` | globals and dump restore without errors; tables and rows as in the dump; the vault's password works and a wrong one does not; the replication role exists |
+| `postgres` | the archive lists exactly the databases of the live primary; globals and every dump restore without errors; tables and rows as in each dump; the vault's password works and a wrong one does not; the replication role exists |
 | `redis` | keys as in the snapshot, and still there after a restart from the AOF |
 | `rabbitmq` | every archived definition is in the broker, password hashes included; the vault's password works |
 | `sqlite` | `integrity_check` of every database |
@@ -91,8 +94,15 @@ and `RESULT: everything restored`; any other result fails the play.
 | `sftp` | unpacks, owned by 1001:1001 |
 | `wireguard` | the archived private key belongs to the peer node1 uses now |
 
-**Last run: 2026-11-24**, archive of 00:09 UTC the same day, everything restored in 20 s.
-PostgreSQL, RabbitMQ, SFTP and SQLite matched the live counts. Two limits:
+A user timer on node4 runs the drill on the 25th of every month
+(`systemctl --user list-timers homelab-restore-drill.timer`); the result stays in
+`journalctl --user -u homelab-restore-drill`.
+
+**Last run: 2026-11-29**, through that timer's service, archive of 09:26 UTC the same day
+(the new layout, two databases), everything restored in 21 s. Run again with a database
+that the archive lacks (`-e restore_drill_live_databases=...`), it failed on
+`postgres` and removed the decrypted data. The run of 2026-11-24 matched PostgreSQL,
+RabbitMQ, SFTP and SQLite against the live counts. Two limits:
 
 - the platform holds almost no data yet, and Redis and Gitea were empty at the source. Both
   were therefore also tried with a synthetic archive (500 keys; one user, one repository);
@@ -106,4 +116,5 @@ run killed halfway cleaned up after itself; after `kill -9` the mount stays unti
 `umount /run/homelab-restore-drill`, and the next run refuses to start.
 
 Not covered: Vault (no raft snapshot in the backup yet), MongoDB (not deployed; its dump
-will fail the drill until it gets a step), and rebuilding a machine.
+will fail the drill until it gets a step), and rebuilding a machine. A database whose
+name has other characters than letters, digits, `_` and `-` fails the backup.
