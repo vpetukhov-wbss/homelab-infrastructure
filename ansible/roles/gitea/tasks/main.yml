@@ -52,6 +52,7 @@
   register: runner_token
   changed_when: false
   when: not runner_registered.stat.exists
+  no_log: true   # the token registers a runner; -v would print it
 
 - name: Register the act_runner (one-time)
   ansible.builtin.command:

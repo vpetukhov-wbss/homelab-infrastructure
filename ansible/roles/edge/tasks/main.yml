@@ -41,13 +41,19 @@
       -addext "subjectAltName=IP:{{ wg_overlay_ip }},IP:127.0.0.1,DNS:vault.homelab"
     creates: "{{ stack_dir }}/vault-tls/vault.crt"
 
-- name: Make Vault TLS material container-readable
+# The vault process runs as uid 100, gid 1000 in the image: that group may read the
+# key, other accounts may not.
+- name: Keep the Vault TLS key to its owner and the vault group
   ansible.builtin.file:
-    path: "{{ item }}"
+    path: "{{ stack_dir }}/vault-tls/vault.key"
+    group: "1000"
+    mode: "0640"
+  become: true
+
+- name: Make the Vault TLS certificate readable
+  ansible.builtin.file:
+    path: "{{ stack_dir }}/vault-tls/vault.crt"
     mode: "0644"
-  loop:
-    - "{{ stack_dir }}/vault-tls/vault.key"
-    - "{{ stack_dir }}/vault-tls/vault.crt"
 
 - name: Install SFTP authorized key (homelab-controller pubkey)
   ansible.builtin.copy:
@@ -79,6 +85,12 @@
     chdir: "{{ stack_dir }}"
   register: compose_up
   changed_when: "'Started' in compose_up.stderr or 'Created' in compose_up.stderr"
+
+# A key the process cannot read would show only at the next start, which re-seals.
+- name: Check that Vault can read its TLS key at the next start
+  ansible.builtin.command:
+    cmd: docker exec -u vault vault test -r /vault/tls/vault.key
+  changed_when: false
 
 - name: Apply any pending Caddy restart before checking health
   ansible.builtin.meta: flush_handlers

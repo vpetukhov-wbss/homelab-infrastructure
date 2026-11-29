@@ -23,3 +23,7 @@ enabled = true
 # Read from sshd itself rather than inventory: node1 uses 2222 and the laptop 2345,
 # and a wrong port here means the jail loads fine and silently never matches.
 port    = {{ f2b_sshd_port.stdout | trim }}
+# Ubuntu's unit is ssh.service, and OpenSSH 9.8+ logs from sshd-session. The packaged
+# match of 22.04 and 24.04 (sshd.service or the sshd command) would see nothing after
+# such an upgrade.
+journalmatch = _SYSTEMD_UNIT=ssh.service + _COMM=sshd + _COMM=sshd-session

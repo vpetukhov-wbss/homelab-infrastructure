@@ -1,7 +1,19 @@
 ---
-# A member of the lxd group is root without a password: the socket installs the LXD snap as
-# root on request, and LXD starts privileged containers for the group. Ubuntu's installer puts
-# the first account in it, and node4's account is deliberately kept out of docker.
+# A member of the lxd group is root without a password: where the installer socket
+# exists it installs the LXD snap as root on request, and LXD starts privileged
+# containers for the group. Ubuntu's installer puts the first account in it. 24.04 and
+# 26.04 ship the installer socket; node1 and node3 (22.04) have the snap installed.
+- name: Look for the LXD installer socket and the LXD snap
+  ansible.builtin.shell:
+    cmd: |
+      set -o pipefail
+      systemctl list-unit-files --no-legend lxd-installer.socket | grep -q . && echo installer
+      snap list lxd 2>/dev/null | awk 'NR == 2 { print ($NF ~ /disabled/) ? "snap-disabled" : "snap-enabled" }'
+      exit 0
+    executable: /bin/bash
+  register: lxd_disabled_found
+  changed_when: false
+  check_mode: false
 
 - name: Mask the LXD installer socket
   ansible.builtin.systemd:
@@ -9,6 +21,7 @@
     state: stopped
     masked: true
   become: true
+  when: "'installer' in lxd_disabled_found.stdout_lines"
 
 # Stopping the unit leaves the file behind (RemoveOnStop defaults to no).
 - name: Remove the dead socket file
@@ -16,6 +29,33 @@
     path: /run/lxd-installer.socket
     state: absent
   become: true
+
+# Never switch off something that is in use.
+- name: Read whether LXD holds any instance
+  ansible.builtin.find:
+    paths:
+      - /var/snap/lxd/common/lxd/containers
+      - /var/snap/lxd/common/lxd/virtual-machines
+    file_type: any
+  register: lxd_disabled_instances
+  become: true
+  when: "'snap-enabled' in lxd_disabled_found.stdout_lines"
+
+- name: Assert that no instance exists
+  ansible.builtin.assert:
+    that: lxd_disabled_instances.matched == 0
+    fail_msg: LXD holds instances on this host. Decide about them before disabling it.
+    quiet: true
+  when: "'snap-enabled' in lxd_disabled_found.stdout_lines"
+
+# Reversible (snap enable lxd), unlike removing the snap. It stops the services and the
+# sockets, and `snap list` shows the snap as disabled.
+- name: Disable the LXD snap
+  ansible.builtin.command:
+    cmd: snap disable lxd
+  changed_when: true
+  become: true
+  when: "'snap-enabled' in lxd_disabled_found.stdout_lines"
 
 - name: Read the members of the lxd group
   ansible.builtin.getent:
@@ -32,22 +72,32 @@
   become: true
 
 # --- Effective state -------------------------------------------------------------
-- name: Read the group, the unit and the socket
+- name: Read the group, the installer socket, the snap and the listening sockets
   ansible.builtin.shell:
     cmd: |
       set -o pipefail
       echo "members=$(getent group lxd | cut -d: -f4)"
-      echo "enabled=$(systemctl is-enabled lxd-installer.socket)"
-      echo "active=$(systemctl is-active lxd-installer.socket)"
-      echo "socket=$(test -e /run/lxd-installer.socket && echo present || echo absent)"
+      if systemctl list-unit-files --no-legend lxd-installer.socket | grep -q .; then
+        echo "installer=$(systemctl is-enabled lxd-installer.socket)/$(systemctl is-active lxd-installer.socket)"
+      else
+        echo installer=absent
+      fi
+      snap_state=$(snap list lxd 2>/dev/null | awk 'NR == 2 { print ($NF ~ /disabled/) ? "disabled" : "enabled" }')
+      echo "snap=${snap_state:-absent}"
+      echo "sockets=$(ss -xlH | grep -c -E '/(var/snap/lxd/|run/lxd)')"
     executable: /bin/bash
   register: lxd_disabled_live
   changed_when: false
+  become: true
   when: not ansible_check_mode
 
 - name: Assert that LXD is out of reach
   ansible.builtin.assert:
-    that: lxd_disabled_live.stdout_lines == ['members=', 'enabled=masked', 'active=inactive', 'socket=absent']
+    that:
+      - lxd_disabled_live.stdout_lines[0] == 'members='
+      - lxd_disabled_live.stdout_lines[1] in ['installer=absent', 'installer=masked/inactive']
+      - lxd_disabled_live.stdout_lines[2] in ['snap=absent', 'snap=disabled']
+      - lxd_disabled_live.stdout_lines[3] == 'sockets=0'
     fail_msg: "{{ lxd_disabled_live.stdout_lines }}"
     quiet: true
   when: not ansible_check_mode
