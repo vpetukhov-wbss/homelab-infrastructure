@@ -3,7 +3,6 @@
 # take the backups with it. Never put them on the node holding the data they protect.
 backup_dir: "/home/{{ ansible_user }}/backups"
 backup_secrets_dir: /etc/homelab
-backup_db_name: homelab
 # How many encrypted archives to keep. At one run a day this is three weeks.
 backup_keep: 21
 backup_on_calendar: "daily"

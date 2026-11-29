@@ -24,6 +24,9 @@ installer/build/
 *.tar.gpg
 backups/
 Backup*/
+# Not a Visual Studio backup folder: on Windows, which ignores case, the pattern above
+# would hide new files of the Ansible backup role.
+!ansible/roles/backup/
 *.bak
 *.bak-*
 *.orig

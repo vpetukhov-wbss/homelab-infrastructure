@@ -1,0 +1,51 @@
+---
+# The restore drill runs by itself once a month. A user unit of the controller's account:
+# it needs that account's SSH key and vault password, and the account lingers
+# (persistent_session), so the timer runs without a login. The result line stays in the
+# journal: journalctl --user -u homelab-restore-drill
+- name: Create the user unit directory
+  ansible.builtin.file:
+    path: "{{ ansible_facts.env.HOME }}/.config/systemd/user"
+    state: directory
+    mode: "0755"
+
+- name: Install the restore drill service and timer
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "{{ ansible_facts.env.HOME }}/.config/systemd/user/{{ item }}"
+    mode: "0644"
+  loop:
+    - homelab-restore-drill.service
+    - homelab-restore-drill.timer
+
+- name: Enable the monthly timer
+  ansible.builtin.systemd:
+    name: homelab-restore-drill.timer
+    scope: user
+    enabled: true
+    state: started
+    daemon_reload: true
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ ansible_facts.user_uid }}"
+  when: not ansible_check_mode
+
+- name: Read when the drill runs next
+  ansible.builtin.systemd:
+    name: homelab-restore-drill.timer
+    scope: user
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ ansible_facts.user_uid }}"
+  register: restore_drill_timer
+  when: not ansible_check_mode
+
+- name: Assert that the timer is waiting
+  ansible.builtin.assert:
+    that: restore_drill_timer.status.ActiveState == 'active'
+    fail_msg: "The timer is {{ restore_drill_timer.status.ActiveState }}"
+    quiet: true
+  when: not ansible_check_mode
+
+- name: Report the next run
+  ansible.builtin.debug:
+    msg: "Next restore drill: {{ restore_drill_timer.status.NextElapseUSecRealtime }}"
+  when: not ansible_check_mode
