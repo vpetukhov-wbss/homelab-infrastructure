@@ -25,10 +25,12 @@ One owner, four machines:
 
 | Node | Today | Target |
 |---|---|---|
-| node1 | Caddy, Vault, SFTP, RabbitMQ, Sentinel, backup job | + WireGuard endpoint for remote access, TLS at the edge |
+| node1 | Caddy, Vault, SFTP, RabbitMQ, Sentinel, backup job | + TLS at the edge |
 | node2 | PostgreSQL primary, Redis, Sentinel | unchanged |
 | node3 | PostgreSQL standby, Redis, Sentinel, app host, Gitea + runner, SFTP mirror, backup copy | unchanged |
 | node4 | reinstalled headless 2026-11-22: controller on Wi-Fi, firewall, Fail2Ban and `wg1` since 2026-11-24 | headless server on `wg1` (10.44.0.4): controller + MongoDB 8, Vaultwarden, LocalStack, monitoring |
+
+Every node is also a WireGuard endpoint for the owner's devices (M4).
 
 **Why node4 gets the new services.** It has the only CPU with AVX, which MongoDB 5.0+
 requires. It also has the only SSD and the most RAM (7.3 GB). CI stays on node3 so that
@@ -225,19 +227,22 @@ Each service goes through `/service-onboard`, which produces:
   - Sentinel quorum;
   - SMART.
 
-  It still needs a receiver role, tokens in the vault, collectors for backup age, Vault's
-  seal, quorum and replication lag, and a sender. Until then plan R2 adds a small check
-  script.
+  It still needs a receiver role, a `pulse_agents` group, tokens in the vault, collectors
+  for backup age, Vault's seal, quorum and replication lag, and a sender. Until then plan
+  R2 adds a small check script.
 - [ ] **Vaultwarden**: behind Caddy with HTTPS (M6, or Caddy's internal CA while it is
   WireGuard-only). Signups off, admin token in ansible-vault. Its SQLite database and
   attachments go into the backup.
+
+`mongodb.yml` and `pulse-agent.yml` join `site.yml` when each is deployed.
 
 **Done when** each service has passed its restore drill, not only its health check.
 
 ## M6 — TLS at the edge
 
 - [ ] Choose a DNS name (decision below), then Caddy certificates and redirection from
-  HTTP to HTTPS, port 443 in use, Gitea's `ROOT_URL` on the HTTPS name.
+  HTTP to HTTPS, port 443 in use, Gitea's `ROOT_URL` on the HTTPS name, `/git/` open to
+  the LAN again if plan R4.5 closed it.
 
 **Done when** every public route is HTTPS-only with a valid certificate and HSTS.
 
@@ -252,6 +257,7 @@ Each service goes through `/service-onboard`, which produces:
 - [ ] An admin policy and identity, then revoke the initial root token.
 - [ ] Back up Vault (Raft snapshot) and test the restore.
 - [ ] Move the first consumers from ansible-vault to Vault.
+- [ ] One sudo password per server, kept in Vault (plan R8.7).
 
 **Done when** a service reads its credential from Vault, and Vault's own restore has
 been drilled.
@@ -269,8 +275,8 @@ been drilled.
   branch was exercised with a stubbed `docker`, not by stopping the live broker.
 - [x] A monthly timer on node4 runs the drill since 2026-11-29; it passed that day on the
   new archive layout (every database).
-- [ ] The reboot of node3 moved to plan R5, and the `pg_read_all_data` role for the dump
-  to plan R3.4.
+- [ ] The reboots of node3 and node2 (plan R5) and the `pg_read_all_data` role for the
+  dump (plan R3.4).
 
 **Done when** the whole platform can be restored from the off-site copy and the paper
 password alone.
