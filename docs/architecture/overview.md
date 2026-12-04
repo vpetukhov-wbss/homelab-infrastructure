@@ -205,6 +205,8 @@ account. Archives are **AES-256 encrypted at rest**, because none of these disks
 encrypted and the hardware is second-hand. A part that cannot be read costs only itself:
 the rest is archived and copied, and the run fails. Retention is 21 archives on node1,
 pruned only by a complete run, and 30 days on node3, which always keeps the newest 14.
+node3 moves each copy out of the sync account's reach as it lands (`/srv/homelab-backups`),
+so root on node1 can neither delete nor overwrite the copies already there.
 Restore: [`docs/runbooks/backup-restore.md`](../runbooks/backup-restore.md).
 
 Two properties matter more than the schedule:

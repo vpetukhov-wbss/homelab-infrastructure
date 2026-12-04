@@ -5,7 +5,13 @@
 | Copy | Location |
 |---|---|
 | Primary | node1 `/home/vpetukhov/backups/homelab-YYYYMMDD-HHMMSS.tar.gz.enc` (newest 21; pruned only by a complete run) |
-| Second disk | node3 `/srv/homelab-sync/data/backups/` (node3 prunes copies older than 30 days, and always keeps the newest 14) |
+| Second disk | node3 `/srv/homelab-backups/`, root only (node3 prunes copies older than 30 days, and always keeps the newest 14) |
+
+node1 pushes each copy into the drop box `/srv/homelab-sync/data/backups/`.
+`homelab-backup-intake.path` moves it out at once into `/srv/homelab-backups/`, which node1's
+key cannot reach. A copy with a name the store already holds is refused
+(`journalctl -u homelab-backup-intake`). An archive left in the drop box means the intake
+is not running.
 
 Nightly at 00:00 UTC (`homelab-backup.timer`, node1). node3 snapshots its own SQLite and
 Gitea at 23:40 UTC (`homelab-exports.timer`) for the job to pull.

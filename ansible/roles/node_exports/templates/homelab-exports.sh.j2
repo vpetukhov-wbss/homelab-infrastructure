@@ -68,11 +68,14 @@ chmod 0750 "$OUT/current"
 # --- prune off-node archive copies (the edge pushes, only this node deletes) --
 # The newest copies stay whatever their age: with an age rule alone, a month of failed
 # runs that nobody noticed would delete every copy. The names carry the time.
-find "{{ sync_data_dir }}/backups" -maxdepth 1 -name 'homelab-*.tar.gz.enc' \
+find "{{ exports_backup_store }}" -maxdepth 1 -name 'homelab-*.tar.gz.enc' \
   | sort -r | tail -n +{{ exports_backup_copies_keep_min + 1 }} \
   | while read -r copy; do
       find "$copy" -mtime +{{ exports_backup_copies_keep_days }} -print -delete
     done | sed 's/^/pruned copy: /'
+# What an interrupted push leaves in the drop box: rsync's hidden partial files.
+find "{{ sync_data_dir }}/backups" -maxdepth 1 -name '.homelab-*' -mmin +720 -print -delete \
+  | sed 's/^/removed partial push: /'
 
 log "exports published at $OUT/current"
 exit "$FAILED"
