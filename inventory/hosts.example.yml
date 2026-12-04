@@ -31,6 +31,8 @@ all:
           hosts:
             node1-gateway:
               ansible_host: 192.0.2.101
+              lan_address: 192.0.2.101/24
+              lan_address_superseded: [/etc/netplan/00-installer-config.yaml]  # moved aside, restorable
               ansible_port: 2222
               wg_overlay_ip: 10.44.0.1
               ansible_ssh_common_args: "-o HostKeyAlias=node1-gateway"
@@ -40,7 +42,7 @@ all:
           hosts:
             node2:
               ansible_host: 192.0.2.28
-              lan_address: 192.0.2.28/24    # fixed by the lan_address role (was a DHCP lease)
+              lan_address: 192.0.2.28/24      # fixed by the lan_address role (was a DHCP lease)
               ansible_port: 22
               wg_overlay_ip: 10.44.0.2
               ansible_ssh_common_args: "-o HostKeyAlias=node2"
@@ -48,6 +50,9 @@ all:
           hosts:
             node3-data:
               ansible_host: 192.0.2.103
+              lan_address: 192.0.2.103/24
+              lan_ipv6: false                 # no IPv6 link-local, no router advertisements
+              lan_address_superseded: [/etc/systemd/network/10-enp0s25-static.network]
               ansible_port: 22
               wg_overlay_ip: 10.44.0.3
               ansible_ssh_common_args: "-o HostKeyAlias=node3-data"

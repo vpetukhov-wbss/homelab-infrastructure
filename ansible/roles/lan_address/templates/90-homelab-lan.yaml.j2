@@ -6,6 +6,10 @@ network:
   ethernets:
     {{ lan_interface }}:
       dhcp4: false
+{% if not lan_ipv6 %}
+      link-local: []
+      accept-ra: false
+{% endif %}
       addresses:
         - {{ lan_address }}
       routes:

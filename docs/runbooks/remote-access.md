@@ -19,7 +19,7 @@ Forward UDP, external port to internal address and port:
 | 51824 | node4, 192.168.0.35 | 51821 |
 
 The router cannot reserve DHCP addresses, so each server keeps a fixed address of its
-own (node2's through the `lan_address` role). The router's DHCP pool, .110–.254, holds
+own (the `lan_address` role on node1–node3, NetworkManager on node4). The router's DHCP pool, .110–.254, holds
 none of them, so a forward cannot point at the wrong machine. Nothing may forward
 UDP 51820.
 

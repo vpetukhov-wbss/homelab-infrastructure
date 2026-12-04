@@ -319,8 +319,9 @@ Before any window: R0 is done, last night's archive is on node1 and node3, and o
 node is down at a time. All three windows are *disruptive*.
 
 - [ ] R5.1 node3 ends its boot "degraded" after two minutes of
-  `systemd-networkd-wait-online`. Checked on 2026-11-29: its address comes from a
-  hand-written networkd file, and `wait-online` succeeds at once now. The timeout of
+  `systemd-networkd-wait-online`. Checked on 2026-11-29: its address came from a
+  hand-written networkd file (netplan's `lan_address` file since 2026-12-04), and
+  `wait-online` succeeded at once. The timeout of
   11-01 came while the link was flapping, so nothing was changed. If the next boot ends
   degraded again, restrict `wait-online` to `enp0s25`.
 - [ ] R5.2 Window 1, node4 (the owner is at home; checklist step 2). Impact: the
