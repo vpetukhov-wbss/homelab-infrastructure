@@ -1,0 +1,9 @@
+---
+# Health checks with alerts to the owner's phone, on every node (audit plan R2). The
+# messages go to the ntfy topic in ansible-vault (vault_ntfy_topic).
+# Test from any node:  sudo homelab-alert test "it works"
+- name: Alerts
+  hosts: homelab
+  gather_facts: false
+  roles:
+    - alerts

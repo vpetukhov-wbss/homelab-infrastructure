@@ -232,7 +232,7 @@ Gitea snapshots, pulled into the next archive).
 
 | Gap | Risk | Fix |
 |---|---|---|
-| **Nothing alerts** | A failed backup, a sealed Vault or a restarted node goes unnoticed (Vault was sealed for two days) | Plan R2, later HomeLab Pulse |
+| **No outside heartbeat** | Since 2026-12-04 every node sends alerts through ntfy, and a dead node is reported by the others. A power or Internet cut of the whole house sends nothing. Whoever learns the ntfy topic can read the alerts | An outside heartbeat (plan R2.1, owner's decision); later HomeLab Pulse |
 | **Vault holds nothing yet; the root token is live** | Secrets still sit in ansible-vault files; the initial root token can do anything | Admin policy + identity, then revoke the root token; raft snapshot in the backup (roadmap M7) |
 | **No TLS at the edge** | Gitea logins cross the LAN in clear text, and anyone on the LAN sees the sign-in page | Restrict `/git/` to the overlay until M6 (plan R4.5); a DNS name + certificate before any router forward |
 | **Backup key next to the archives** | Whoever takes node1's disk can decrypt its archives | Encrypt to an `age` public key; keep the identity offline |

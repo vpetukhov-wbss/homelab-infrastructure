@@ -171,12 +171,16 @@ told anyone. No unit has `OnFailure=`, no machine can send mail, and HomeLab Pul
 nowhere. This stage is a stopgap. Pulse replaces it when it can send the same alerts
 (M5).
 
-- [ ] R2.1 Decision (owner): where alerts go. One HTTPS call from a shell script is
+- [x] R2.1 Decision (owner): where alerts go. **ntfy, decided on 2026-12-04. The outside
+  heartbeat is still open.** One HTTPS call from a shell script is
   enough: a push service (ntfy, Pushover), a chat bot (Telegram) or e-mail through a
   relay. Also an outside heartbeat (for example healthchecks.io), so that silence from
   the whole house is an alert too.
-- [ ] R2.2 A check script on every node, on a five-minute timer, installed by a small
-  role with the token in ansible-vault. Each node checks itself and pings the
+- [x] R2.2 A check script on every node, on a five-minute timer, installed by a small
+  role with the token in ansible-vault. **Done on 2026-12-04:** role `alerts`
+  ([runbook](runbooks/alerts.md)), without the heartbeat (R2.1). It also watches
+  containers that should run. Each check was provoked once and arrived at ntfy, except
+  the ones only a real fault can trigger (listed in the runbook). Each node checks itself and pings the
   heartbeat, so a dead node shows as silence. It sends one message when a state
   changes and one when it recovers. It watches:
   - a new boot ID;
@@ -190,10 +194,13 @@ nowhere. This stage is a stopgap. Pulse replaces it when it can send the same al
   - SMART not PASSED, or reallocated or pending sectors above zero;
   - a `wg1` handshake older than three minutes;
   - a failed systemd unit.
-- [ ] R2.3 `OnFailure=` on `homelab-backup.service` and `homelab-exports.service`,
-  sending to the same channel.
-- [ ] R2.4 smartd. Its warnings go to `smartd-runner`, which mails root, and no machine
+- [x] R2.3 `OnFailure=` on `homelab-backup.service` and `homelab-exports.service`,
+  sending to the same channel. **Covered by R2.2:** a failed run leaves the unit
+  failed, and the check reports it within five minutes.
+- [x] R2.4 smartd. Its warnings go to `smartd-runner`, which mails root, and no machine
   has a mailer. Point `-M exec` at a script that uses the channel. Test with `-M test`.
+  **Covered by R2.2,** which reads the same verdict and sectors every five minutes.
+  smartd's own messages still go nowhere.
 - [x] R2.5 A trace of the next freeze. node1 stopped without a log line on 2026-11-15,
   2026-11-26 and 2026-11-30, node2 on 2026-11-18. Send kernel messages from node1 and
   node2 to node3 with netconsole, and set `kernel.panic_on_oops=1` so that an oops ends in

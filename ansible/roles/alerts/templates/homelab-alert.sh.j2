@@ -1,0 +1,11 @@
+#!/bin/sh
+# Managed by Ansible (homelab), role alerts.
+# Usage: homelab-alert TITLE MESSAGE [PRIORITY] [TAGS]   (priority: min|low|default|high|urgent)
+# Sends one push message to the owner's ntfy topic. Exits non-zero if it could not.
+set -eu
+# shellcheck source=/dev/null
+. /etc/homelab-alerts/ntfy.env
+oneline() { printf '%s' "$1" | tr '\r\n' '  '; }
+exec curl -fsS -m 20 --retry 2 -o /dev/null \
+  -H "Title: $(oneline "$1")" -H "Priority: ${3:-default}" -H "Tags: ${4:-}" \
+  --data-binary "$(oneline "$2")" "$NTFY_URL"

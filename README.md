@@ -235,8 +235,9 @@ flowcharts: [apps/homelab-pulse/README.md](apps/homelab-pulse/README.md).
   every restart);
 - Gitea with its Actions runner (registered, no pipelines yet);
 - nightly encrypted backups with an off-node copy and a monthly restore drill;
-- key-only SSH, Fail2Ban, SMART monitoring and watchdogs on every server. Nothing sends
-  an alert yet.
+- key-only SSH, Fail2Ban, SMART monitoring and watchdogs on every server;
+- health checks every five minutes on every machine, which send alerts through ntfy
+  (since 2026-12-04; a stopgap until Pulse).
 
 **In development:** HomeLab Pulse (see above).
 
