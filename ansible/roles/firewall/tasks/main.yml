@@ -1,5 +1,6 @@
 ---
-# ufw: default-deny, allow only SSH + WireGuard + overlay; edge also allows 80/443.
+# ufw: default-deny, allow only SSH + WireGuard + the servers' overlay range (plus SSH from
+# the owner's devices on wg1); edge also allows 80/443.
 # CRITICAL: SSH + WG allow rules are added BEFORE enabling ufw, so we never lock out.
 # DB ports are NOT opened here. Containers publish them on the wg1 overlay IP, but that
 # alone does NOT keep them off the LAN (Docker DNAT bypasses ufw) — the overlay guard
@@ -34,7 +35,7 @@
       {{ inventory_hostname }}; enabling the firewall could lock everyone out.
     quiet: true
 
-# SSH from the trusted sources only (wg1 is allowed wholesale further down). The
+# SSH from the trusted sources only (wg1 is allowed from the servers' range further down). The
 # specific rules go in BEFORE the any-source rule is removed, so a running session —
 # including this play's own — is never cut.
 - name: Allow SSH from the trusted sources
@@ -62,11 +63,34 @@
     proto: udp
   become: true
 
-- name: Allow all inbound on wg1 overlay interface
+# Added before the any-source wg1 rule is removed, so the servers never lose the overlay.
+- name: Allow all inbound on wg1 from the servers' overlay range
   community.general.ufw:
     rule: allow
     direction: in
     interface: wg1
+    from_ip: "{{ firewall_overlay_cidr }}"
+  become: true
+
+# Fail2Ban and pg_hba already leave the devices' range out.
+- name: Allow SSH on wg1 from the owner's devices
+  community.general.ufw:
+    rule: allow
+    direction: in
+    interface: wg1
+    from_ip: "{{ firewall_remote_cidr }}"
+    to_port: "{{ item }}"
+    proto: tcp
+  loop: "{{ firewall_ssh_ports }}"
+  become: true
+
+# It trusted every wg1 peer like a server, a device included.
+- name: Remove the any-source wg1 rule
+  community.general.ufw:
+    rule: allow
+    direction: in
+    interface: wg1
+    delete: true
   become: true
 
 - name: Edge — allow HTTP/HTTPS from anywhere (public ingress)
@@ -130,6 +154,19 @@
   loop: "{{ ssh_allowed_sources | product(firewall_ssh_ports) | list }}"
   when: not ansible_check_mode
 
+- name: Assert that wg1 trusts the servers' range only, and devices get SSH
+  ansible.builtin.assert:
+    that:
+      - ('-A ufw-user-input -s ' ~ firewall_overlay_cidr ~ ' -i wg1 -j ACCEPT') in firewall_live.stdout_lines
+      - "'-A ufw-user-input -i wg1 -j ACCEPT' not in firewall_live.stdout_lines"
+      - >-
+        firewall_ssh_ports | map('regex_replace', '^(.*)$',
+        '-A ufw-user-input -s ' ~ firewall_remote_cidr ~ ' -i wg1 -p tcp -m tcp --dport \\1 -j ACCEPT')
+        | difference(firewall_live.stdout_lines) | length == 0
+    fail_msg: "{{ firewall_live.stdout_lines | select('search', 'wg1') | list }}"
+    quiet: true
+  when: not ansible_check_mode
+
 # --- Overlay guard -----------------------------------------------------------------
 - name: Install the overlay guard script
   ansible.builtin.template:
@@ -178,7 +215,8 @@
       - "('-A PREROUTING -d ' ~ overlay_guard_cidr ~ ' -j HOMELAB-OVERLAY-GUARD') in overlay_guard_live.stdout"
       - "'-A HOMELAB-OVERLAY-GUARD -i wg1 -j RETURN' in overlay_guard_live.stdout"
       - "'-A HOMELAB-OVERLAY-GUARD -j DROP' in overlay_guard_live.stdout"
-      - "('unreachable ' ~ overlay_guard_cidr) in overlay_guard_live.stdout"
+      - overlay_guard_unreachable_cidrs | map('regex_replace', '^', 'unreachable ')
+        | reject('in', overlay_guard_live.stdout) | list | length == 0
     fail_msg: "overlay guard is NOT active on {{ inventory_hostname }}"
     success_msg: "overlay guard active on {{ inventory_hostname }}"
   when: not ansible_check_mode

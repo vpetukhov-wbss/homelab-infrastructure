@@ -165,6 +165,14 @@ installs `unreachable 10.44.0.0/24 metric 4000`; `wg1`'s route wins whenever it 
 A machine that is not on the overlay must not talk to `10.44.0.x`. All four machines have
 the guard's unreachable route, so such traffic fails locally.
 
+**The owner's devices get a range of their own, `10.44.1.0/24`** (2026-12-04, before any
+device exists). ufw trusts `wg1` only from the servers' `10.44.0.0/24` and allows SSH
+alone from the devices' range. `pg_hba` and Fail2Ban's `ignoreip` name only the servers'
+range, so a device is never trusted like a server. A device still reaches the
+Docker-published overlay ports, because DNAT bypasses ufw: there each service's own login
+decides, and PostgreSQL refuses it. The guard's unreachable route covers the devices'
+range too.
+
 ### Edge
 
 node1 is the only machine listening publicly on anything but SSH. Caddy serves `:80`
@@ -500,6 +508,12 @@ booted without a watchdog. The role now asks which driver owns `watchdog0`.
   installed only Ansible. It installs `ansible/requirements.txt` and shellcheck now.
 - **Git on Windows ignores case,** so `.gitignore`'s `Backup*/` also hid new files under
   `ansible/roles/backup/`. An exception line covers it.
+- **`docker ps` combines filters with different keys by AND.** `--filter health=unhealthy
+  --filter status=exited` counts containers that are both, so a check written that way
+  reports no problem, ever. Query each condition on its own.
+- **`wg syncconf` runs no `PostUp`.** The role reloads `wg1` and never restarts it, so a
+  route added to `PostUp` would appear only at the next boot. The role sets the devices'
+  route on the live interface as well, and asserts it.
 
 ### Toolchain mechanics
 
@@ -568,6 +582,25 @@ on those days is not known.
 
 ---
 
+### 2026-11-30: node1 restarted again, unnoticed for four days
+
+At 16:01:39 UTC node1's journal stops on routine ufw lines, and the next boot starts at
+16:05:31. Again there is no shutdown record, and node2 and node3 kept running. It was
+found on 2026-12-04 while checking the status, not by an alert. node1's journal has now
+ended this way on five days (2026-11-05, 11-14, 11-15, 11-26, 11-30), node2's on one
+(11-18). That points at node1's hardware. memtest86+ and a look at the power supply are
+the owner's to do (plan R2.6).
+
+Since 2026-12-04 the next stop leaves a trace, if the kernel prints anything. node1 and
+node2 send every kernel console message to node3 with netconsole (role `netconsole`), so a
+lockup or panic that never reaches the disk lands in node3's journal: `journalctl -t
+netconsole-node1-gateway` (or `netconsole-node2`). With `kernel.panic_on_oops=1` on all
+four, an oops panics and reboots ten seconds later instead of leaving a half-working
+kernel. A hang that prints nothing, or a power cut, still leaves no line; then the gap
+itself is the evidence.
+
+---
+
 ## 9. Current state
 
 ### Deployed and verified (against the running systems; last on 2026-11-29)
@@ -596,8 +629,8 @@ on those days is not known.
   its newest 14, and `backup.yml` passes at any hour. The restore drill passed on the new
   layout that day, through the monthly timer on node4 (next run 2026-12-25). Production
   data is still tiny, Redis and Gitea are empty.
-- Key-only SSH, X11/agent forwarding off, SSH accepted from the LAN subnet and `wg1` only.
-  Ansible verifies host keys.
+- Key-only SSH, X11/agent forwarding off, SSH accepted from the LAN subnet and `wg1` only
+  (on `wg1` from the servers' range and the devices' range). Ansible verifies host keys.
 - Fail2Ban on all four; only loopback, overlay and the controller are exempt. All four
   read the same journal units, and each counted one test login on 2026-11-29.
 - LXD is closed on all four (2026-11-29): the group is empty, the installer socket masked
@@ -625,6 +658,22 @@ on those days is not known.
   node4, and nothing else. A UDP probe from node4 to the public address on 51822 reached
   node2's `eno1` on 51821 through the router's NAT. That is not yet a test from outside,
   and no server's static address is proven by a reboot yet.
+- **Kernel messages from node1 and node2 reach node3, 2026-12-04.** netconsole sends
+  unicast to node3's MAC on UDP 6666 and 6667. node3's ufw accepts each port from its own
+  sender's address only. The role writes a probe line into each sender's kernel log and
+  requires it in node3's journal; both arrived, and a second run changes nothing.
+  `kernel.panic_on_oops=1` is live on all four. Neither has been tested by a reboot or a
+  real crash.
+- **The devices' range, 2026-12-04.** On all four machines ufw trusts `wg1` from
+  `10.44.0.0/24` only (the rule for any source is gone) and lets `10.44.1.0/24` reach SSH
+  alone. Every node routes that range into `wg1` and has the guard's unreachable route for
+  it. Verified:
+  - the rules in iptables;
+  - SSH between the servers over `wg1`;
+  - replication streaming, and no Sentinel event;
+  - node4's 2345 from the LAN, over `wg1` and through the router's public address;
+  - a second run of `overlay.yml` and `security.yml` with no change.
+  No device exists yet, so nothing has been tested from that range.
 
 ### Outstanding
 
@@ -637,7 +686,8 @@ on those days is not known.
 | **100 Mb/s links, BIOS power-on-after-AC-loss** | Physical/BIOS. |
 | **node4 converged (roadmap M3)** | Only the reboot onto kernel -44 is left, which also proves that the firewall comes back. Its SSH (2345, key-only) stays open to any source until M4. |
 | **TLS at the edge** | Needs a DNS name decision. |
-| **Remote access over WireGuard** | Prepared ([runbook](runbooks/remote-access.md)); the router's forwards are in (2026-12-04, a hairpin probe reached node2). Waits for the devices' keys. |
+| **Remote access over WireGuard** | Prepared ([runbook](runbooks/remote-access.md)); the router's forwards and the devices' range `10.44.1.0/24` are in (2026-12-04). Waits for the devices' keys. |
+| **node1 stops on its own** | Five stops without a shutdown since 2026-11-05, the last on 11-30. netconsole records the next one (2026-12-04); memtest86+ and the power supply are the owner's (plan R2.6). |
 | **Backup key offline (`age`), off-site copy** | Design decision on where the key and the off-site copy live. |
 | **Gitea has no user** | Registration is off and no admin was ever created, so nobody can sign in (found 2026-11-24). The owner creates the first one in their own terminal. |
 | **Alerts** | Nothing alerts on any failure. |

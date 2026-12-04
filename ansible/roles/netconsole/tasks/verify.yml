@@ -1,0 +1,22 @@
+---
+# A line written at level 3 (err) goes to every console, netconsole included. It changes
+# no configuration, so the probe reports no change.
+- name: Choose a unique probe text
+  ansible.builtin.set_fact:
+    netconsole_probe: "homelab netconsole probe {{ inventory_hostname }} {{ 999999999 | random }}"
+
+- name: Write the probe into this kernel's log
+  ansible.builtin.shell:
+    cmd: printf '<3>%s\n' '{{ netconsole_probe }}' > /dev/kmsg
+  changed_when: false
+  become: true
+
+- name: Find it in the receiver's journal
+  ansible.builtin.command: journalctl -t netconsole-{{ inventory_hostname }} --since=-15min -o cat --no-pager
+  delegate_to: "{{ netconsole_receiver }}"
+  become: true
+  register: netconsole_seen
+  until: netconsole_probe in netconsole_seen.stdout
+  retries: 10
+  delay: 2
+  changed_when: false

@@ -1,0 +1,28 @@
+#!/bin/sh
+# Managed by Ansible (homelab), role netconsole.
+# start: send this kernel's console messages to {{ netconsole_receiver }} over the LAN.
+# stop : stop sending.
+set -eu
+T=/sys/kernel/config/netconsole/homelab
+case "${1:-start}" in
+  start)
+    modprobe netconsole
+    mountpoint -q /sys/kernel/config || mount -t configfs configfs /sys/kernel/config
+    [ -d "$T" ] || mkdir "$T"
+    # Every attribute except `enabled` is read-only while the target is enabled.
+    [ "$(cat "$T/enabled")" = 0 ] || echo 0 > "$T/enabled"
+    echo {{ ansible_facts.default_ipv4.interface }} > "$T/dev_name"
+    echo {{ ansible_facts.default_ipv4.address }} > "$T/local_ip"
+    echo {{ hostvars[netconsole_receiver].ansible_facts.default_ipv4.address }} > "$T/remote_ip"
+    echo {{ hostvars[netconsole_receiver].ansible_facts.default_ipv4.macaddress | lower }} > "$T/remote_mac"
+    echo {{ netconsole_port }} > "$T/remote_port"
+    # Sequence numbers and kernel timestamps, so lost or reordered packets show.
+    echo 1 > "$T/extended"
+    echo 1 > "$T/enabled"
+    ;;
+  stop)
+    if [ -d "$T" ]; then echo 0 > "$T/enabled"; rmdir "$T"; fi
+    ;;
+  *)
+    echo "usage: $0 start|stop" >&2; exit 2 ;;
+esac

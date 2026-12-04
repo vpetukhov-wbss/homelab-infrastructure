@@ -1,0 +1,12 @@
+# Managed by Ansible (homelab), role netconsole.
+[Unit]
+Description=Kernel messages from {{ item }} (netconsole, UDP {{ netconsole_base_port + netconsole_index }})
+
+[Socket]
+ListenDatagram={{ ansible_facts.default_ipv4.address }}:{{ netconsole_base_port + netconsole_index }}
+# Sockets start before the network is configured: bind to the address before it exists.
+FreeBind=true
+ReceiveBuffer=1M
+
+[Install]
+WantedBy=sockets.target

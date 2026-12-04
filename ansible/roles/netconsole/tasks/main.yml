@@ -1,0 +1,29 @@
+---
+# Read a sender's kernel messages on the receiver:  journalctl -t netconsole-<sender>
+# netconsole speaks plain UDP on the LAN, so it needs the sender and the receiver on one
+# segment, and the receiver's MAC (unicast, never the broadcast default).
+
+- name: Check the inputs
+  ansible.builtin.assert:
+    that:
+      - netconsole_receiver in ansible_play_hosts_all
+      - netconsole_senders | difference(ansible_play_hosts_all) | length == 0
+      - netconsole_receiver not in netconsole_senders
+      - hostvars[netconsole_receiver].ansible_facts.default_ipv4.macaddress is defined
+      - >-
+        inventory_hostname not in netconsole_senders or
+        ansible_facts.default_ipv4.network == hostvars[netconsole_receiver].ansible_facts.default_ipv4.network
+    fail_msg: "netconsole: the receiver and every sender must be in this play, on one LAN segment"
+    quiet: true
+
+- name: Set up the receiver
+  ansible.builtin.include_tasks: receiver.yml
+  when: inventory_hostname == netconsole_receiver
+
+- name: Set up a sender
+  ansible.builtin.include_tasks: sender.yml
+  when: inventory_hostname in netconsole_senders
+
+- name: Prove the path end to end
+  ansible.builtin.include_tasks: verify.yml
+  when: inventory_hostname in netconsole_senders and not ansible_check_mode

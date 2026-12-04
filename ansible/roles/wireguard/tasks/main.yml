@@ -39,12 +39,20 @@
   check_mode: false
   become: true
 
+- name: Check the devices' range
+  ansible.builtin.assert:
+    that:
+      - wg_remote_cidr is match('^[0-9]{1,3}(\\.[0-9]{1,3}){2}\\.0/24$')
+      - wg_remote_cidr != (wg_overlay_cidr | default('10.44.0.0/24'))
+    fail_msg: "wg_remote_cidr must be a /24 of its own, outside the servers' overlay range"
+    quiet: true
+
 - name: Check the remote devices
   ansible.builtin.assert:
     that:
       - item.name is match('^[a-z][a-z0-9-]{0,31}$')
       - item.public_key is match('^[A-Za-z0-9+/]{43}=$')
-      - item.ip is match('^10\\.44\\.0\\.[0-9]{1,3}$')
+      - item.ip is match('^' ~ (wg_remote_cidr | regex_replace('\\.0/24$', '') | regex_escape) ~ '\\.[0-9]{1,3}$')
       - item.ip not in (wg_mesh_hosts | map('extract', hostvars, 'wg_overlay_ip') | list)
       - wg_remote_peers | map(attribute='ip') | unique | length == wg_remote_peers | length
       - wg_remote_peers | map(attribute='public_key') | unique | length == wg_remote_peers | length
@@ -82,6 +90,20 @@
 - name: Apply a pending reload before verifying
   ansible.builtin.meta: flush_handlers
 
+# The PostUp line in wg1.conf sets this route when wg1 comes up. A reload (`wg syncconf`)
+# runs no PostUp, so the role sets it on the live interface too.
+- name: Read the route for the devices' range
+  ansible.builtin.command: ip -4 route show {{ wg_remote_cidr }} dev wg1
+  register: wg_remote_route
+  changed_when: false
+  check_mode: false
+
+- name: Route the devices' range into the tunnel
+  ansible.builtin.command: ip route replace {{ wg_remote_cidr }} dev wg1
+  become: true
+  changed_when: true
+  when: wg_remote_route.stdout | length == 0 and not ansible_check_mode
+
 # --- Effective state -------------------------------------------------------------
 - name: Read the live peers
   ansible.builtin.command: wg show wg1 peers
@@ -97,6 +119,19 @@
       == ((wg_mesh_hosts | difference([inventory_hostname]) | map('extract', hostvars, 'wg_public_key') | list)
       + (wg_remote_peers | map(attribute='public_key') | list)) | sort
     fail_msg: "wg1 on {{ inventory_hostname }} has a missing or a stale peer"
+    quiet: true
+  when: not ansible_check_mode
+
+- name: Read the route again
+  ansible.builtin.command: ip -4 route show {{ wg_remote_cidr }} dev wg1
+  register: wg_remote_route_live
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Assert that the devices' range goes into wg1
+  ansible.builtin.assert:
+    that: wg_remote_route_live.stdout is search('^' ~ (wg_remote_cidr | regex_escape) ~ ' ')
+    fail_msg: "no route for {{ wg_remote_cidr }} on wg1"
     quiet: true
   when: not ansible_check_mode
 

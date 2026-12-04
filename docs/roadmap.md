@@ -185,9 +185,11 @@ the password manager never shares a host with CI jobs.
   failure.
 - [ ] Decide what happens to the laptop's legacy `wg0` (10.10.10.0/24) and node1's end of
   it, which forwards into the LAN.
-- [ ] Give the owner's devices their own address range, or rules per port. At
-  `10.44.0.11` to `.13` they would sit inside the range that ufw (`on wg1`), Fail2Ban's
-  `ignoreip` and `pg_hba` trust like servers.
+- [x] The owner's devices get their own range, `10.44.1.0/24` (2026-12-04): Linux `.11`,
+  Mac `.12`, iPhone `.13`. ufw on `wg1` trusts the servers' `10.44.0.0/24` only and
+  grants the devices' range SSH alone. `pg_hba` and Fail2Ban never trusted it. Every node
+  routes the range into `wg1` and has the guard's unreachable route for it. Applied on all
+  four machines, verified live, idempotent.
 - [ ] Add the owner's devices (Linux, macOS, iPhone). The role, the client script and the
   [runbook](runbooks/remote-access.md) are ready; the devices' public keys are missing.
 - [x] Four UDP forwards on the router, one per node, and the stale UDP 51820 one removed

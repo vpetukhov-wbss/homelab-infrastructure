@@ -1,0 +1,56 @@
+---
+- name: Install the netconsole script
+  ansible.builtin.template:
+    src: homelab-netconsole.sh.j2
+    dest: /usr/local/sbin/homelab-netconsole
+    mode: "0755"
+  vars:
+    netconsole_port: "{{ netconsole_base_port + netconsole_senders.index(inventory_hostname) }}"
+  become: true
+  register: netconsole_script
+
+- name: Install its unit
+  ansible.builtin.template:
+    src: homelab-netconsole.service.j2
+    dest: /etc/systemd/system/homelab-netconsole.service
+    mode: "0644"
+  become: true
+  register: netconsole_unit
+
+- name: Enable and start it, restarting it after a change
+  ansible.builtin.systemd:
+    name: homelab-netconsole.service
+    enabled: true
+    state: "{{ 'restarted' if (netconsole_script.changed or netconsole_unit.changed) else 'started' }}"
+    daemon_reload: true
+  become: true
+  when: not ansible_check_mode
+
+- name: Read the live target from configfs
+  ansible.builtin.shell:
+    cmd: |
+      set -eu
+      cd /sys/kernel/config/netconsole/homelab
+      for f in enabled dev_name local_ip remote_ip remote_mac remote_port extended; do
+        printf '%s=%s\n' "$f" "$(cat "$f")"
+      done
+  register: netconsole_live
+  changed_when: false
+  become: true
+  when: not ansible_check_mode
+
+- name: Assert that the target is enabled and points at the receiver
+  ansible.builtin.assert:
+    that:
+      - "'enabled=1' in netconsole_live.stdout_lines"
+      - "'extended=1' in netconsole_live.stdout_lines"
+      - "('dev_name=' ~ ansible_facts.default_ipv4.interface) in netconsole_live.stdout_lines"
+      - "('local_ip=' ~ ansible_facts.default_ipv4.address) in netconsole_live.stdout_lines"
+      - "('remote_ip=' ~ hostvars[netconsole_receiver].ansible_facts.default_ipv4.address) in netconsole_live.stdout_lines"
+      - "('remote_mac=' ~ hostvars[netconsole_receiver].ansible_facts.default_ipv4.macaddress | lower) in netconsole_live.stdout_lines"
+      - >-
+        ('remote_port=' ~ (netconsole_base_port + netconsole_senders.index(inventory_hostname)))
+        in netconsole_live.stdout_lines
+    fail_msg: "{{ netconsole_live.stdout_lines }}"
+    quiet: true
+  when: not ansible_check_mode

@@ -1,0 +1,10 @@
+---
+# node1 and node2 have frozen without a log line (audit plan R2.5). Their kernels send every
+# console message to the receiver over the LAN as it is printed, so an oops, a lockup or a
+# panic leaves its last lines in another machine's journal.
+# The receiver keeps them; each sender gets its own UDP port, base port first.
+netconsole_receiver: node3-data
+netconsole_senders:
+  - node1-gateway
+  - node2
+netconsole_base_port: 6666
