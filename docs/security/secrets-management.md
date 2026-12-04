@@ -8,6 +8,7 @@
 | Secret | Where | Protected by | Comes back from |
 |---|---|---|---|
 | Service passwords: PostgreSQL superuser and replicator, Redis/Sentinel, RabbitMQ. Also the backup archive passphrase | `inventory/group_vars/homelab/db_secrets.yml` | ansible-vault (homelab password) | the recovery bundle |
+| ntfy topic for the alerts (`vault_ntfy_topic`): whoever knows it reads the alerts | `inventory/group_vars/homelab/db_secrets.yml`; on each node `/etc/homelab-alerts/ntfy.env` (root, 0600) | ansible-vault (homelab password) | a bundle made after 2026-12-04, or a new topic ([runbook](../runbooks/alerts.md#rotate-the-topic)) |
 | sudo (become) password of node1–3 | `inventory/group_vars/homelab/vault.yml` | ansible-vault | the recovery bundle |
 | sudo (become) password of node4 | `inventory/host_vars/node4-laptop/vault.yml` | ansible-vault | a bundle made after 2026-11-24 |
 | The homelab password itself | `~/.homelab_vault_pass` on the controller (mode 600), and `~/.homelab_recovery_pass` where `set-homelab-password.sh` wrote it. Off the machine: the owner (password manager and paper) | | the owner |

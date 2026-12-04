@@ -22,6 +22,8 @@
   ansible.builtin.import_playbook: fail2ban.yml
 - name: Kernel messages to node3 (netconsole)
   ansible.builtin.import_playbook: netconsole.yml
+- name: Health checks and alerts
+  ansible.builtin.import_playbook: alerts.yml
 - name: PostgreSQL primary and Redis
   ansible.builtin.import_playbook: data-primary.yml
 - name: PostgreSQL standby and Redis

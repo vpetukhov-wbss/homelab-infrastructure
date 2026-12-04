@@ -1,0 +1,115 @@
+---
+# Alerts to the owner's phone (audit plan R2). The check runs on every node; a node that
+# dies is reported by the others through the wg1 check.
+
+- name: Check that the ntfy topic is in ansible-vault
+  ansible.builtin.assert:
+    that:
+      - vault_ntfy_topic is defined
+      - vault_ntfy_topic is match('^[A-Za-z0-9_-]{24,64}$')
+    fail_msg: "vault_ntfy_topic is missing or too short in inventory/group_vars/homelab/db_secrets.yml (see inventory/secrets.example.yml)"
+    quiet: true
+
+- name: Create the directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  loop: [/etc/homelab-alerts, /var/lib/homelab-check]
+  become: true
+
+# no_log and no diff: the topic is the only key to the alerts.
+- name: Write the ntfy address
+  ansible.builtin.template:
+    src: ntfy.env.j2
+    dest: /etc/homelab-alerts/ntfy.env
+    owner: root
+    group: root
+    mode: "0600"
+  become: true
+  no_log: true
+  diff: false
+
+- name: Install the sender and the check
+  ansible.builtin.template:
+    src: "{{ item }}.sh.j2"
+    dest: "/usr/local/sbin/{{ item }}"
+    owner: root
+    group: root
+    mode: "0750"
+  loop: [homelab-alert, homelab-check]
+  become: true
+
+- name: Install the check's service and timer
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/{{ item.name }}"
+    content: "{{ item.content }}"
+    mode: "0644"
+  loop:
+    - name: homelab-check.service
+      content: |
+        # Managed by Ansible (homelab), role alerts.
+        [Unit]
+        Description=Homelab health check; alerts on a change
+        Wants=network-online.target
+        After=network-online.target docker.service
+        [Service]
+        Type=oneshot
+        ExecStart=/usr/local/sbin/homelab-check
+        TimeoutStartSec=240
+        NoNewPrivileges=yes
+        PrivateTmp=yes
+    - name: homelab-check.timer
+      content: |
+        # Managed by Ansible (homelab), role alerts.
+        [Unit]
+        Description=Homelab health check every five minutes
+        [Timer]
+        OnBootSec=3min
+        OnUnitActiveSec=5min
+        AccuracySec=30s
+        [Install]
+        WantedBy=timers.target
+  become: true
+
+- name: Enable the timer
+  ansible.builtin.systemd:
+    name: homelab-check.timer
+    enabled: true
+    state: started
+    daemon_reload: true
+  become: true
+  when: not ansible_check_mode
+
+# A real run: whatever is wrong right now is sent, once. It fails if a message could not
+# be sent.
+- name: Run the check once
+  ansible.builtin.systemd:
+    name: homelab-check.service
+    state: started
+  become: true
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Read the timer and the last run
+  ansible.builtin.shell:
+    cmd: |
+      echo "timer=$(systemctl is-active homelab-check.timer)"
+      echo "result=$(systemctl show -p Result --value homelab-check.service)"
+      echo "env=$(stat -c '%U %a' /etc/homelab-alerts/ntfy.env)"
+  register: alerts_live
+  changed_when: false
+  become: true
+  when: not ansible_check_mode
+
+- name: Assert that the check runs and can send
+  ansible.builtin.assert:
+    that:
+      - "'timer=active' in alerts_live.stdout_lines"
+      - "'result=success' in alerts_live.stdout_lines"
+      - "'env=root 600' in alerts_live.stdout_lines"
+    fail_msg: "{{ alerts_live.stdout_lines }}"
+    quiet: true
+  when: not ansible_check_mode

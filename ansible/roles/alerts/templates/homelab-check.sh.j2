@@ -1,0 +1,164 @@
+#!/bin/bash
+# Managed by Ansible (homelab), role alerts. Run by homelab-check.timer every five minutes.
+# Each check below records a problem as KEY|MESSAGE. A new key sends one alert, a key that
+# is gone sends one "recovered", and nothing is sent while the state stays the same. A
+# message that could not be sent is tried again on the next run.
+# Thresholds can be lowered for a test, e.g.  sudo MAX_DISK_PCT=0 homelab-check
+set -u
+umask 077
+HOST="{{ inventory_hostname }}"
+SENTINEL_MASTER="{{ alerts_sentinel_master }}"
+MAX_DISK_PCT=${MAX_DISK_PCT:-{{ alerts_max_disk_pct }}}
+MAX_BACKUP_HOURS=${MAX_BACKUP_HOURS:-{{ alerts_max_backup_hours }}}
+MAX_WG_AGE=${MAX_WG_AGE:-{{ alerts_max_wg_handshake_age }}}
+MAX_PG_LAG_MB=${MAX_PG_LAG_MB:-{{ alerts_max_pg_lag_mb }}}
+MAX_REDIS_LAG=${MAX_REDIS_LAG:-{{ alerts_max_redis_lag }}}
+MAX_SMART_BAD=${MAX_SMART_BAD:-0}
+AGE_CHECKS=(
+{% for c in alerts_age_checks %}
+  "{{ c.key }}|{{ c.what }}|{{ c.dir }}|{{ c.pattern }}"
+{% endfor %}
+)
+{% raw %}
+STATE=/var/lib/homelab-check
+mkdir -p "$STATE/open"
+problems=()
+failed=0
+problem() { problems+=("$1|$2"); }
+alert() { /usr/local/sbin/homelab-alert "$@"; }
+names() { docker ps --format '{{.Names}}' 2>/dev/null; }
+
+# A new boot: one message, with the time of the last journal line before it, so that a
+# freeze shows as a gap.
+boot=$(cat /proc/sys/kernel/random/boot_id)
+if [ ! -f "$STATE/boot_id" ]; then
+  echo "$boot" > "$STATE/boot_id"
+elif [ "$(cat "$STATE/boot_id")" != "$boot" ]; then
+  last=$(journalctl -b -1 -n 1 -o short-iso --no-pager -q 2>/dev/null | awk '{print $1}')
+  if alert "$HOST booted" "Up since $(uptime -s). The boot before ended with a journal line at ${last:-an unknown time}." high arrows_counterclockwise; then
+    echo "$boot" > "$STATE/boot_id"
+  else
+    failed=1
+  fi
+fi
+
+# Failed systemd units.
+while read -r unit _; do
+  [ -n "$unit" ] && problem "unit:$unit" "$unit has failed"
+done < <(systemctl --failed --no-legend --plain 2>/dev/null)
+
+# Containers that should run, and their health checks.
+while IFS='|' read -r c policy status health; do
+  [ -n "$c" ] || continue
+  if [ "$status" != running ] && [ -n "$policy" ] && [ "$policy" != no ]; then
+    problem "container:$c" "container $c is $status"
+  fi
+  if [ "$health" = unhealthy ]; then problem "health:$c" "container $c is unhealthy"; fi
+done < <(docker ps -aq 2>/dev/null | xargs -r docker inspect -f '{{.Name}}|{{.HostConfig.RestartPolicy.Name}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{end}}' 2>/dev/null | sed 's#^/##')
+
+# The root filesystem.
+pct=$(df -P / | awk 'NR == 2 {sub("%", "", $5); print $5}')
+if [ "${pct:-0}" -gt "$MAX_DISK_PCT" ]; then problem disk:root "the root filesystem is ${pct}% full"; fi
+
+# SMART: the health verdict, and reallocated (5) or pending (197) sectors.
+while read -r dev _; do
+  [ -n "$dev" ] || continue
+  out=$(smartctl -H -A "$dev" 2>&1)
+  rc=$?
+  if [ $((rc & 8)) -ne 0 ] || ! grep -q -E 'PASSED|Health Status: OK' <<<"$out"; then
+    problem "smart:$dev" "SMART health of $dev is not PASSED"
+  fi
+  bad=$(awk '$1 == 5 || $1 == 197 {s += $10} END {print s + 0}' <<<"$out")
+  if [ "$bad" -gt "$MAX_SMART_BAD" ]; then problem "sectors:$dev" "$dev has $bad reallocated or pending sectors"; fi
+done < <(smartctl --scan 2>/dev/null)
+
+# wg1: a recent handshake with every server. The owner's devices come and go, so they are
+# left out; their peers carry "(remote access)" in wg1.conf.
+if ! ip link show wg1 >/dev/null 2>&1; then
+  problem wg1:down "wg1 is not up"
+else
+  declare -A peer
+  while read -r n key; do peer[$key]=$n; done < <(awk '
+    /^# /        { n = $2; device = ($0 ~ /remote access/) }
+    /^PublicKey/ { if (!device && n != "") print n, $3; n = "" }' /etc/wireguard/wg1.conf)
+  now=$(date +%s)
+  while read -r key ts; do
+    n=${peer[$key]:-}
+    [ -n "$n" ] || continue
+    if [ "$ts" -eq 0 ]; then
+      problem "wg1:$n" "no wg1 handshake with $n since wg1 came up"
+    elif [ $((now - ts)) -gt "$MAX_WG_AGE" ]; then
+      problem "wg1:$n" "no wg1 handshake with $n for $(( (now - ts) / 60 )) min"
+    fi
+  done < <(wg show wg1 latest-handshakes 2>/dev/null)
+fi
+
+# PostgreSQL, checked on the primary: a standby streams, and is not far behind.
+pg=$(names | grep -E '^postgres-(primary|replica)$' | head -1)
+if [ -n "$pg" ] && [ "$(docker exec "$pg" psql -U postgres -Atc 'select pg_is_in_recovery()' 2>/dev/null)" = f ]; then
+  read -r streaming lag < <(docker exec "$pg" psql -U postgres -At -F ' ' -c "select count(*) filter (where state = 'streaming'), coalesce(max(pg_wal_lsn_diff(pg_current_wal_lsn(), replay_lsn)), 0)::bigint / 1048576 from pg_stat_replication" 2>/dev/null)
+  if [ "${streaming:-0}" -lt 1 ]; then
+    problem pg:standby "no PostgreSQL standby is streaming"
+  elif [ "${lag:-0}" -gt "$MAX_PG_LAG_MB" ]; then
+    problem pg:lag "the PostgreSQL standby is ${lag} MB behind"
+  fi
+fi
+
+# Redis, checked on the master: a replica online and caught up, read from the master's
+# INFO (the Sentinels list a phantom replica). Then the Sentinels' quorum.
+rc=$(names | grep -E '^redis-(primary|replica)$' | head -1)
+if [ -n "$rc" ]; then
+  info=$(docker exec "$rc" redis-cli info replication 2>/dev/null | tr -d '\r')
+  if grep -q '^role:master' <<<"$info"; then
+    online=$(grep -c -E '^slave[0-9]+:.*state=online' <<<"$info")
+    lag=$(grep -E '^slave[0-9]+:.*state=online' <<<"$info" | grep -o 'lag=[0-9]*' | cut -d= -f2 | sort -n | tail -1)
+    if [ "$online" -lt 1 ]; then
+      problem redis:replica "the Redis master has no replica online"
+    elif [ "${lag:-0}" -gt "$MAX_REDIS_LAG" ]; then
+      problem redis:lag "the Redis replica is ${lag} s behind"
+    fi
+    REDISCLI_AUTH=$(docker exec "$rc" printenv REDISCLI_AUTH 2>/dev/null)
+    export REDISCLI_AUTH
+    q=$(docker exec -e REDISCLI_AUTH redis-sentinel redis-cli -p 26379 sentinel ckquorum "$SENTINEL_MASTER" 2>&1 | tr -d '\r' | head -1)
+    unset REDISCLI_AUTH
+    case "$q" in OK*) ;; *) problem sentinel:quorum "Sentinel quorum: ${q:-no answer}" ;; esac
+  fi
+fi
+
+# Vault, where it runs: unsealed.
+if names | grep -qx vault; then
+  docker exec vault vault status -address=https://127.0.0.1:8200 -ca-cert=/vault/tls/vault.crt >/dev/null 2>&1
+  case $? in
+    0) ;;
+    2) problem vault:sealed "Vault is sealed: unseal it (docs/runbooks/vault-init.md)" ;;
+    *) problem vault:down "Vault does not answer" ;;
+  esac
+fi
+
+# The newest backup archive, backup copy or export.
+for c in "${AGE_CHECKS[@]}"; do
+  IFS='|' read -r key what dir pattern <<<"$c"
+  newest=$(find "$dir" -maxdepth 1 -name "$pattern" -printf '%T@\n' 2>/dev/null | sort -n | tail -1)
+  if [ -z "$newest" ]; then problem "age:$key" "no $what found"; continue; fi
+  hours=$(( ( $(date +%s) - ${newest%.*} ) / 3600 ))
+  if [ "$hours" -gt "$MAX_BACKUP_HOURS" ]; then problem "age:$key" "the newest $what is $hours h old"; fi
+done
+
+# Send what changed.
+declare -A open_now
+for p in "${problems[@]}"; do
+  key=${p%%|*}
+  msg=${p#*|}
+  f="$STATE/open/$(printf '%s' "$key" | tr -c 'A-Za-z0-9._@-' '_')"
+  open_now[$f]=1
+  [ -f "$f" ] && continue
+  if alert "$HOST: $msg" "$msg" high warning; then printf '%s\n' "$msg" > "$f"; else failed=1; fi
+done
+for f in "$STATE"/open/*; do
+  [ -e "$f" ] || continue
+  [ -n "${open_now[$f]:-}" ] && continue
+  msg=$(cat "$f")
+  if alert "$HOST recovered: $msg" "Recovered: $msg" default white_check_mark; then rm -f "$f"; else failed=1; fi
+done
+exit "$failed"
+{% endraw %}

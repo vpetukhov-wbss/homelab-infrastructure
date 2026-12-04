@@ -47,6 +47,7 @@ instead of trusting names.
 | `overlay.yml` | node1–4 | `wireguard` | One play, so every peer's key is known before templating; `--limit` does not work. Reloads `wg1`, never restarts it |
 | `security.yml` | node1–4 | `firewall`, `ssh_hardening` | Asserts the live rules, the overlay guard and `sshd -T`. On node4 follow [the runbook](../docs/runbooks/firewall-with-rollback.md) |
 | `fail2ban.yml` | node1–4 | `fail2ban` | Includes the laptop: its SSH is forwarded from the Internet |
+| `alerts.yml` | node1–4 | `alerts` | The five-minute check and the ntfy sender. The run ends with a real check, so whatever is wrong at that moment is sent once |
 | `netconsole.yml` | node1–3 | `netconsole` | node1 and node2 send kernel messages to node3. One play, so the receiver's address and MAC are known; it ends with a probe line that must reach node3's journal |
 | `data-primary.yml` | node2 | `redis_topology`, `postgres_primary` | Finds the live Redis master first |
 | `data-replica.yml` | node3 | `redis_topology`, `postgres_replica` | Same; bootstraps the standby with `pg_basebackup` |
@@ -73,6 +74,7 @@ the app host's SQLite, and the backup pulls those exports.
 | `host_hardening` | See [`host_hardening`](#host_hardening) below |
 | `docker` | Docker Engine + Compose from Docker's apt repository |
 | `wireguard` | The `wg1` full mesh. Keys are generated on each node and never leave it. The owner's devices peer with every node from their own range (`wg_remote_cidr`), which the role routes into `wg1`. The old laptop tunnel `wg0` stays absent |
+| `alerts` | `homelab-check.timer` on every node: boot, failed units, containers, disk, SMART, `wg1`, replication, Sentinel, Vault, backup age. One message per change, to the ntfy topic in ansible-vault ([runbook](../docs/runbooks/alerts.md)) |
 | `netconsole` | Senders: a configfs netconsole target, unicast to the receiver's MAC. Receiver: one systemd socket per sender, written to the journal (`journalctl -t netconsole-<host>`), and a ufw rule for that sender alone |
 | `firewall` | See [`firewall`](#firewall) below |
 | `ssh_hardening` | Key-only SSH and no forwarding. The drop-in is named `00-` so cloud-init cannot override it. Asserts `sshd -T` |

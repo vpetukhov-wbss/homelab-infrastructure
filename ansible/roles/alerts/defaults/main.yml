@@ -1,0 +1,22 @@
+---
+# Alerts to the owner's phone through ntfy (audit plan R2; the owner chose it on 2026-12-04).
+# The topic name is the only secret: whoever knows it can read and post to it. It lives
+# in ansible-vault as vault_ntfy_topic, and on each node only in a root-only file.
+alerts_ntfy_server: https://ntfy.sh
+alerts_max_disk_pct: 80
+alerts_max_backup_hours: 26
+alerts_max_wg_handshake_age: 180     # seconds; wg1 rekeys every two minutes
+alerts_max_pg_lag_mb: 64
+alerts_max_redis_lag: 10             # seconds since the replica's last acknowledgement
+alerts_sentinel_master: homelab-redis
+
+# The newest file that must be younger than alerts_max_backup_hours, per node. Paths are
+# those of the backup and node_exports roles.
+alerts_age_checks: >-
+  {{ (alerts_age_checks_edge if 'edge' in group_names else [])
+     + (alerts_age_checks_copies if 'data_replica' in group_names else []) }}
+alerts_age_checks_edge:
+  - { key: backup, what: backup archive, dir: "/home/{{ ansible_user }}/backups", pattern: "homelab-*.tar.gz.enc" }
+alerts_age_checks_copies:
+  - { key: backup-copy, what: backup copy, dir: /srv/homelab-backups, pattern: "homelab-*.tar.gz.enc" }
+  - { key: exports, what: export of SQLite and Gitea, dir: /srv/homelab-sync/data/exports/current, pattern: EXPORTED_AT }

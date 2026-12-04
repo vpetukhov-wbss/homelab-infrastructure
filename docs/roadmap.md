@@ -229,8 +229,8 @@ Each service goes through `/service-onboard`, which produces:
 - [ ] **Monitoring**: HomeLab Pulse (decided 2026-11-24, instead of Prometheus and
   Grafana): the agent on all four machines, the receiver and dashboard on node4. It is
   written and tested, its Compose stack has run on node4 as a test, and it is deployed
-  nowhere. Nothing in it sends an alert yet, so done
-  includes alerts for at least:
+  nowhere. Nothing in it sends an alert yet. A stopgap does since 2026-12-04 (role
+  `alerts`, plan R2), so done includes alerts for at least:
   - disk space;
   - backup age;
   - replication lag;
