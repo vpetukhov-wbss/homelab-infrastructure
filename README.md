@@ -115,8 +115,8 @@ flowchart LR
     lanhost(["any device on the LAN"])
     peer(["a wg1 peer"])
 
-    internet -- "TCP 2345<br/>the only router forward today" --> laptop["node4 SSH :2345<br/>keys only · Fail2Ban"]
-    internet -. "planned: four UDP ports for WireGuard<br/>then 2345 is closed" .-> peer
+    internet -- "TCP 2345<br/>the only TCP router forward" --> laptop["node4 SSH :2345<br/>keys only · Fail2Ban"]
+    internet -. "UDP 51821–51824 forwarded (2026-12-04)<br/>no device is a peer yet<br/>then 2345 is closed" .-> peer
 
     lanhost -- "SSH, LAN subnet only" --> nodessh["node1 :2222<br/>node2 :22 · node3 :22<br/>keys only · Fail2Ban"]
     lanhost -- "HTTP" --> caddy["node1 Caddy<br/>:80 (no TLS yet)<br/>no router forward yet"]
@@ -242,7 +242,8 @@ flowcharts: [apps/homelab-pulse/README.md](apps/homelab-pulse/README.md).
 
 **node4** was reinstalled headless on 2026-11-22 and is the controller again. Since
 2026-11-24 it has the firewall, the overlay guard and Fail2Ban, and it is on wg1;
-Docker, smartd and the watchdog run there too. Its SSH (2345, keys only) is the one port the router forwards.
+Docker, smartd and the watchdog run there too. Its SSH (2345, keys only) is the one TCP port the router forwards;
+since 2026-12-04 it also forwards UDP 51821–51824 to the four WireGuard endpoints, which no device uses yet.
 
 **Next:** the fixes that an audit found, in
 [docs/audit-remediation-plan.md](docs/audit-remediation-plan.md), including pending

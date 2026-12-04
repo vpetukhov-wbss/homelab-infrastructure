@@ -1,0 +1,150 @@
+---
+# A fixed LAN address, set on the host itself. The router (Technicolor, 2015 firmware) has
+# no DHCP reservations, so a server that must keep its address sets it here, and the
+# router's DHCP pool is kept clear of every server address (docs/PROJECT-CONTEXT.md §3).
+#
+# The role only pins the address the host already holds. Moving it would cut Ansible's
+# own connection mid-run. A dead-man timer restores the old configuration if the host
+# stops answering after the change.
+
+- name: Skip a host without a fixed LAN address
+  ansible.builtin.meta: end_host
+  when: lan_address | length == 0
+
+- name: Check the inputs
+  ansible.builtin.assert:
+    that:
+      - lan_address is match('^\d{1,3}(\.\d{1,3}){3}/\d{1,2}$')
+      - lan_gateway is match('^\d{1,3}(\.\d{1,3}){3}$')
+      - lan_dns | length > 0
+      - lan_interface in ansible_facts.interfaces
+    fail_msg: "lan_address={{ lan_address }} lan_gateway={{ lan_gateway }} lan_interface={{ lan_interface }}"
+    quiet: true
+
+- name: Assert that the host already holds the address
+  ansible.builtin.assert:
+    that: lan_address.split('/')[0] in ansible_facts.all_ipv4_addresses
+    fail_msg: >-
+      {{ inventory_hostname }} does not hold {{ lan_address }}. This role pins the current
+      address; moving a host is a planned change, not a run of this role.
+    quiet: true
+
+- name: Keep cloud-init from rewriting the network configuration at boot
+  ansible.builtin.copy:
+    dest: /etc/cloud/cloud.cfg.d/99-homelab-network.cfg
+    content: |
+      # Managed by Ansible (homelab): the LAN address comes from the lan_address role.
+      network: {config: disabled}
+    mode: "0644"
+  become: true
+
+- name: Write the netplan file
+  ansible.builtin.template:
+    src: 90-homelab-lan.yaml.j2
+    dest: /etc/netplan/90-homelab-lan.yaml
+    mode: "0600"
+  become: true
+  register: lan_address_netplan
+
+- name: Apply it under a dead-man timer
+  when: lan_address_netplan.changed and not ansible_check_mode
+  become: true
+  tags: [disruptive]
+  block:
+    - name: Validate the whole netplan configuration
+      ansible.builtin.command: netplan generate
+      changed_when: false
+
+    - name: Clear a rollback unit left by an earlier run
+      ansible.builtin.systemd:
+        name: homelab-lan-rollback.timer
+        state: stopped
+      failed_when: false
+
+    # systemd-run has no module. The timer removes the new file and re-applies the old
+    # configuration unless the play reaches the disarm step below.
+    - name: Arm the rollback
+      ansible.builtin.command: >-
+        systemd-run --collect --unit=homelab-lan-rollback
+        --on-active={{ lan_address_rollback_seconds }}
+        /bin/sh -c 'rm -f /etc/netplan/90-homelab-lan.yaml && netplan apply'
+      changed_when: true
+
+    - name: Apply the configuration
+      ansible.builtin.command: netplan apply
+      async: 60
+      poll: 2
+      changed_when: true
+
+    # A fresh TCP connection from the controller, not the SSH session opened before the change.
+    - name: Reach SSH over the fixed address from the controller
+      ansible.builtin.wait_for:
+        host: "{{ lan_address.split('/')[0] }}"
+        port: "{{ ansible_port | default(22) }}"
+        search_regex: OpenSSH
+        timeout: 60
+      delegate_to: localhost
+      become: false
+
+    - name: Run a command on the host again
+      ansible.builtin.wait_for_connection:
+        timeout: 60
+
+    - name: Disarm the rollback
+      ansible.builtin.systemd:
+        name: homelab-lan-rollback.timer
+        state: stopped
+
+  rescue:
+    - name: Disarm the rollback before reverting by hand
+      ansible.builtin.systemd:
+        name: homelab-lan-rollback.timer
+        state: stopped
+      failed_when: false
+
+    - name: Remove the new netplan file
+      ansible.builtin.file:
+        path: /etc/netplan/90-homelab-lan.yaml
+        state: absent
+
+    - name: Re-apply the previous configuration
+      ansible.builtin.command: netplan apply
+      changed_when: true
+
+    - name: Stop here
+      ansible.builtin.fail:
+        msg: The fixed address did not apply cleanly; the previous configuration is back.
+
+# --- Effective state -------------------------------------------------------------
+- name: Read the effective netplan setting
+  ansible.builtin.command: netplan get ethernets.{{ lan_interface }}.dhcp4
+  register: lan_address_dhcp4
+  changed_when: false
+  become: true
+  when: not ansible_check_mode
+
+- name: Read the live address, default route, resolvers and rollback timer
+  ansible.builtin.command: "{{ item }}"
+  loop:
+    - ip -4 -o addr show dev {{ lan_interface }}
+    - ip -4 route show default
+    - resolvectl dns {{ lan_interface }}
+    - systemctl is-active homelab-lan-rollback.timer
+  register: lan_address_live
+  changed_when: false
+  failed_when: false
+  when: not ansible_check_mode
+
+- name: Assert a static address, no DHCP lease, a static default route and no armed rollback
+  ansible.builtin.assert:
+    that:
+      - lan_address_dhcp4.stdout == 'false'
+      - lan_address_live.results[0].stdout is search(' inet ' ~ lan_address ~ ' ')
+      - lan_address_live.results[0].stdout is not search('dynamic')
+      - lan_address_live.results[1].stdout is search('via ' ~ lan_gateway ~ ' dev ' ~ lan_interface ~ ' proto static')
+      - lan_address_live.results[1].stdout is not search('proto dhcp')
+      - lan_dns | difference(lan_address_live.results[2].stdout.split()) | length == 0
+      - lan_address_live.results[3].stdout != 'active'
+    fail_msg: "{{ lan_address_live.results | map(attribute='stdout') | list }}"
+    quiet: true
+  when: not ansible_check_mode

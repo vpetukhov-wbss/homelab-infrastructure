@@ -48,7 +48,7 @@ table before proposing anything.
 | OS | Ubuntu 22.04.5 | Ubuntu **24.04.5** | Ubuntu 22.04.5 | Ubuntu **26.04.1** |
 | Kernel | 5.15.0-204 | 6.8.0-149 (-151 installed, reboot pending) | 5.15.0-181 (-204 installed, reboot pending) | 7.0.0-30 (-44 installed, reboot pending) |
 | NIC | `eno1`, wired | `eno1`, wired | `enp0s25`, wired | `wlp5s0` **Wi-Fi** (`enp0s31f6` unplugged) |
-| LAN | 192.168.0.101 **and** .23 | 192.168.0.28 | 192.168.0.103 | 192.168.0.35 |
+| LAN | 192.168.0.101 **and** a DHCP lease (.23) | 192.168.0.28 | 192.168.0.103 | 192.168.0.35 |
 | Overlay | 10.44.0.1 | 10.44.0.2 | 10.44.0.3 | 10.44.0.4 |
 | SSH port | **2222** | 22 | 22 | **2345** |
 
@@ -83,8 +83,18 @@ confusion before — it is one machine, not two.
 node3's address is static and comes from a hand-written
 `/etc/systemd/network/10-enp0s25-static.network`. netplan's file there says `dhcp4: true`
 and cloud-init rewrites it at every boot. The hand-written file sorts first and wins, so
-do not "fix" the netplan file without it. node2's address is a DHCP lease that the router
-does not reserve.
+do not "fix" the netplan file without it.
+
+node2's address is static since 2026-12-04, set by the `lan_address` role
+(`/etc/netplan/90-homelab-lan.yaml`, which overrides `50-cloud-init.yaml`; cloud-init is
+disabled there). Before that it was a DHCP lease.
+
+**The router cannot reserve addresses.** It is a Technicolor cable gateway with 2015
+firmware. The LAN page's script has `AddDhcpReservation()`, but the provider's build
+renders no fields for it, and no other page has any. So every server sets its own
+address, and the router's DHCP pool is **192.168.0.110–.254**, above all four server
+addresses (narrowed from .10–.254 on 2026-12-04). node1's extra lease (.23) moves into
+that pool at its next renewal.
 
 ---
 
@@ -163,8 +173,23 @@ Internet → router → node1:80/443 (Caddy)
                       └── /*      → 10.44.0.3:8080 (nginx → app containers)
 ```
 
-**No router port-forward to node1 exists yet**, so this is LAN-reachable only. The one
-genuinely Internet-facing port today is SSH on node4 (2345).
+**No router port-forward to node1's 80/443 exists yet**, so this is LAN-reachable only.
+
+The router forwards, as of 2026-12-04:
+
+| External | To | Purpose |
+|---|---|---|
+| TCP 2345 | node4 :2345 | SSH, the tracked exception until WireGuard remote access works |
+| UDP 51821 | node1 :51821 | WireGuard `wg1` |
+| UDP 51822 | node2 :51821 | WireGuard `wg1` |
+| UDP 51823 | node3 :51821 | WireGuard `wg1` |
+| UDP 51824 | node4 :51821 | WireGuard `wg1` |
+
+A stale UDP 51820 → node4 forward (nothing listened there) was removed the same day.
+UPnP and remote management are off, and the IPv6 firewall is on; the provider assigns no
+global IPv6 address. WireGuard answers only peers whose keys it holds, and the owner's
+devices hold none yet, so the four UDP ports answer nobody today. The one genuinely
+Internet-facing service is SSH on node4 (2345).
 
 ---
 
@@ -408,6 +433,10 @@ booted without a watchdog. The role now asks which driver owns `watchdog0`.
   The router's 2345 forward points at it, so a DHCP reinstall would have succeeded and
   cut the owner's only remote path. Before rebuilding a machine that something points
   at, read `nmcli -f ipv4.method,ipv4.addresses …`; node4's stick pins the address.
+- **The router has no DHCP reservations,** although the docs told the owner to make them
+  for a week. The firmware has the script but the provider's build shows no fields. Read
+  the device's pages before writing a step for it. Fixed addresses now live on the hosts,
+  and the pool starts above them (§2).
 - **`gitea dump` aborts on an instance with no repositories yet**
   (`open /data/git/repositories`); create the directory first.
 - **A rebuild restores the controller, not the host's controls.** `homelab-restore`
@@ -581,6 +610,13 @@ on those days is not known.
   `ansible homelab -m ping` passes for all four and both ansible-vault files open.
 - **node4 firewalled on 2026-11-24**: ufw default deny, overlay guard, Fail2Ban and the
   sshd hardening; tested from node1 and by a new login from outside, not yet by a reboot.
+- **Fixed addresses and router forwards, 2026-12-04.** node2 is on a static .28
+  (`lan_address`, applied under a dead-man timer; a second run changes nothing).
+  Replication kept streaming and no Sentinel logged a down event. The router's DHCP pool is
+  .110–.254. It forwards UDP 51821–51824 to the four `wg1` endpoints and TCP 2345 to
+  node4, and nothing else. A UDP probe from node4 to the public address on 51822 reached
+  node2's `eno1` on 51821 through the router's NAT. That is not yet a test from outside,
+  and node2's static address is not yet proven by a reboot.
 
 ### Outstanding
 
@@ -589,11 +625,11 @@ on those days is not known.
 | **Audit findings** | The open ones are in [`audit-remediation-plan.md`](audit-remediation-plan.md). |
 | **Vault** | Sealed since 2026-11-26: the owner unseals it. Then: admin policy + identity, revoke the root token, raft snapshot in the backup, first consumers (roadmap M7). |
 | **node3 reboot (kernel -181 → -204, libc)** | Needs a controlled Redis failover first; failovers need the user's go-ahead. Runbook ready. |
-| **node2 reboot (kernel -149 → -151, since 11-25)** | The Windows USB stick comes out first, and its DHCP address should be reserved on the router. |
+| **node2 reboot (kernel -149 → -151, since 11-25)** | The Windows USB stick comes out first. Its address is static now, so the reboot also proves that it persists. |
 | **100 Mb/s links, BIOS power-on-after-AC-loss** | Physical/BIOS. |
 | **node4 converged (roadmap M3)** | Only the reboot onto kernel -44 is left, which also proves that the firewall comes back. Its SSH (2345, key-only) stays open to any source until M4. |
 | **TLS at the edge** | Needs a DNS name decision. |
-| **Remote access over WireGuard** | Prepared ([runbook](runbooks/remote-access.md)); waits for the router's forwards and the devices' keys. |
+| **Remote access over WireGuard** | Prepared ([runbook](runbooks/remote-access.md)); the router's forwards are in (2026-12-04, a hairpin probe reached node2). Waits for the devices' keys. |
 | **Backup key offline (`age`), off-site copy** | Design decision on where the key and the off-site copy live. |
 | **Gitea has no user** | Registration is off and no admin was ever created, so nobody can sign in (found 2026-11-24). The owner creates the first one in their own terminal. |
 | **Alerts** | Nothing alerts on any failure. |

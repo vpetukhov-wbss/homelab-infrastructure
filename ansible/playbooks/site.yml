@@ -12,6 +12,8 @@
 #   controller is independent of the rest.
 - name: Base packages, host hardening, Docker
   ansible.builtin.import_playbook: base.yml
+- name: Fixed LAN addresses
+  ansible.builtin.import_playbook: lan.yml
 - name: WireGuard overlay
   ansible.builtin.import_playbook: overlay.yml
 - name: Firewall, overlay guard, SSH hardening

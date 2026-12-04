@@ -299,9 +299,11 @@ needs new keys), and the drill passes on the new archive.
   so a job can open connections to PostgreSQL, Redis and RabbitMQ, and only their
   passwords stand in the way. Before the first pipeline: a fixed job network and rules
   that drop job traffic to `10.44.0.0/24` and the LAN, except Gitea's own address.
-- [ ] R4.9 Owner. On the router: check that IPv6 inbound is off or firewalled, and that
-  no UDP forward points at 51820. On GitHub: protect `main` against force pushes and
-  deletion, because a deploy key with write access sits on node4.
+- [ ] R4.9 Owner. ~~On the router: check that IPv6 inbound is off or firewalled, and that
+  no UDP forward points at 51820.~~ Done on 2026-12-04: the IPv6 firewall is on, the
+  provider assigns no global IPv6 address, and the UDP 51820 forward to node4, where
+  nothing listened, was removed. Still open: on GitHub, protect `main` against force
+  pushes and deletion, because a deploy key with write access sits on node4.
 
 **Done when** the LAN scan, the LAN-route test and a login with each removed key were
 repeated and nothing new answers.
@@ -336,8 +338,8 @@ node is down at a time. All three windows are *disruptive*.
   - `watchdog0` is "Software Watchdog" and active;
   - `systemctl is-system-running` says `running`;
   - the standby streams and `CKQUORUM` is OK.
-- [ ] R5.4 Window 3, node2 (the USB stick is out, and its address, a DHCP lease, is
-  reserved on the router). First fail Redis back to node3.
+- [ ] R5.4 Window 3, node2 (the USB stick is out; its address is static since
+  2026-12-04, so the reboot also proves that it persists). First fail Redis back to node3.
   Impact: no PostgreSQL writes for about 1.5 minutes; two Sentinels keep quorum. Do not
   promote node3 if node2 is slow. Afterwards as for node3, three containers, plus
   `pg_stat_replication` streaming and the slot active.
@@ -477,9 +479,9 @@ At home:
 - BIOS of node1, node2 and node3: power on after AC loss. Note what node1's value was.
   On node2, optionally switch SATA from IDE to AHCI: the PostgreSQL primary's disk runs
   without NCQ;
-- network: move the servers to gigabit ports (node2's port offers only 10/100); DHCP
-  reservations for the four addresses (node2's before its reboot); the router checks of
-  R4.9; later the four UDP forwards of M4;
+- network: move the servers to gigabit ports (node2's port offers only 10/100). The
+  router cannot reserve DHCP addresses, so node2 got a static address instead; that, the
+  router checks of R4.9 and the four UDP forwards of M4 were done on 2026-12-04;
 - memtest86+ and the power supplies (R2.6);
 - the Wi-Fi password: only by the rewritten step in the owner checklist.
 

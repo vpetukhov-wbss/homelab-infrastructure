@@ -25,8 +25,8 @@ Two constraints shape every decision here, and both are hardware-imposed:
 
 | Host | LAN | Overlay | OS | Role |
 |---|---|---|---|---|
-| `node1-gateway` | 192.168.0.101 (also .23) | 10.44.0.1 | Ubuntu 22.04.5 | Edge: Caddy, Vault, SFTP primary, Sentinel, RabbitMQ, backup job |
-| `node2-data-replica` | 192.168.0.28 | 10.44.0.2 | Ubuntu 24.04 | PostgreSQL **primary**, Redis, Sentinel |
+| `node1-gateway` | 192.168.0.101 (plus a DHCP lease) | 10.44.0.1 | Ubuntu 22.04.5 | Edge: Caddy, Vault, SFTP primary, Sentinel, RabbitMQ, backup job |
+| `node2-data-replica` | 192.168.0.28 (static since 2026-12-04) | 10.44.0.2 | Ubuntu 24.04 | PostgreSQL **primary**, Redis, Sentinel |
 | `node3-data` | 192.168.0.103 | 10.44.0.3 | Ubuntu 22.04.5 | PostgreSQL standby, Redis, SFTP mirror, Sentinel, **app host** (nginx + SQLite) |
 | laptop (`node4`) | 192.168.0.35 (Wi-Fi, static) | 10.44.0.4 | Ubuntu 26.04.1 | Ansible + Claude Code controller, headless since 2026-11-22, on `wg1` since 2026-11-24; one reboot left in [roadmap](../roadmap.md) M3 |
 
@@ -54,6 +54,11 @@ Switched Ethernet. node1, node2 and node3 are wired; the laptop is on Wi-Fi. The
 is **not** a trusted boundary — the cable modem leaks other subscribers' ARP traffic
 onto this segment (CPE devices in the ISP's `10.209.0.0/16` range have been observed).
 Nothing in this platform may depend on the LAN being private.
+
+The router cannot reserve DHCP addresses. Each server has a fixed address of its own
+(node2's from the `lan_address` role, since 2026-12-04), and the router's DHCP pool
+(.110–.254) holds none of them. It forwards only TCP 2345 to node4 and UDP 51821–51824 to
+the four `wg1` endpoints.
 
 ### Overlay
 
@@ -260,8 +265,9 @@ containers are configured without the Docker socket, and no job has run yet.
   controller again, with the firewall, overlay guard and Fail2Ban since 2026-11-24;
   Docker, smartd and the watchdog since the same day (roadmap M3). Then it hosts MongoDB 8 (the only AVX machine), LocalStack, Vaultwarden
   and monitoring (M5). On `wg1` since 2026-11-24.
-- **Remote access over WireGuard.** Today the owner's only remote path is SSH to
-  node4 through a router forward (port 2345), a tracked gap.
+- **Remote access over WireGuard.** The router forwards UDP 51821–51824 to the four
+  `wg1` endpoints (2026-12-04), but no device is a peer yet. Today the owner's only
+  remote path is SSH to node4 through a router forward (port 2345), a tracked gap.
 - **TLS at the edge.** `:443` is published but no TLS site is configured; the
   Caddyfile sets `auto_https off` and defines only a `:80` block.
 - **Public ingress.** No router port-forward to node1 exists, so `:80`/`:443` are

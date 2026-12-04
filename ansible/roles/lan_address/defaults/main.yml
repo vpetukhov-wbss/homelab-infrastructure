@@ -1,0 +1,14 @@
+---
+# The host's fixed LAN address in CIDR form, e.g. 192.168.0.28/24. Empty: the role does nothing.
+# Set it in the inventory for each server that must keep its address.
+lan_address: ""
+# Required whenever lan_address is set (the router's LAN address).
+lan_gateway: ""
+lan_interface: "{{ ansible_facts.default_ipv4.interface | default('') }}"
+# The same resolvers node1 and node3 use.
+lan_dns:
+  - 1.1.1.1
+  - 8.8.8.8
+# If the host stops answering after the change, it reverts to its previous network
+# configuration after this many seconds.
+lan_address_rollback_seconds: 180

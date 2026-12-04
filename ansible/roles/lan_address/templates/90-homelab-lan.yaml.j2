@@ -1,0 +1,18 @@
+# Managed by Ansible (homelab), role lan_address.
+# The router cannot reserve addresses, so this host sets its own. This file sorts after
+# 50-cloud-init.yaml, and netplan lets the later file override the same keys.
+network:
+  version: 2
+  ethernets:
+    {{ lan_interface }}:
+      dhcp4: false
+      addresses:
+        - {{ lan_address }}
+      routes:
+        - to: default
+          via: {{ lan_gateway }}
+      nameservers:
+        addresses:
+{% for server in lan_dns %}
+          - {{ server }}
+{% endfor %}

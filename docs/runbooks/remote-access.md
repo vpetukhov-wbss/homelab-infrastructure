@@ -1,13 +1,13 @@
 # Runbook — remote access over WireGuard
 
-**State:** prepared, not working yet: no device has been added and the router has no UDP
-forward.
+**State:** prepared, not working yet: no device has been added. The router's UDP forwards
+are in place (2026-12-04).
 
 A device peers with every node directly. No node forwards traffic, so each stays reachable
 when another is down. Over the tunnel a device reaches every overlay service and SSH on
 every node, so a lost device must be removed at once.
 
-## 1. Router (once)
+## 1. Router (once; done on 2026-12-04)
 
 Forward UDP, external port to internal address and port:
 
@@ -18,7 +18,10 @@ Forward UDP, external port to internal address and port:
 | 51823 | node3, 192.168.0.103 | 51821 |
 | 51824 | node4, 192.168.0.35 | 51821 |
 
-Reserve those four addresses in DHCP as well, or a forward can point at the wrong machine.
+The router cannot reserve DHCP addresses, so each server keeps a fixed address of its
+own (node2's through the `lan_address` role). The router's DHCP pool, .110–.254, holds
+none of them, so a forward cannot point at the wrong machine. Nothing may forward
+UDP 51820.
 
 ## 2. Linux or macOS
 
