@@ -1,0 +1,11 @@
+---
+# Fixed LAN addresses on the servers that set lan_address in the inventory (the router has no
+# DHCP reservations). The apply step is tagged `disruptive`: the address does not change, but
+# the interface is reconfigured under a dead-man timer.
+# Run: ansible-playbook playbooks/lan.yml  (become password from the git-ignored ansible-vault file)
+
+- name: Fixed LAN address
+  hosts: homelab
+  gather_facts: true
+  roles:
+    - lan_address

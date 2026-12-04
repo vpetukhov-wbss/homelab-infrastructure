@@ -43,7 +43,7 @@ Never more than one node at a time — two Sentinels down means no failover at a
 |---|---|---|---|
 | 1 | node1 | — | Edge (Caddy, Gitea UI, app), RabbitMQ, Vault (re-seals!) for ~1.5 min |
 | 2 | node3 | Fail Redis away if node3 is master | Read-only PostgreSQL standby, Gitea, app host |
-| 3 | node2 | Fail Redis away if node2 is master; **remove the Windows USB stick**; its address is a DHCP lease, so reserve it on the router first | **No PostgreSQL writes** for ~1.5 min |
+| 3 | node2 | Fail Redis away if node2 is master; **remove the Windows USB stick**; afterwards confirm that it came back on its static .28 (`ansible-playbook playbooks/lan.yml --limit node2` changes nothing) | **No PostgreSQL writes** for ~1.5 min |
 
 ~~~bash
 cd ansible

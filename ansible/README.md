@@ -43,6 +43,7 @@ instead of trusting names.
 | Playbook | Hosts | Roles | Notes |
 |---|---|---|---|
 | `base.yml` | node2 and node4; node1–4; node4 | `docker`; `base_packages`, `host_hardening`, `lxd_disabled`; `wifi_power_save` | Docker was preinstalled on node1 and node3. On node4 the account stays out of the `docker` group |
+| `lan.yml` | node1–4 | `lan_address` | Only hosts with `lan_address` set (node2). Tagged `disruptive`: reconfigures the interface under a dead-man timer |
 | `overlay.yml` | node1–4 | `wireguard` | One play, so every peer's key is known before templating; `--limit` does not work. Reloads `wg1`, never restarts it |
 | `security.yml` | node1–4 | `firewall`, `ssh_hardening` | Asserts the live rules, the overlay guard and `sshd -T`. On node4 follow [the runbook](../docs/runbooks/firewall-with-rollback.md) |
 | `fail2ban.yml` | node1–4 | `fail2ban` | Includes the laptop: its SSH is forwarded from the Internet |
@@ -86,6 +87,7 @@ the app host's SQLite, and the backup pulls those exports.
 | `gitea` | Gitea + act_runner. Jobs run without the Docker socket and with CPU/RAM/PID caps |
 | `backup` | See [`backup`](#backup) below |
 | `wifi_power_save` | On node4: Wi-Fi power saving off, bound to the interface. Asserts the live setting |
+| `lan_address` | Pins the address a server already holds as static (netplan `90-homelab-lan.yaml`), because the router cannot reserve addresses. Applies under a dead-man timer that reverts it if the host stops answering, reconnects over the address from the controller, and asserts no DHCP lease, a static default route and the resolvers |
 | `lxd_disabled` | On every node: empties the `lxd` group, masks the installer socket, disables the LXD snap (never one with instances). Asserts all |
 | `restore_drill_schedule` | On node4: the monthly user timer that runs `restore-drill.yml` |
 | `restore_drill` | Restores the newest archive into throwaway containers without a network, in a RAM mount, and checks every part ([runbook](../docs/runbooks/backup-restore.md)) |

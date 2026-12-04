@@ -16,10 +16,10 @@ What each machine listens on, and from where it can be reached.
 
 | Host | Reachable from the LAN | Overlay only (`10.44.0.x`, via `wg1`) | Loopback only |
 |---|---|---|---|
-| node1-gateway | 2222 SSH (LAN subnet + legacy `wg0` only), 80 Caddy; 443 is published but nothing listens behind it | 2022 SFTP, 8200 Vault, 26379 Sentinel, 5672 + 15672 RabbitMQ | — |
-| node2-data-replica | 22 SSH (LAN subnet only) | 5432 PostgreSQL, 6379 Redis, 26379 Sentinel | — |
-| node3-data | 22 SSH (LAN subnet only) | 5432 PostgreSQL, 6379 Redis, 26379 Sentinel, 8080 nginx, 3000 + 2223 Gitea | — |
-| node4 (laptop) | 2345 SSH from any source, including the router forward (the tracked exception), 51821/udp WireGuard | — (no service published yet) | — |
+| node1-gateway | 2222 SSH (LAN subnet + legacy `wg0` only), 80 Caddy; 443 is published but nothing listens behind it; 51821/udp WireGuard (router: 51821) | 2022 SFTP, 8200 Vault, 26379 Sentinel, 5672 + 15672 RabbitMQ | — |
+| node2-data-replica | 22 SSH (LAN subnet only); 51821/udp WireGuard (router: 51822) | 5432 PostgreSQL, 6379 Redis, 26379 Sentinel | — |
+| node3-data | 22 SSH (LAN subnet only); 51821/udp WireGuard (router: 51823) | 5432 PostgreSQL, 6379 Redis, 26379 Sentinel, 8080 nginx, 3000 + 2223 Gitea | — |
+| node4 (laptop) | 2345 SSH from any source, including the router forward (the tracked exception), 51821/udp WireGuard (router: 51824) | — (no service published yet) | — |
 
 node4 was reinstalled on 2026-11-22. Since 2026-11-24 it has `ufw` (default deny),
 Fail2Ban, the overlay guard with its unreachable route, and the same sshd hardening as
@@ -33,6 +33,16 @@ answer, the LAN-route attack reaches none of the 14 overlay ports, and of 28 TCP
 probed from the Internet none answered (2345, open by design, was left out). The ufw
 rules and Docker's published ports cover IPv6 too, so "LAN only" relies on the router and
 on the machines having no global IPv6 address.
+
+**The router** (read on 2026-12-04, Technicolor, 2015 firmware) forwards only TCP 2345 →
+node4 and UDP 51821–51824 → `wg1` on node1–node4. A stale UDP 51820 → node4 forward was
+removed that day. UPnP and remote management are off, and its IPv6 firewall is on; the
+provider assigns no global IPv6 address. WireGuard sends nothing to a packet that does not
+come from a known key, and no device key exists yet, so the four UDP ports answer nobody. A
+probe from node4 to the public address on 51822 reached node2 through the router's NAT;
+no test from outside the building has been run. The router cannot reserve DHCP addresses:
+the servers set their own, and its pool (.110–.254) holds none of them, so a forward
+cannot land on another machine.
 
 ## The overlay guard — the control that actually keeps services private
 

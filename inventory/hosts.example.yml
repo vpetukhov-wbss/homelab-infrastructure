@@ -1,7 +1,9 @@
 # Template for inventory/hosts.yml — the real file is git-ignored.
 #
 # 1. Copy this file to inventory/hosts.yml and replace every 192.0.2.x (a documentation
-#    range) with the node's real LAN address; reserve those addresses on the router.
+#    range) with the node's real LAN address. The router cannot reserve addresses, so
+#    each server keeps a fixed one (lan_address below, or set at install time) and the
+#    router's DHCP pool must not contain any of them.
 # 2. Pin each host key under its inventory name (host_key_checking is on), after
 #    comparing the fingerprint with `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`
 #    on the console of that machine:
@@ -17,6 +19,7 @@ all:
     ansible_python_interpreter: /usr/bin/python3
     wg_overlay_cidr: "10.44.0.0/24"
     lan_cidr: "192.0.2.0/24"            # SSH is accepted from this subnet and from wg1 only
+    lan_gateway: 192.0.2.1              # the router; used by the lan_address role
     controller_lan_ip: 192.0.2.35       # exempt from Fail2Ban; update if its lease moves
     # The owner's devices (docs/runbooks/remote-access.md). Public keys only.
     # wg_remote_peers:
@@ -37,6 +40,7 @@ all:
           hosts:
             node2:
               ansible_host: 192.0.2.28
+              lan_address: 192.0.2.28/24    # fixed by the lan_address role (was a DHCP lease)
               ansible_port: 22
               wg_overlay_ip: 10.44.0.2
               ansible_ssh_common_args: "-o HostKeyAlias=node2"

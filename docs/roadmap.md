@@ -190,7 +190,13 @@ the password manager never shares a host with CI jobs.
   `ignoreip` and `pg_hba` trust like servers.
 - [ ] Add the owner's devices (Linux, macOS, iPhone). The role, the client script and the
   [runbook](runbooks/remote-access.md) are ready; the devices' public keys are missing.
-- [ ] The owner adds four UDP forwards on the router, one per node.
+- [x] Four UDP forwards on the router, one per node, and the stale UDP 51820 one removed
+  (2026-12-04, with the owner's go-ahead). A probe from node4 to the public address on
+  51822 reached node2 through the router's NAT. Proven from outside only when a device
+  connects.
+- [x] Fixed server addresses without reservations, which the router cannot make
+  (2026-12-04). node2 is static through the new `lan_address` role, and the DHCP pool is
+  .110–.254, above every server address. node2's reboot will prove that it persists.
 - [ ] Remove the router's SSH forward to the laptop.
 
 **Done when:**
@@ -284,9 +290,10 @@ password alone.
 ## The owner's tasks
 
 They live in [owner-checklist.md](owner-checklist.md), in Bulgarian and with exact steps:
-the first Gitea account, node4's reboot, the router forwards, WireGuard on the owner's
-devices, and the physical tasks (the USB stick in node2, the 100 Mb/s links, BIOS
-power-on after AC loss, DHCP reservations, a longer Wi-Fi password).
+the first Gitea account, node4's reboot, WireGuard on the owner's devices, and the
+physical tasks (the USB stick in node2, the 100 Mb/s links, BIOS power-on after AC loss,
+a longer Wi-Fi password). The router forwards and fixed addresses were done on 2026-12-04;
+the router cannot reserve DHCP addresses, so that task was dropped.
 
 ## Backlog (no milestone)
 
