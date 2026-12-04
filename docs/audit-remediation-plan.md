@@ -237,10 +237,15 @@ in what the job does when something is missing.
   - last, `pg_hba` keeps `postgres` to local connections.
 
   This closes a box of M8 and a gap in `posture.md`.
-- [ ] R3.5 node1's key cannot delete node3's copies. One key serves the mirror, the
+- [x] R3.5 node1's key cannot delete node3's copies. One key serves the mirror, the
   exports pull and the archive push, and its rrsync root allows delete. Give the
   archive push a write-only key without delete, the exports pull a read-only key, and
-  keep the lsyncd key for `sftp-mirror/`. Test that a delete is refused.
+  keep the lsyncd key for `sftp-mirror/`. Test that a delete is refused. **Done
+  differently on 2026-12-04:** rrsync has no option against overwriting, so a write-only
+  key could still replace each copy with junk. `backups/` became a drop box instead: node3
+  moves each copy at once into `/srv/homelab-backups`, outside the key's reach
+  (`node_exports`). An overwrite and a `--delete` from node1 with the key changed nothing
+  in the store. A real backup landed there, and the drill restored from it.
 - [x] R3.6 node3 keeps the newest copies whatever their age. It prunes by age only (30
   days), so a month of failed runs that nobody notices would delete every copy. Watch
   the first real prunes: node1 about 2026-12-04, node3 about 2026-12-22. Done
@@ -257,8 +262,8 @@ in what the job does when something is missing.
   mistake can cost up to 24 hours, the time since the last dump. No document says so.
 
 **Done when** a run with one part removed exits non-zero, a run without a PostgreSQL
-primary still writes the other parts, node1's key cannot delete on node3 (open: R3.5
-needs new keys), and the drill passes on the new archive.
+primary still writes the other parts, node1's key cannot delete on node3 (done
+2026-12-04, R3.5), and the drill passes on the new archive.
 
 ## R4: Close the cheap access gaps
 

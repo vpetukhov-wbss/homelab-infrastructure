@@ -511,6 +511,11 @@ booted without a watchdog. The role now asks which driver owns `watchdog0`.
 - **`docker ps` combines filters with different keys by AND.** `--filter health=unhealthy
   --filter status=exited` counts containers that are both, so a check written that way
   reports no problem, ever. Query each condition on its own.
+- **A write-only rrsync key can still destroy what it cannot delete.** `-wo -no-del`
+  blocks `--delete`, but a file pushed under an existing name replaces it, and rsync
+  3.2.8's rrsync has no option against that. node3 moves backup copies out of the key's
+  reach instead. Also: two `ReadWritePaths=` are two bind mounts, and a rename between
+  them fails even on one filesystem, so the intake service gets their common parent.
 - **`wg syncconf` runs no `PostUp`.** The role reloads `wg1` and never restarts it, so a
   route added to `PostUp` would appear only at the next boot. The role sets the devices'
   route on the live interface as well, and asserts it.
@@ -674,6 +679,11 @@ itself is the evidence.
   - node4's 2345 from the LAN, over `wg1` and through the router's public address;
   - a second run of `overlay.yml` and `security.yml` with no change.
   No device exists yet, so nothing has been tested from that range.
+- **node3's backup copies are out of node1's reach, 2026-12-04.** node1 pushes into a
+  drop box. node3 moves each copy at once into `/srv/homelab-backups` (root only),
+  refusing names it already holds. With the sync key, as root on node1, an overwrite and
+  a `--delete` changed nothing in the store. A backup run landed its copy there, and the
+  restore drill restored from that store in 22 s.
 
 ### Outstanding
 

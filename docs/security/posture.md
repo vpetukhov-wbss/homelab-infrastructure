@@ -207,9 +207,25 @@ restrict,from="10.44.0.1",command="/usr/bin/rrsync /srv/homelab-sync/data" ssh-e
 ~~~
 
 The account's `authorized_keys` is root-owned and outside the rrsync root. The role
-proves a shell command is refused. rrsync still allows delete inside its root, so root on
-node1 can delete node3's backup copies (a known gap). Before 2026-11-21 the key logged in as `vpetukhov` —
+proves a shell command is refused. Before 2026-11-21 the key logged in as `vpetukhov` —
 root through the `docker` group — so root on node1 meant root on node3.
+
+rrsync allows delete and overwrite inside its root, and rsync 3.2.8's rrsync has no
+option against overwriting. A write-only key without delete would therefore still let
+root on node1 replace every copy with junk under the same name. Instead, since
+2026-12-04, `backups/` is a drop box: `homelab-backup-intake.path` on node3 moves each
+archive at once into `/srv/homelab-backups` (root, 0700, outside the rrsync root). It
+refuses a name the store already holds, and anything that is not a regular file with a
+single link. Tested along the attacker's path, as root on node1 with the sync key:
+
+- listing `backups/` shows an empty drop box;
+- `../../homelab-backups/` is refused by rrsync;
+- a junk file pushed under the newest copy's name was refused by the intake, and the
+  stored copy's checksum is unchanged;
+- `--delete` on `backups/` finds nothing to delete.
+
+The same key can still tamper with `sftp-mirror/` and `exports/` (node3's SQLite and
+Gitea snapshots, pulled into the next archive).
 
 ## Known gaps
 
@@ -220,7 +236,6 @@ root through the `docker` group — so root on node1 meant root on node3.
 | **No TLS at the edge** | Gitea logins cross the LAN in clear text, and anyone on the LAN sees the sign-in page | Restrict `/git/` to the overlay until M6 (plan R4.5); a DNS name + certificate before any router forward |
 | **Backup key next to the archives** | Whoever takes node1's disk can decrypt its archives | Encrypt to an `age` public key; keep the identity offline |
 | **No off-site backup** | Both copies are in the same building | Weekly copy off site |
-| **node1's sync key can delete node3's copies** | Root on node1 can destroy both copies | A write-only key without delete for the archive push (plan R3.5) |
 | **No disk is encrypted** | Whoever takes node4's disk gets the vault password file and three SSH keys without a passphrase | Owner's decision: disk encryption at a reinstall, a typed vault password, or accept it |
 | **node4's account is root on every node** | The vault password file opens the sudo passwords; the account takes logins from the Internet | M4 removes the Internet path; plan R8.9 |
 | **`docker` group = root** | The admin SSH key alone is root on node1–3; node4's account is in neither `docker` nor `lxd` | Move compose tasks to `become`, drop the group |

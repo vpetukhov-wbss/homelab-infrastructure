@@ -12,6 +12,11 @@ sync_data_dir: "{{ sync_root }}/data"
 exports_sqlite_dir: "/home/{{ ansible_user }}/stacks/apphost/sqlite"
 # UTC; the backup job on the edge pulls at 00:00.
 exports_on_calendar: "*-*-* 23:40:00"
+# The edge pushes its encrypted archives into sync_data_dir/backups, a drop box. Each one
+# moves at once into this store: root-owned and outside the rrsync root, so the edge's key
+# can neither delete nor overwrite a copy that has arrived. On the drop box's filesystem,
+# so the move is a rename.
+exports_backup_store: /srv/homelab-backups
 # Off-node copies of the edge's encrypted archives, pruned here (the edge cannot delete).
 # A copy goes once it is older than this and is not among the newest keep_min.
 exports_backup_copies_keep_days: 30

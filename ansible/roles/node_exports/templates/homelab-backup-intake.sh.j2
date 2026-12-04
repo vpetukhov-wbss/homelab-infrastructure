@@ -1,0 +1,32 @@
+#!/bin/sh
+# Managed by Ansible (homelab), role node_exports. Started by homelab-backup-intake.path.
+# The edge pushes its encrypted archives into {{ sync_data_dir }}/backups, a drop box inside
+# the sync account's rrsync root. Each one moves at once into {{ exports_backup_store }},
+# which that account cannot reach, so root on the edge can neither delete nor overwrite a
+# copy that has arrived.
+set -eu
+IN="{{ sync_data_dir }}/backups"
+STORE="{{ exports_backup_store }}"
+for f in "$IN"/homelab-*.tar.gz.enc; do
+  [ -e "$f" ] || [ -L "$f" ] || continue          # the pattern matched nothing
+  name=${f##*/}
+  if [ -e "$STORE/$name" ] || [ -L "$STORE/$name" ]; then
+    rm -rf "$f"
+    echo "refused $name: the store already holds it"
+    continue
+  fi
+  # A rename on one filesystem. The checks come after it, where the sync account can no
+  # longer swap the file for a link.
+  tmp="$STORE/.intake-$name"
+  rm -rf "$tmp"
+  mv "$f" "$tmp"
+  if [ -L "$tmp" ] || [ ! -f "$tmp" ] || [ "$(stat -c %h "$tmp")" -ne 1 ]; then
+    rm -rf "$tmp"
+    echo "refused $name: not a regular file with a single link"
+    continue
+  fi
+  chown root:root "$tmp"
+  chmod 0600 "$tmp"
+  mv "$tmp" "$STORE/$name"
+  echo "stored $name"
+done

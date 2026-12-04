@@ -205,8 +205,9 @@ mv "$OUT.part" "$OUT"
 log "verified: $OUT ($(du -h "$OUT" | cut -f1))"
 
 # --- 6b. second copy on another disk ------------------------------------------
-# node1's single 2008-era HDD must not hold the only copy. node3 keeps copies for a
-# fixed number of days and prunes them itself; this side never deletes there.
+# node1's single 2008-era HDD must not hold the only copy. node3 moves each copy out of
+# this key's reach as soon as it lands, and prunes them itself; this side cannot delete
+# or overwrite a copy there.
 if rsync -a -e "$SYNC_SSH" "$OUT" "$SYNC_DEST:backups/" 2>"$TMP/rsync.log"; then
   log "off-node copy: $SYNC_DEST:backups/$(basename "$OUT")"
 else

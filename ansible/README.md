@@ -83,7 +83,7 @@ the app host's SQLite, and the backup pulls those exports.
 | `redis_sentinel` | Sentinel at quorum 2. Config seeded once; tunables set through `SENTINEL SET` |
 | `edge` | Caddy (the only public listener), Vault (loopback until initialised), SFTP |
 | `sftp_mirror` | lsyncd to the rrsync-confined `homelab-sync` account on node3, verified with a canary file |
-| `node_exports` | On node3: the sync account, plus SQLite and Gitea snapshots published for the backup |
+| `node_exports` | On node3: the sync account, plus SQLite and Gitea snapshots published for the backup. Backup copies pushed by node1 move at once from the drop box to `/srv/homelab-backups`, outside the account's reach |
 | `app_host` | nginx + SQLite for applications, on the overlay only |
 | `rabbitmq` | RabbitMQ 3.13 + management UI, on the overlay only, with an absolute memory cap |
 | `gitea` | Gitea + act_runner. Jobs run without the Docker socket and with CPU/RAM/PID caps |

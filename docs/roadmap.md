@@ -284,6 +284,8 @@ been drilled.
   branch was exercised with a stubbed `docker`, not by stopping the live broker.
 - [x] A monthly timer on node4 runs the drill since 2026-11-29; it passed that day on the
   new archive layout (every database).
+- [x] node1's key can no longer delete or overwrite node3's copies (2026-12-04, plan R3.5):
+  they leave a drop box for a store outside its reach.
 - [ ] The reboots of node3 and node2 (plan R5) and the `pg_read_all_data` role for the
   dump (plan R3.4).
 
