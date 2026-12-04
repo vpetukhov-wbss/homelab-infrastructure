@@ -195,8 +195,9 @@ the password manager never shares a host with CI jobs.
   51822 reached node2 through the router's NAT. Proven from outside only when a device
   connects.
 - [x] Fixed server addresses without reservations, which the router cannot make
-  (2026-12-04). node2 is static through the new `lan_address` role, and the DHCP pool is
-  .110–.254, above every server address. node2's reboot will prove that it persists.
+  (2026-12-04). node1, node2 and node3 are static through the new `lan_address` role
+  (node4 already was, in NetworkManager), and the DHCP pool is .110–.254, above every
+  server address. Their next reboots will prove that it persists.
 - [ ] Remove the router's SSH forward to the laptop.
 
 **Done when:**

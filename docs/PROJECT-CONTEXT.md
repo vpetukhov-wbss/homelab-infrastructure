@@ -48,7 +48,7 @@ table before proposing anything.
 | OS | Ubuntu 22.04.5 | Ubuntu **24.04.5** | Ubuntu 22.04.5 | Ubuntu **26.04.1** |
 | Kernel | 5.15.0-204 | 6.8.0-149 (-151 installed, reboot pending) | 5.15.0-181 (-204 installed, reboot pending) | 7.0.0-30 (-44 installed, reboot pending) |
 | NIC | `eno1`, wired | `eno1`, wired | `enp0s25`, wired | `wlp5s0` **Wi-Fi** (`enp0s31f6` unplugged) |
-| LAN | 192.168.0.101 **and** a DHCP lease (.23) | 192.168.0.28 | 192.168.0.103 | 192.168.0.35 |
+| LAN | 192.168.0.101 | 192.168.0.28 | 192.168.0.103 | 192.168.0.35 |
 | Overlay | 10.44.0.1 | 10.44.0.2 | 10.44.0.3 | 10.44.0.4 |
 | SSH port | **2222** | 22 | 22 | **2345** |
 
@@ -75,26 +75,29 @@ Four facts from that table drive almost every decision:
    machine with AVX**, which MongoDB 5.0+ requires; the Pentium G620/G630 and the Core 2
    Duo do not have it. See `installer/README.md`.
 
-Note `node1` holds **two addresses on one NIC**: .101 is static
-(`/etc/netplan/00-installer-config.yaml`) and .23 is a DHCP lease, because
-`50-cloud-init.yaml` still sets `dhcp4: true` on the same interface. This has caused
-confusion before — it is one machine, not two.
+**All three servers have static addresses from one role**, `lan_address`, since
+2026-12-04. It writes `/etc/netplan/90-homelab-lan.yaml`, which sorts after
+`50-cloud-init.yaml` and overrides its `dhcp4: true`. It also stops cloud-init from
+rewriting the network config at boot. Before that, each server got its address a
+different way:
 
-node3's address is static and comes from a hand-written
-`/etc/systemd/network/10-enp0s25-static.network`. netplan's file there says `dhcp4: true`
-and cloud-init rewrites it at every boot. The hand-written file sorts first and wins, so
-do not "fix" the netplan file without it.
+- **node1** had two addresses on one NIC: .101 from `00-installer-config.yaml` and a
+  DHCP lease (.23), because the later `50-cloud-init.yaml` switched DHCP back on.
+  The lease is gone now.
+- **node2** was on a plain DHCP lease.
+- **node3** used a hand-written `/etc/systemd/network/10-enp0s25-static.network` that
+  beat netplan's DHCP file by sorting first. node3 still has no IPv6 link-local
+  address and accepts no router advertisements (`lan_ipv6: false`).
 
-node2's address is static since 2026-12-04, set by the `lan_address` role
-(`/etc/netplan/90-homelab-lan.yaml`, which overrides `50-cloud-init.yaml`; cloud-init is
-disabled there). Before that it was a DHCP lease.
+The files the role replaced are kept as `*.pre-homelab`, which netplan and networkd
+ignore. `sudo /usr/local/sbin/homelab-lan-rollback` on a server puts them back and
+re-applies the old setup.
 
 **The router cannot reserve addresses.** It is a Technicolor cable gateway with 2015
 firmware. The LAN page's script has `AddDhcpReservation()`, but the provider's build
 renders no fields for it, and no other page has any. So every server sets its own
 address, and the router's DHCP pool is **192.168.0.110–.254**, above all four server
-addresses (narrowed from .10–.254 on 2026-12-04). node1's extra lease (.23) moves into
-that pool at its next renewal.
+addresses (narrowed from .10–.254 on 2026-12-04).
 
 ---
 
@@ -433,6 +436,9 @@ booted without a watchdog. The role now asks which driver owns `watchdog0`.
   The router's 2345 forward points at it, so a DHCP reinstall would have succeeded and
   cut the owner's only remote path. Before rebuilding a machine that something points
   at, read `nmcli -f ipv4.method,ipv4.addresses …`; node4's stick pins the address.
+- **A later netplan file overrides an earlier one, key by key.** node1's static
+  `00-installer-config.yaml` was undone by `50-cloud-init.yaml`'s `dhcp4: true`, which
+  gave it a second address. Read the merged result with `netplan get`.
 - **The router has no DHCP reservations,** although the docs told the owner to make them
   for a week. The firmware has the script but the provider's build shows no fields. Read
   the device's pages before writing a step for it. Fixed addresses now live on the hosts,
@@ -610,13 +616,15 @@ on those days is not known.
   `ansible homelab -m ping` passes for all four and both ansible-vault files open.
 - **node4 firewalled on 2026-11-24**: ufw default deny, overlay guard, Fail2Ban and the
   sshd hardening; tested from node1 and by a new login from outside, not yet by a reboot.
-- **Fixed addresses and router forwards, 2026-12-04.** node2 is on a static .28
-  (`lan_address`, applied under a dead-man timer; a second run changes nothing).
-  Replication kept streaming and no Sentinel logged a down event. The router's DHCP pool is
+- **Fixed addresses and router forwards, 2026-12-04.** node1, node2 and node3 are
+  static (`lan_address`, applied one node at a time under a dead-man timer; a second run
+  changes nothing). node1 lost its extra DHCP address and default route, and networkd on
+  node3 now reads netplan's file. Replication kept streaming, no Sentinel logged a down
+  event, the containers kept running and Caddy still answers. The router's DHCP pool is
   .110–.254. It forwards UDP 51821–51824 to the four `wg1` endpoints and TCP 2345 to
   node4, and nothing else. A UDP probe from node4 to the public address on 51822 reached
   node2's `eno1` on 51821 through the router's NAT. That is not yet a test from outside,
-  and node2's static address is not yet proven by a reboot.
+  and no server's static address is proven by a reboot yet.
 
 ### Outstanding
 

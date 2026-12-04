@@ -100,8 +100,8 @@ list yet (plan R4.1):
 ### Ansible verifies host keys
 
 `host_key_checking = True`. Keys are pinned in `~/.ssh/known_hosts` under the inventory
-name (`HostKeyAlias`), so node1 answering on two addresses does not break
-verification. The pinned keys were checked against each host's own key file over an
+name (`HostKeyAlias`), so verification does not depend on a host's address (node1 had
+two until 2026-12-04). The pinned keys were checked against each host's own key file over an
 authenticated session, and a deliberately wrong key is refused
 (`REMOTE HOST IDENTIFICATION HAS CHANGED`).
 

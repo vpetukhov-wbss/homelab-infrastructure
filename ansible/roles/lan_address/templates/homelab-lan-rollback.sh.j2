@@ -1,0 +1,9 @@
+#!/bin/sh
+# Managed by Ansible (homelab), role lan_address.
+# Puts back the network configuration from before the role: removes its netplan file,
+# restores the files it superseded, and applies. The dead-man timer runs this; so may you.
+rm -f /etc/netplan/90-homelab-lan.yaml
+{% for path in lan_address_superseded %}
+if [ -e '{{ path }}.pre-homelab' ]; then mv -f '{{ path }}.pre-homelab' '{{ path }}'; fi
+{% endfor %}
+netplan apply

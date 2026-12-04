@@ -5,10 +5,17 @@ lan_address: ""
 # Required whenever lan_address is set (the router's LAN address).
 lan_gateway: ""
 lan_interface: "{{ ansible_facts.default_ipv4.interface | default('') }}"
-# The same resolvers node1 and node3 use.
+# The same resolvers node1 and node3 used before this role.
 lan_dns:
   - 1.1.1.1
   - 8.8.8.8
+# false: no IPv6 link-local address and no router advertisements on the LAN interface
+# (what node3's hand-written networkd file did). true leaves the kernel's defaults.
+lan_ipv6: true
+# Hand-written files that the role's netplan file replaces (absolute paths). They are moved
+# aside to <path>.pre-homelab, which netplan and networkd ignore, and restored by the
+# rollback script.
+lan_address_superseded: []
 # If the host stops answering after the change, it reverts to its previous network
 # configuration after this many seconds.
 lan_address_rollback_seconds: 180
