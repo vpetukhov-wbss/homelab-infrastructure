@@ -1,0 +1,11 @@
+---
+# Kernel messages of node1 and node2 go to node3 over the LAN (audit plan R2.5). One play, so
+# the receiver's address and MAC are known when the senders are configured, and the last
+# step proves the path with a probe line.
+# Run: ansible-playbook playbooks/netconsole.yml  (after security.yml: it adds a ufw rule)
+
+- name: Netconsole senders and receiver
+  hosts: edge:data_primary:data_replica
+  gather_facts: true
+  roles:
+    - netconsole

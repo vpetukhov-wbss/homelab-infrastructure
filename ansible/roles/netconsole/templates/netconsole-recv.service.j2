@@ -1,0 +1,22 @@
+# Managed by Ansible (homelab), role netconsole.
+# The socket is the service's stdin; every datagram becomes journal lines tagged
+# netconsole-{{ item }}. No package needed, nothing kept outside the journal.
+[Unit]
+Description=Write {{ item }}'s kernel messages to the journal (netconsole)
+Requires=netconsole-{{ item }}.socket
+After=netconsole-{{ item }}.socket
+
+[Service]
+ExecStart=/bin/cat
+StandardInput=socket
+StandardOutput=journal
+SyslogIdentifier=netconsole-{{ item }}
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX
+MemoryMax=32M

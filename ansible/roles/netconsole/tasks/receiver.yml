@@ -1,0 +1,71 @@
+---
+- name: Install a receiving socket per sender
+  ansible.builtin.template:
+    src: netconsole-recv.socket.j2
+    dest: "/etc/systemd/system/netconsole-{{ item }}.socket"
+    mode: "0644"
+  loop: "{{ netconsole_senders }}"
+  loop_control:
+    index_var: netconsole_index
+  become: true
+  register: netconsole_sockets
+
+- name: Install the service that writes a sender's messages to the journal
+  ansible.builtin.template:
+    src: netconsole-recv.service.j2
+    dest: "/etc/systemd/system/netconsole-{{ item }}.service"
+    mode: "0644"
+  loop: "{{ netconsole_senders }}"
+  become: true
+  register: netconsole_services
+
+# The only role besides `firewall` that adds a ufw rule: it exists because of this role.
+# Source, destination, interface and port are all pinned.
+- name: Accept each sender's port from that sender only
+  community.general.ufw:
+    rule: allow
+    direction: in
+    interface: "{{ ansible_facts.default_ipv4.interface }}"
+    from_ip: "{{ hostvars[item].ansible_facts.default_ipv4.address }}"
+    to_ip: "{{ ansible_facts.default_ipv4.address }}"
+    to_port: "{{ netconsole_base_port + netconsole_index }}"
+    proto: udp
+    comment: "netconsole from {{ item }}"
+  loop: "{{ netconsole_senders }}"
+  loop_control:
+    index_var: netconsole_index
+  become: true
+
+# Restarting the socket also stops its service (Requires=), so the old process does not
+# keep the port bound.
+- name: Enable and start the sockets, restarting the changed ones
+  ansible.builtin.systemd:
+    name: "netconsole-{{ item }}.socket"
+    enabled: true
+    state: >-
+      {{ 'restarted' if (netconsole_sockets.results[netconsole_index].changed
+         or netconsole_services.results[netconsole_index].changed) else 'started' }}
+    daemon_reload: true
+  loop: "{{ netconsole_senders }}"
+  loop_control:
+    index_var: netconsole_index
+  become: true
+  when: not ansible_check_mode
+
+- name: Read the listening UDP sockets
+  ansible.builtin.command: ss -Hunl
+  register: netconsole_listening
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Assert a socket per sender on the LAN address
+  ansible.builtin.assert:
+    that: >-
+      (ansible_facts.default_ipv4.address ~ ':' ~ (netconsole_base_port + netconsole_index))
+      in netconsole_listening.stdout
+    fail_msg: "{{ netconsole_listening.stdout_lines }}"
+    quiet: true
+  loop: "{{ netconsole_senders }}"
+  loop_control:
+    index_var: netconsole_index
+  when: not ansible_check_mode

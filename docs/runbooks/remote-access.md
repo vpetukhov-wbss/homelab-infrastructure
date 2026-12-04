@@ -1,11 +1,24 @@
 # Runbook — remote access over WireGuard
 
 **State:** prepared, not working yet: no device has been added. The router's UDP forwards
-are in place (2026-12-04).
+and the devices' range are in place (2026-12-04).
 
 A device peers with every node directly. No node forwards traffic, so each stays reachable
-when another is down. Over the tunnel a device reaches every overlay service and SSH on
-every node, so a lost device must be removed at once.
+when another is down.
+
+Devices have their own range, `10.44.1.0/24` (`wg_remote_cidr`): Linux `.11`, Mac `.12`,
+iPhone `.13`. The servers' range `10.44.0.0/24` stays the servers' alone, so whatever
+trusts it does not trust a device, and WireGuard accepts from a device only its own
+address. Over the tunnel a device reaches:
+
+- **SSH on every node**: ufw allows only that from the devices' range on `wg1`;
+- **ping**, which ufw lets in everywhere;
+- **every Docker-published overlay port** (Caddy, Gitea, Vault, Redis, RabbitMQ,
+  PostgreSQL). Docker's DNAT bypasses ufw, so each service's own login decides. PostgreSQL
+  refuses a device outright: `pg_hba` admits only `10.44.0.0/24`.
+
+A lost device must therefore be removed at once. Fail2Ban does not exempt the devices'
+range.
 
 ## 1. Router (once; done on 2026-12-04)
 
@@ -30,7 +43,7 @@ then run on the device itself:
 
 ~~~bash
 scp -P 2345 '<user>@<home-address>:homelab-remote/*' .
-sh make-wg-client.sh linux 10.44.0.11 <home-address>      # macOS: mac 10.44.0.12
+sh make-wg-client.sh linux 10.44.1.11 <home-address>      # macOS: mac 10.44.1.12
 ~~~
 
 It prints a public key. Only that goes to the controller. Start it on Linux with
@@ -39,7 +52,7 @@ by importing the file in the WireGuard app.
 
 ## 3. iPhone
 
-On the Mac, `sh make-wg-client.sh iphone 10.44.0.13 <home-address>`, then
+On the Mac, `sh make-wg-client.sh iphone 10.44.1.13 <home-address>`, then
 `qrencode -t ansiutf8 < hl-iphone.conf` and scan it in the WireGuard app. Nobody else may
 see that screen: the QR holds the private key. Delete the file afterwards.
 
@@ -57,6 +70,9 @@ cd ~/Projects/homelab-infrastructure/ansible
 ## 5. Verify from outside (mobile data, not the home Wi-Fi)
 
 `ping 10.44.0.1` to `10.44.0.4`, `http://10.44.0.1/git/`, `ssh -p 2222 <user>@10.44.0.1`.
+Expected: `nc -vz 10.44.0.2 22` connects; `nc -vz 10.44.0.2 9999`, like any port that is
+neither SSH nor a published service, times out; `psql -h 10.44.0.2` ends in "no
+pg_hba.conf entry".
 
 ## Remove a device
 

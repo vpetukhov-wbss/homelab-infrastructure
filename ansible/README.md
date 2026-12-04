@@ -47,6 +47,7 @@ instead of trusting names.
 | `overlay.yml` | node1–4 | `wireguard` | One play, so every peer's key is known before templating; `--limit` does not work. Reloads `wg1`, never restarts it |
 | `security.yml` | node1–4 | `firewall`, `ssh_hardening` | Asserts the live rules, the overlay guard and `sshd -T`. On node4 follow [the runbook](../docs/runbooks/firewall-with-rollback.md) |
 | `fail2ban.yml` | node1–4 | `fail2ban` | Includes the laptop: its SSH is forwarded from the Internet |
+| `netconsole.yml` | node1–3 | `netconsole` | node1 and node2 send kernel messages to node3. One play, so the receiver's address and MAC are known; it ends with a probe line that must reach node3's journal |
 | `data-primary.yml` | node2 | `redis_topology`, `postgres_primary` | Finds the live Redis master first |
 | `data-replica.yml` | node3 | `redis_topology`, `postgres_replica` | Same; bootstraps the standby with `pg_basebackup` |
 | `sentinels.yml` | node1–3 | `redis_topology`, `redis_sentinel` | One Sentinel at a time, then a quorum check |
@@ -71,7 +72,8 @@ the app host's SQLite, and the backup pulls those exports.
 | `base_packages` | WireGuard, ufw, rsync, lsyncd, chrony; IPv4 forwarding |
 | `host_hardening` | See [`host_hardening`](#host_hardening) below |
 | `docker` | Docker Engine + Compose from Docker's apt repository |
-| `wireguard` | The `wg1` full mesh. Keys are generated on each node and never leave it |
+| `wireguard` | The `wg1` full mesh. Keys are generated on each node and never leave it. The owner's devices peer with every node from their own range (`wg_remote_cidr`), which the role routes into `wg1` |
+| `netconsole` | Senders: a configfs netconsole target, unicast to the receiver's MAC. Receiver: one systemd socket per sender, written to the journal (`journalctl -t netconsole-<host>`), and a ufw rule for that sender alone |
 | `firewall` | See [`firewall`](#firewall) below |
 | `ssh_hardening` | Key-only SSH and no forwarding. The drop-in is named `00-` so cloud-init cannot override it. Asserts `sshd -T` |
 | `fail2ban` | sshd jail via ufw; the port is read from `sshd -T`; only loopback, the overlay and the controller are exempt |
@@ -98,7 +100,7 @@ the app host's SQLite, and the backup pulls those exports.
 - smartd;
 - a hardware watchdog (iTCO, falling back to softdog), fed by systemd; the boot loader
   names the driver that owns the device;
-- sysctls that panic on a lockup;
+- sysctls that panic on a lockup or an oops;
 - Docker daemon settings: log rotation and `live-restore`, keeping the data root and
   image store dockerd runs on, and asserting that a restart keeps the store;
 - Docker starts after `wg1`.
@@ -108,6 +110,7 @@ the app host's SQLite, and the backup pulls those exports.
 - ufw default deny;
 - SSH allowed only from the LAN and `wg1`, on the port `sshd -T` reports. The one exception is
   node4, open to any source until roadmap M4 (`inventory/group_vars/controller/firewall.yml`);
+- `wg1` trusted only from the servers' range; the devices' range gets SSH alone;
 - the **overlay guard**: a `raw`-table drop of overlay traffic that did not arrive on
   `wg1`, plus an `unreachable` route for the address range that collides with the ISP.
 

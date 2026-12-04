@@ -8,6 +8,12 @@ wg_mesh_hosts: "{{ groups['edge'] + groups['data_primary'] + groups['data_replic
 # one node does not cut off the others. Each device generates its own private key.
 wg_remote_peers: []
 
+# The devices' own range, outside wg_overlay_cidr. Whatever trusts the servers' range (ufw
+# on wg1, Fail2Ban's ignoreip, pg_hba) therefore does not trust a device, and WireGuard
+# accepts from a device only its own /32, so it cannot pose as a server. A lost device's
+# key reaches SSH and the Docker-published overlay services, nothing more.
+wg_remote_cidr: "10.44.1.0/24"
+
 # The router forwards one UDP port per node, in mesh order: this one to the first node,
 # the next to the second, and so on. All of them reach 51821 on the node.
 wg_remote_base_port: 51821

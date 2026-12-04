@@ -1,0 +1,17 @@
+# Managed by Ansible (homelab), role netconsole.
+[Unit]
+Description=Kernel console messages to {{ netconsole_receiver }} over the LAN (netconsole)
+Wants=network-online.target
+After=network-online.target sys-kernel-config.mount
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/homelab-netconsole start
+ExecStop=/usr/local/sbin/homelab-netconsole stop
+# The interface may not be up yet at boot; try again rather than stay off.
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target

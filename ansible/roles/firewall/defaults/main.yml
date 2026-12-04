@@ -8,6 +8,12 @@ ssh_allowed_sources:
 # SSH is the owner's only remote path until WireGuard remote access (roadmap M4).
 firewall_ssh_from_anywhere: false
 
+# wg1 is trusted only from the servers' overlay range. The owner's devices come in on wg1
+# from their own range (roadmap M4) and get SSH. Docker-published overlay services do not
+# pass through INPUT, so ufw does not decide those; pg_hba and each service's password do.
+firewall_overlay_cidr: "{{ wg_overlay_cidr | default('10.44.0.0/24') }}"
+firewall_remote_cidr: "{{ wg_remote_cidr | default('10.44.1.0/24') }}"
+
 # Every port sshd reports (`sshd -T`, read by the role). Never ansible_port: node4
 # connects locally and has none, so the role would open 22 while sshd listens on 2345.
 firewall_ssh_ports: >-
@@ -32,3 +38,7 @@ overlay_guard_allowed_interfaces:
 # to the ISP. An unreachable route with a high metric makes it fail locally instead;
 # wg1's connected route (metric 0) wins whenever the tunnel is up.
 overlay_guard_unreachable_metric: 4000
+# The devices' range too: with wg1 down, a reply to a device must not leave for the ISP.
+overlay_guard_unreachable_cidrs:
+  - "{{ overlay_guard_cidr }}"
+  - "{{ firewall_remote_cidr }}"

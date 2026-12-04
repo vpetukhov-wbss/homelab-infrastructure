@@ -67,6 +67,10 @@ not hub-and-spoke, so any one node can fail without partitioning the others.
 Each peer carries a single `/32` `AllowedIPs`. Every database, Vault and SFTP socket
 binds to the overlay address only.
 
+The owner's devices will use a range of their own, `10.44.1.0/24` (ready since
+2026-12-04, no device yet). On every node ufw grants that range SSH alone. The servers'
+range stays theirs.
+
 node4 joined `wg1` as `10.44.0.4` on 2026-11-24; Ansible still reaches the fleet over the
 LAN via SSH. The laptop's unrelated legacy `wg0`
 (`10.10.10.0/24`) was carried over by the restore into
@@ -100,6 +104,7 @@ reachable only over WireGuard.
 | Gitea | node3 | 1.22.6 | overlay `:3000` (HTTP), `:2223` (SSH); `/git/` via Caddy | volume | nightly `gitea dump` | [backup-restore](../runbooks/backup-restore.md) |
 | act_runner | node3 | 0.6.1 | — | runner data dir | — (re-registers) | — |
 | SFTP mirror | node1 → node3 | lsyncd → rrsync | SSH over `wg1` | `/srv/homelab-sync/data/sftp-mirror` | — (it is a mirror) | — |
+| netconsole receiver | node3, from node1 and node2 | kernel netconsole | LAN `192.168.0.103:6666`/`:6667` UDP, each from its sender only | node3's journal (`journalctl -t netconsole-<host>`) | — | — |
 | Backup job | node1 (+ copy on node3) | — | — | `~/backups` (21 complete), node3 30 days and always the newest 14 | monthly restore drill from node4 | [backup-restore](../runbooks/backup-restore.md) |
 
 Planned on node4 (not deployed): MongoDB 8, Vaultwarden, LocalStack, HomeLab Pulse —

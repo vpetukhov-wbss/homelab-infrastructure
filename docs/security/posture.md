@@ -18,7 +18,7 @@ What each machine listens on, and from where it can be reached.
 |---|---|---|---|
 | node1-gateway | 2222 SSH (LAN subnet + legacy `wg0` only), 80 Caddy; 443 is published but nothing listens behind it; 51821/udp WireGuard (router: 51821) | 2022 SFTP, 8200 Vault, 26379 Sentinel, 5672 + 15672 RabbitMQ | — |
 | node2-data-replica | 22 SSH (LAN subnet only); 51821/udp WireGuard (router: 51822) | 5432 PostgreSQL, 6379 Redis, 26379 Sentinel | — |
-| node3-data | 22 SSH (LAN subnet only); 51821/udp WireGuard (router: 51823) | 5432 PostgreSQL, 6379 Redis, 26379 Sentinel, 8080 nginx, 3000 + 2223 Gitea | — |
+| node3-data | 22 SSH (LAN subnet only); 51821/udp WireGuard (router: 51823); 6666 + 6667/udp netconsole, each from one sender's address (node1, node2) | 5432 PostgreSQL, 6379 Redis, 26379 Sentinel, 8080 nginx, 3000 + 2223 Gitea | — |
 | node4 (laptop) | 2345 SSH from any source, including the router forward (the tracked exception), 51821/udp WireGuard (router: 51824) | — (no service published yet) | — |
 
 node4 was reinstalled on 2026-11-22. Since 2026-11-24 it has `ufw` (default deny),
@@ -43,6 +43,13 @@ probe from node4 to the public address on 51822 reached node2 through the router
 no test from outside the building has been run. The router cannot reserve DHCP addresses:
 the servers set their own, and its pool (.110–.254) holds none of them, so a forward
 cannot land on another machine.
+
+**The owner's devices** (none added yet) come in on `wg1` from their own range,
+`10.44.1.0/24`. On the hosts, ufw lets them reach SSH and nothing else. The
+Docker-published overlay ports bypass ufw, so a device reaches them as a server would,
+and only each service's login stops it. PostgreSQL refuses a device: `pg_hba` admits only
+`10.44.0.0/24`. A lost device must be removed at once
+([runbook](../runbooks/remote-access.md)).
 
 ## The overlay guard — the control that actually keeps services private
 
@@ -108,8 +115,24 @@ authenticated session, and a deliberately wrong key is refused
 ### Firewall
 
 `ufw` default-deny inbound and default-deny routed on all three nodes (node1 had drifted
-to "allow routed"). Inbound: SSH from the LAN subnet, the WireGuard port, everything on
-`wg1`; node1 additionally 80/443 and the legacy `wg0` port.
+to "allow routed"). Inbound:
+
+- SSH from the LAN subnet;
+- the WireGuard port;
+- on `wg1`, everything from the servers' range `10.44.0.0/24`. Since 2026-12-04 this is
+  scoped to that range; before, `wg1` was trusted from any source.
+- on `wg1`, SSH only from the devices' range `10.44.1.0/24`.
+
+Beyond that, node1 opens 80/443 and the legacy `wg0` port.
+
+### netconsole (node3)
+
+node1 and node2 send their kernel console messages to node3 (UDP 6666 and 6667), so a
+freeze that never reaches their disks leaves its last lines in node3's journal. Each port
+is open on node3's LAN interface only, from its own sender's address only. The senders
+send unicast to node3's MAC address, never the broadcast default. The traffic is clear
+text on the LAN and carries kernel messages, nothing secret. A LAN host that forges a
+sender's address can only add lines to that journal tag.
 
 ### Redis and Sentinel
 

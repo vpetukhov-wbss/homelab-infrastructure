@@ -194,13 +194,15 @@ nowhere. This stage is a stopgap. Pulse replaces it when it can send the same al
   sending to the same channel.
 - [ ] R2.4 smartd. Its warnings go to `smartd-runner`, which mails root, and no machine
   has a mailer. Point `-M exec` at a script that uses the channel. Test with `-M test`.
-- [ ] R2.5 A trace of the next freeze. node1 stopped without a log line on 2026-11-15
-  and 2026-11-26, node2 on 2026-11-18. Send kernel messages from node1 and node2 to
-  node3 with netconsole, and set `kernel.panic_on_oops=1` so that an oops ends in a
-  reboot.
+- [x] R2.5 A trace of the next freeze. node1 stopped without a log line on 2026-11-15,
+  2026-11-26 and 2026-11-30, node2 on 2026-11-18. Send kernel messages from node1 and
+  node2 to node3 with netconsole, and set `kernel.panic_on_oops=1` so that an oops ends in
+  a reboot. **Done on 2026-12-04:** role `netconsole` (`netconsole.yml`). A probe line from
+  each sender reached node3's journal; `panic_on_oops` is live on all four.
 - [ ] R2.6 Owner: memtest86+ on node1 and node2 (each is offline for hours), a look at
   the power supplies, a BIOS update if Lenovo has one. Say whether node1 was reset by
-  hand on 2026-11-05 and 2026-11-14: its journal stops the same way on both days.
+  hand on 2026-11-05, 2026-11-14 or 2026-11-30: its journal stops the same way on all
+  three days.
 
 **Done when** each alert was provoked once and arrived on the owner's phone, and a test
 kernel message written on node1 shows up on node3.
@@ -502,7 +504,7 @@ At home:
 | Ubuntu 22.04 on node1 and node3 | Ubuntu Pro, or a release upgrade | decide by spring 2027 | R6.7 |
 | Sticks for the three servers | build and test one per server, or narrow the goal to node4 | open | R8.8 |
 | node4's secrets | disk encryption at the next reinstall; the vault password typed per session; accept and record | after M4 | R8.9 |
-| Addresses of the owner's devices | inside `10.44.0.0/24`, or their own range with rules per port | their own range | M4 |
+| Addresses of the owner's devices | inside `10.44.0.0/24`, or their own range with rules per port | their own range (`10.44.1.0/24`, applied 2026-12-04) | M4 |
 | Still open from the roadmap | a domain for TLS; LocalStack; off-site backups and who holds the key; who sees Pulse | Pulse: WireGuard only | M6, M5, M8 |
 
 ## What changes in the roadmap

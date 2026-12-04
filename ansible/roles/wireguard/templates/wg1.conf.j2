@@ -3,6 +3,8 @@
 Address = {{ wg_overlay_ip }}/24
 PrivateKey = {{ wg_private_key }}
 ListenPort = 51821
+# The owner's devices have their own range; wg drops what no device peer claims.
+PostUp = ip route replace {{ wg_remote_cidr }} dev %i
 {% for host in wg_mesh_hosts %}
 {% if host != inventory_hostname %}
 
