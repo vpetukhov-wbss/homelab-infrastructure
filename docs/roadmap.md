@@ -183,8 +183,9 @@ the password manager never shares a host with CI jobs.
 - [x] Decide where the endpoint lives (owner, 2026-11-24): on every node. A device peers
   with each node directly, so no node forwards traffic and no node is a single point of
   failure.
-- [ ] Decide what happens to the laptop's legacy `wg0` (10.10.10.0/24) and node1's end of
-  it, which forwards into the LAN.
+- [x] The laptop's legacy `wg0` (10.10.10.0/24) and node1's end of it, which forwarded
+  into the LAN: removed on 2026-12-04 (owner's decision, plan R4.2). The roles keep it
+  absent.
 - [x] The owner's devices get their own range, `10.44.1.0/24` (2026-12-04): Linux `.11`,
   Mac `.12`, iPhone `.13`. ufw on `wg1` trusts the servers' `10.44.0.0/24` only and
   grants the devices' range SSH alone. `pg_hba` and Fail2Ban never trusted it. Every node

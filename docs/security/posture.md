@@ -16,7 +16,7 @@ What each machine listens on, and from where it can be reached.
 
 | Host | Reachable from the LAN | Overlay only (`10.44.0.x`, via `wg1`) | Loopback only |
 |---|---|---|---|
-| node1-gateway | 2222 SSH (LAN subnet + legacy `wg0` only), 80 Caddy; 443 is published but nothing listens behind it; 51821/udp WireGuard (router: 51821) | 2022 SFTP, 8200 Vault, 26379 Sentinel, 5672 + 15672 RabbitMQ | — |
+| node1-gateway | 2222 SSH (LAN subnet only), 80 Caddy; 443 is published but nothing listens behind it; 51821/udp WireGuard (router: 51821) | 2022 SFTP, 8200 Vault, 26379 Sentinel, 5672 + 15672 RabbitMQ | — |
 | node2-data-replica | 22 SSH (LAN subnet only); 51821/udp WireGuard (router: 51822) | 5432 PostgreSQL, 6379 Redis, 26379 Sentinel | — |
 | node3-data | 22 SSH (LAN subnet only); 51821/udp WireGuard (router: 51823); 6666 + 6667/udp netconsole, each from one sender's address (node1, node2) | 5432 PostgreSQL, 6379 Redis, 26379 Sentinel, 8080 nginx, 3000 + 2223 Gitea | — |
 | node4 (laptop) | 2345 SSH from any source, including the router forward (the tracked exception), 51821/udp WireGuard (router: 51824) | — (no service published yet) | — |
@@ -123,7 +123,8 @@ to "allow routed"). Inbound:
   scoped to that range; before, `wg1` was trusted from any source.
 - on `wg1`, SSH only from the devices' range `10.44.1.0/24`.
 
-Beyond that, node1 opens 80/443 and the legacy `wg0` port.
+Beyond that, node1 opens 80/443. The legacy `wg0` port and its SSH rule were removed on
+2026-12-04.
 
 ### netconsole (node3)
 
@@ -240,7 +241,6 @@ Gitea snapshots, pulled into the next archive).
 | **node4's account is root on every node** | The vault password file opens the sudo passwords; the account takes logins from the Internet | M4 removes the Internet path; plan R8.9 |
 | **`docker` group = root** | The admin SSH key alone is root on node1–3; node4's account is in neither `docker` nor `lxd` | Move compose tasks to `become`, drop the group |
 | **node4 SSH is Internet-forwarded** | The one genuinely public attack surface; key-only auth and Fail2Ban stand in front of it, and the firewall has to let 2345 in from anywhere | M4: remove the forward and the exception (`inventory/group_vars/controller/firewall.yml`), use WireGuard for remote access |
-| **Legacy `wg0` on node1 (and node4's restored copy)** | node1: an open port, and whoever holds the old client key is forwarded and masqueraded into the LAN; no role manages it, no handshake since at least 2026-11-21. node4: the restored config is inactive | Remove it (plan R4.2) |
 | **CI job containers reach overlay services** | A job can open connections to PostgreSQL, Redis and RabbitMQ; only passwords stop it | Rules in `DOCKER-USER` before the first pipeline (plan R4.8) |
 | **Reused sudo password** | node1–3 share one sudo password (node4 has its own) | Per-host passwords, kept in Vault (initialised, still empty) |
 | **PostgreSQL superuser over the overlay** | Every user incl. superuser may connect from `10.44.0.0/24` | A `pg_read_all_data` role for backups; superuser local-only |
