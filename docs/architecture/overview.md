@@ -72,9 +72,8 @@ The owner's devices will use a range of their own, `10.44.1.0/24` (ready since
 range stays theirs.
 
 node4 joined `wg1` as `10.44.0.4` on 2026-11-24; Ansible still reaches the fleet over the
-LAN via SSH. The laptop's unrelated legacy `wg0`
-(`10.10.10.0/24`) was carried over by the restore into
-`/etc/wireguard/restored-from-laptop/` and is not active.
+LAN via SSH. The old laptop's tunnel `wg0` (`10.10.10.0/24`, node1's UDP 51820) was
+removed on 2026-12-04, with node4's restored copy of it.
 
 ### Edge
 

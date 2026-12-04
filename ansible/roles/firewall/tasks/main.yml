@@ -93,6 +93,24 @@
     delete: true
   become: true
 
+- name: Remove the legacy wg0 port
+  community.general.ufw:
+    rule: allow
+    port: "{{ firewall_legacy_wg0_port }}"
+    proto: udp
+    delete: true
+  become: true
+
+- name: Remove SSH from the legacy wg0 range
+  community.general.ufw:
+    rule: allow
+    from_ip: "{{ firewall_legacy_wg0_cidr }}"
+    to_port: "{{ item }}"
+    proto: tcp
+    delete: true
+  loop: "{{ firewall_ssh_ports }}"
+  become: true
+
 - name: Edge — allow HTTP/HTTPS from anywhere (public ingress)
   community.general.ufw:
     rule: allow
@@ -152,6 +170,16 @@
     fail_msg: "ufw does not enforce the intended SSH scope on {{ inventory_hostname }}"
     quiet: true
   loop: "{{ ssh_allowed_sources | product(firewall_ssh_ports) | list }}"
+  when: not ansible_check_mode
+
+- name: Assert that no legacy wg0 rule is left
+  ansible.builtin.assert:
+    that: >-
+      firewall_live.stdout_lines
+      | select('search', '--dport ' ~ firewall_legacy_wg0_port ~ ' |-s ' ~ (firewall_legacy_wg0_cidr | regex_escape) ~ ' ')
+      | list | length == 0
+    fail_msg: "{{ firewall_live.stdout_lines | select('search', firewall_legacy_wg0_port ~ '|10\\.10\\.10') | list }}"
+    quiet: true
   when: not ansible_check_mode
 
 - name: Assert that wg1 trusts the servers' range only, and devices get SSH

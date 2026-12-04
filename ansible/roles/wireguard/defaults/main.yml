@@ -14,6 +14,15 @@ wg_remote_peers: []
 # key reaches SSH and the Docker-published overlay services, nothing more.
 wg_remote_cidr: "10.44.1.0/24"
 
+# The old laptop's tunnel (10.10.10.0/24 on node1, UDP 51820): it masqueraded its peer
+# into the LAN, no role managed it, and nothing had used it since at least 2026-11-21.
+# Removed on 2026-12-04 at the owner's request; its config is in the backups of that day.
+# These stay absent everywhere, so a restore cannot bring it back unnoticed.
+wg_legacy_unit: wg-quick@wg0
+wg_legacy_paths:
+  - /etc/wireguard/wg0.conf
+  - /etc/wireguard/restored-from-laptop
+
 # The router forwards one UDP port per node, in mesh order: this one to the first node,
 # the next to the second, and so on. All of them reach 51821 on the node.
 wg_remote_base_port: 51821

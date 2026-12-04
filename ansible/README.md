@@ -72,7 +72,7 @@ the app host's SQLite, and the backup pulls those exports.
 | `base_packages` | WireGuard, ufw, rsync, lsyncd, chrony; IPv4 forwarding |
 | `host_hardening` | See [`host_hardening`](#host_hardening) below |
 | `docker` | Docker Engine + Compose from Docker's apt repository |
-| `wireguard` | The `wg1` full mesh. Keys are generated on each node and never leave it. The owner's devices peer with every node from their own range (`wg_remote_cidr`), which the role routes into `wg1` |
+| `wireguard` | The `wg1` full mesh. Keys are generated on each node and never leave it. The owner's devices peer with every node from their own range (`wg_remote_cidr`), which the role routes into `wg1`. The old laptop tunnel `wg0` stays absent |
 | `netconsole` | Senders: a configfs netconsole target, unicast to the receiver's MAC. Receiver: one systemd socket per sender, written to the journal (`journalctl -t netconsole-<host>`), and a ufw rule for that sender alone |
 | `firewall` | See [`firewall`](#firewall) below |
 | `ssh_hardening` | Key-only SSH and no forwarding. The drop-in is named `00-` so cloud-init cannot override it. Asserts `sshd -T` |

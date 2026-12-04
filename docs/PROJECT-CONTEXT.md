@@ -679,6 +679,9 @@ itself is the evidence.
   - node4's 2345 from the LAN, over `wg1` and through the router's public address;
   - a second run of `overlay.yml` and `security.yml` with no change.
   No device exists yet, so nothing has been tested from that range.
+- **The old laptop tunnel `wg0` is gone, 2026-12-04.** node1 no longer listens on UDP
+  51820, takes SSH from `10.10.10.0/24`, or masquerades all of `eno1`. node4's restored
+  copy is deleted too. The `wireguard` and `firewall` roles assert that it stays so.
 - **node3's backup copies are out of node1's reach, 2026-12-04.** node1 pushes into a
   drop box. node3 moves each copy at once into `/srv/homelab-backups` (root only),
   refusing names it already holds. With the sync key, as root on node1, an overwrite and

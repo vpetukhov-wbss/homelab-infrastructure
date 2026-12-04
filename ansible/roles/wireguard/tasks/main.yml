@@ -63,6 +63,21 @@
     label: "{{ item.name }}"
 
 # node4 connects locally, so its ansible_host is the inventory name, not an address.
+# Stopping it runs its PostDown, which removes the FORWARD and MASQUERADE rules it added.
+- name: Stop the legacy wg0 tunnel
+  ansible.builtin.systemd:
+    name: "{{ wg_legacy_unit }}"
+    state: stopped
+    enabled: false
+  become: true
+
+- name: Remove the legacy tunnel's files
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: "{{ wg_legacy_paths }}"
+  become: true
+
 - name: Register keys and the endpoint as host facts
   ansible.builtin.set_fact:
     wg_private_key: "{{ wg_priv_raw.content | b64decode | trim }}"
@@ -126,6 +141,30 @@
   ansible.builtin.command: ip -4 route show {{ wg_remote_cidr }} dev wg1
   register: wg_remote_route_live
   changed_when: false
+  when: not ansible_check_mode
+
+- name: Read what is left of the legacy tunnel
+  ansible.builtin.shell:
+    cmd: |
+      set -o pipefail
+      ip -o link show | awk -F': ' '{print $2}'
+      ss -Hunl | awk '{print $4}'
+      iptables -w -t nat -S POSTROUTING
+      iptables -w -S FORWARD
+    executable: /bin/bash
+  register: wg_legacy_live
+  changed_when: false
+  become: true
+  when: not ansible_check_mode
+
+- name: Assert that the legacy tunnel is gone
+  ansible.builtin.assert:
+    that:
+      - "'wg0' not in wg_legacy_live.stdout_lines"
+      - wg_legacy_live.stdout_lines | select('search', ':51820$') | list | length == 0
+      - wg_legacy_live.stdout_lines | select('search', '-o wg0|-i wg0|^-A POSTROUTING -o \\S+ -j MASQUERADE$') | list | length == 0
+    fail_msg: "{{ wg_legacy_live.stdout_lines | select('search', 'wg0|51820|MASQUERADE') | list }}"
+    quiet: true
   when: not ansible_check_mode
 
 - name: Assert that the devices' range goes into wg1

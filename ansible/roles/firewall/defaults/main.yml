@@ -14,6 +14,11 @@ firewall_ssh_from_anywhere: false
 firewall_overlay_cidr: "{{ wg_overlay_cidr | default('10.44.0.0/24') }}"
 firewall_remote_cidr: "{{ wg_remote_cidr | default('10.44.1.0/24') }}"
 
+# Rules of the old laptop tunnel (wg0, removed 2026-12-04) that ufw still held on node1:
+# its UDP port, and SSH from its range. Deleted where present.
+firewall_legacy_wg0_port: "51820"
+firewall_legacy_wg0_cidr: "10.10.10.0/24"
+
 # Every port sshd reports (`sshd -T`, read by the role). Never ansible_port: node4
 # connects locally and has none, so the role would open 22 while sshd listens on 2345.
 firewall_ssh_ports: >-

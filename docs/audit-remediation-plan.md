@@ -274,11 +274,19 @@ primary still writes the other parts, node1's key cannot delete on node3 (done
   node4 the controller key works from loopback only. Decision: whether node2 and node3
   also accept the workstation key, as a way in when node4 is lost. Keep one session
   open and prove a new login before closing it. Test that each removed key is refused.
-- [ ] R4.2 Legacy `wg0` on node1 (decision; recommended: remove it now). It is up, it
+- [x] R4.2 Legacy `wg0` on node1 (decision; recommended: remove it now). It is up, it
   listens on 51820/udp, it forwards and masquerades into the LAN for whoever holds the
   old client key, and no role manages it. No handshake since at least 2026-11-21. Stop
   and disable `wg-quick@wg0`, remove its two ufw rules, remove node4's restored copy
-  and the old tarball. Rollback: start the unit and add the rules back.
+  and the old tarball. Rollback: start the unit and add the rules back. **Done on
+  2026-12-04** (the owner said yes):
+  - the unit is stopped and disabled, and its config is removed on node1, as is
+    node4's restored copy;
+  - its two ufw rules are deleted (IPv4 and IPv6);
+  - its `MASQUERADE` on all of `eno1` is gone. Docker masquerades its own networks.
+  The `wireguard` and `firewall` roles keep all of it absent and assert that. No old
+  tarball was found on node1 or node4. Rollback: the config is in that day's archives
+  (`etc-wireguard.tar`).
 - [x] R4.3 LXD on node1, node2 and node3. The admin account is in the `lxd` group. The
   LXD snap is installed on node1 and node3, and `lxd-installer.socket` is enabled on
   node2. That is root without a password, as it was on node4. Teach `lxd_disabled` the
