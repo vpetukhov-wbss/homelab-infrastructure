@@ -173,7 +173,8 @@ A container starting is not done. Done means all of the following:
 ## Skills
 
 `/plan-change`, `/bootstrap-node`, `/deploy-node`, `/service-onboard`, `/security-review`,
-`/incident-response`, `/dr-drill`, `/review-infrastructure`, `/project-status`. See
+`/incident-response`, `/dr-drill`, `/review-infrastructure`, `/project-status`, `/usb-backup`
+(the owner types it once a USB stick is in each machine). See
 `docs/claude-code.md`.
 
 ## .NET engineering workflow

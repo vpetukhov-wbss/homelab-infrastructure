@@ -66,7 +66,13 @@ Vault **re-seals on every restart**, including node1 reboots: after each, unseal
   healthy, because the seal is alerted separately.
 - `disable_mlock = true` must stay explicit with Raft storage; `IPC_LOCK` is not granted.
 - `sys/generate-root` and `sys/rekey` need a token since 2.0, unless
-  `enable_unauthenticated_access` lists them. Settle this before revoking the root token.
+  `enable_unauthenticated_access` lists them. Decided 2026-12-05: `generate-root` is
+  listed, so the paper unseal key alone makes a new root token; `rekey` is not.
+- The config is a directory mount, `~/stacks/edge/vault-config/`. The edge role's
+  `Reload vault` handler sends SIGHUP, which applies what Vault can reload (log level, the
+  TLS files, `enable_unauthenticated_access`) without re-sealing it. A change to storage,
+  the listener addresses or `api_addr` still needs a restart, and then the owner's unseal.
+  A single-file mount, as before, kept the old file inside the container.
 - An upgrade changes the data store one way. Stop the container and copy `vault-data`
   first; the 1.18.5 copy is `/root/vault-data-1.18.5-20261205.tar` on node1.
 

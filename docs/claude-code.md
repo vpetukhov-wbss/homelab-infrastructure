@@ -43,6 +43,7 @@ commit is authored by the owner and carries no AI co-author line (see `CLAUDE.md
 /dr-drill               prove a restore, with measured RPO/RTO
 /review-infrastructure  a review from several disciplines at once
 /project-status         evidence-based status against docs/roadmap.md
+/usb-backup             owner-triggered, once a USB stick is in each machine: nightly copies there
 ~~~
 
 ## Safety hooks

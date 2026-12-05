@@ -7,3 +7,10 @@
   ansible.builtin.command:
     cmd: docker restart caddy
   changed_when: true
+
+# Never restart Vault from a handler: a restart re-seals it until the owner unseals it
+# with the paper key. SIGHUP re-reads what Vault can reload without that.
+- name: Reload vault
+  ansible.builtin.command:
+    cmd: docker kill --signal=HUP vault
+  changed_when: true

@@ -254,12 +254,12 @@ Each service goes through `/service-onboard`, which produces:
 
 ## M6 — TLS at the edge
 
-- [x] DNS name, decided 2026-12-05: the owner buys a domain at Cloudflare, which also
-  serves its DNS. The deployed sites are public on it; Gitea, Vault, the databases and
-  the rest of administration stay on WireGuard.
+- [x] DNS name, decided 2026-12-05: one of the owner's existing domains. The deployed
+  sites are public on it; Gitea, Vault, the databases and the rest of administration
+  stay on WireGuard.
 - [x] Gitea off the LAN (plan R4.5, 2026-12-05). It keeps `http://10.44.0.1/git/` after
   TLS: WireGuard already encrypts that path, and Gitea gets no public name.
-- [ ] The owner buys the domain.
+- [ ] The owner names the domain and where its DNS is hosted.
 - [ ] A DNS record for each public name, kept on the home address by an updater on node1
   (the address may change; its API token goes into ansible-vault).
 - [ ] Caddy: certificates for the public names over HTTP-01, redirection from HTTP to
@@ -280,10 +280,11 @@ nothing administrative answers from the Internet.
 - [x] Upgrade Vault while it is empty (plan R6.3): 2.2.2 since 2026-12-05, pinned by digest,
   with a health check, running as its unprivileged user without `IPC_LOCK`. The restart
   re-sealed it; the owner unseals it with `scripts/vault-unseal.sh`.
-- [ ] An admin policy and identity, then revoke the initial root token. Since 2.0,
-  `generate-root` and `rekey` need a token unless `enable_unauthenticated_access` allows
-  them. Decide that first: otherwise a lost admin identity cannot be replaced with the
-  paper key alone.
+- [x] Since 2.0, `generate-root` needs a token as well as the unseal key. Decided
+  2026-12-05: the paper unseal key alone is enough (`enable_unauthenticated_access =
+  ["generate-root"]`, applied by reload, not a restart); `rekey` still needs a token. Vault's
+  config is a directory mount since that day, so such changes no longer re-seal it.
+- [ ] An admin policy and identity, then revoke the initial root token.
 - [ ] Back up Vault (Raft snapshot) and test the restore.
 - [ ] Move the first consumers from ansible-vault to Vault.
 - [ ] One sudo password per server, kept in Vault (plan R8.7).
@@ -308,6 +309,9 @@ been drilled.
   they leave a drop box for a store outside its reach.
 - [ ] The reboots of node3 and node2 (plan R5) and the `pg_read_all_data` role for the
   dump (plan R3.4).
+- [ ] A copy on a USB stick in every machine, with bounded retention (decided 2026-12-05).
+  The owner plugs the sticks in and types `/usb-backup`. They stay in the house, so the
+  off-site item above stays open.
 
 **Done when** the whole platform can be restored from the off-site copy and the paper
 password alone.
@@ -336,7 +340,7 @@ The audit added more, with recommendations, in
 
 | Decision | Options | Blocks |
 |---|---|---|
-| ~~A domain for TLS~~ | decided 2026-12-05: the owner's own domain, with DNS at Cloudflare and Let's Encrypt over HTTP-01. Still open: how a WireGuard-only service such as Vaultwarden gets its certificate | Vaultwarden |
+| ~~A domain for TLS~~ | decided 2026-12-05: one of the owner's existing domains, with Let's Encrypt over HTTP-01. Still open: how a WireGuard-only service such as Vaultwarden gets its certificate | Vaultwarden |
 | LocalStack | free Hobby tier with an auth token (non-commercial use only); the last community image, pinned and frozen; or Moto, an open-source AWS mock | M5 LocalStack |
 | Off-site backups | where they go (a cloud bucket or a second location) and who holds the key | M8 |
 | Who sees the Pulse dashboard | WireGuard only, as the goal says (recommended until M6); or public behind Caddy with TLS, which its anonymous read endpoints are written for | M5 monitoring |

@@ -70,14 +70,27 @@
     mode: "0644"
   notify: Restart caddy
 
-- name: Template vault.hcl and compose
+# Vault's config is a directory mount. A single-file bind mount pins the old inode, so the
+# container never saw a re-templated file. Now SIGHUP applies whatever Vault can reload
+# (see vault.hcl.j2) without the restart that re-seals it.
+- name: Create Vault's config directory
+  ansible.builtin.file:
+    path: "{{ stack_dir }}/vault-config"
+    state: directory
+    mode: "0755"
+
+- name: Template vault.hcl
   ansible.builtin.template:
-    src: "{{ item.src }}"
-    dest: "{{ stack_dir }}/{{ item.dest }}"
-    mode: "{{ item.mode }}"
-  loop:
-    - { src: vault.hcl.j2, dest: vault.hcl, mode: "0644" }
-    - { src: docker-compose.yml.j2, dest: docker-compose.yml, mode: "0640" }
+    src: vault.hcl.j2
+    dest: "{{ stack_dir }}/vault-config/vault.hcl"
+    mode: "0644"
+  notify: Reload vault
+
+- name: Template compose
+  ansible.builtin.template:
+    src: docker-compose.yml.j2
+    dest: "{{ stack_dir }}/docker-compose.yml"
+    mode: "0640"
 
 - name: Deploy the edge stack
   ansible.builtin.command:
@@ -85,6 +98,13 @@
     chdir: "{{ stack_dir }}"
   register: compose_up
   changed_when: "'Started' in compose_up.stderr or 'Created' in compose_up.stderr"
+
+# Removed only after the container runs on the directory mount: a container restarted
+# while its single-file mount source is missing would get an empty directory instead.
+- name: Remove the old single-file vault.hcl
+  ansible.builtin.file:
+    path: "{{ stack_dir }}/vault.hcl"
+    state: absent
 
 # A key the process cannot read would show only at the next start, which re-seals.
 - name: Check that Vault can read its TLS key at the next start

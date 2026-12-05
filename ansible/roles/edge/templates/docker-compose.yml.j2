@@ -21,7 +21,7 @@ services:
     # storage, and the 2.x image runs as the unprivileged vault user (uid 100).
     command: ["vault", "server", "-config=/vault/config/vault.hcl"]
     volumes:
-      - {{ stack_dir }}/vault.hcl:/vault/config/vault.hcl:ro
+      - {{ stack_dir }}/vault-config:/vault/config:ro
       - {{ stack_dir }}/vault-tls:/vault/tls:ro
       - {{ stack_dir }}/vault-data:/vault/data
     ports:
