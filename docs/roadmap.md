@@ -284,7 +284,9 @@ nothing administrative answers from the Internet.
   2026-12-05: the paper unseal key alone is enough (`enable_unauthenticated_access =
   ["generate-root"]`, applied by reload, not a restart); `rekey` still needs a token. Vault's
   config is a directory mount since that day, so such changes no longer re-seal it.
-- [ ] An admin policy and identity, then revoke the initial root token.
+- [ ] An admin policy and identity, then revoke the initial root token. The script is ready
+  and tested on throwaway Vaults (`scripts/vault-bootstrap.sh`); the owner runs it once
+  Vault is unsealed.
 - [ ] Back up Vault (Raft snapshot) and test the restore.
 - [ ] Move the first consumers from ansible-vault to Vault.
 - [ ] One sudo password per server, kept in Vault (plan R8.7).
