@@ -3,7 +3,7 @@
 # (it posts to localhost:2019). And `docker compose up -d` does not recreate a
 # container when only a bind-mounted file changed. Without this handler, Caddyfile
 # edits are templated to disk and silently never take effect.
-- name: restart caddy
+- name: Restart caddy
   ansible.builtin.command:
     cmd: docker restart caddy
   changed_when: true

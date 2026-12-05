@@ -38,18 +38,21 @@ on the machines having no global IPv6 address.
 node4 and UDP 51821–51824 → `wg1` on node1–node4. A stale UDP 51820 → node4 forward was
 removed that day. UPnP and remote management are off, and its IPv6 firewall is on; the
 provider assigns no global IPv6 address. WireGuard sends nothing to a packet that does not
-come from a known key, and no device key exists yet, so the four UDP ports answer nobody. A
-probe from node4 to the public address on 51822 reached node2 through the router's NAT;
-no test from outside the building has been run. The router cannot reserve DHCP addresses:
+come from a known key, so the four UDP ports answer only the owner's device keys. On
+2026-12-05 the Windows laptop and the iPhone shook hands with all four nodes from outside
+the building. The router cannot reserve DHCP addresses:
 the servers set their own, and its pool (.110–.254) holds none of them, so a forward
 cannot land on another machine.
 
-**The owner's devices** (none added yet) come in on `wg1` from their own range,
+**The owner's devices** (the Windows laptop and the iPhone since 2026-12-05; the Mac's key is
+in, its tunnel not yet) come in on `wg1` from their own range,
 `10.44.1.0/24`. On the hosts, ufw lets them reach SSH and nothing else. The
 Docker-published overlay ports bypass ufw, so a device reaches them as a server would,
 and only each service's login stops it. PostgreSQL refuses a device: `pg_hba` admits only
 `10.44.0.0/24`. A lost device must be removed at once
-([runbook](../runbooks/remote-access.md)).
+([runbook](../runbooks/remote-access.md)). The Mac's and the iPhone's private keys were made
+on the Windows laptop and reached the devices through the owner's own e-mail; that e-mail
+and the laptop's `homelab-wg` folder are to be deleted once both devices work.
 
 ## The overlay guard — the control that actually keeps services private
 
@@ -246,7 +249,7 @@ Gitea snapshots, pulled into the next archive).
 | **PostgreSQL superuser over the overlay** | Every user incl. superuser may connect from `10.44.0.0/24` | A `pg_read_all_data` role for backups; superuser local-only |
 | **Kernel updates wait for reboots** | node2, node3 and node4 run older kernels than installed | Plan R5 |
 | **Docker Engine is not updated automatically** | Four different versions; unattended-upgrades skips Docker's repository | One pinned version, a monthly window (plan R6.5, R6.6) |
-| **End-of-life versions** | Gitea 1.22, RabbitMQ 3.13, Vault 1.18 and nginx 1.27 no longer receive fixes; Ubuntu 22.04 (node1, node3) leaves standard support in 2027 | Planned upgrades, after a backup (plan R6) |
+| **End-of-life versions** | Gitea 1.22, RabbitMQ 3.13 and nginx 1.27 no longer receive fixes (Vault went to 2.2.2 on 2026-12-05); Ubuntu 22.04 (node1, node3) leaves standard support in 2027 | Planned upgrades, after a backup (plan R6) |
 
 ## The overlay binding that protected nothing
 

@@ -198,8 +198,8 @@ The router forwards, as of 2026-12-04:
 
 A stale UDP 51820 → node4 forward (nothing listened there) was removed the same day.
 UPnP and remote management are off, and the IPv6 firewall is on; the provider assigns no
-global IPv6 address. WireGuard answers only peers whose keys it holds, and the owner's
-devices hold none yet, so the four UDP ports answer nobody today. The one genuinely
+global IPv6 address. WireGuard answers only peers whose keys it holds: since 2026-12-05 the owner's Windows
+laptop and iPhone, and the Mac's key. The one genuinely
 Internet-facing service is SSH on node4 (2345).
 
 ---
@@ -533,6 +533,14 @@ booted without a watchdog. The role now asks which driver owns `watchdog0`.
   This split an `ssh-keyscan` host argument onto its own line and broke it. Use a
   literal block (`|`) for multi-line shell.
 - **`$(cmd)` inside a double-quoted `ssh "…"` runs locally**, not on the remote host.
+- **Commands for the owner's Windows laptop.** Bash syntax fails in PowerShell, and
+  PowerShell fails in cmd (`cd $HOME` there says the path does not exist). On 2026-12-05
+  multi-line blocks pasted into PowerShell came out partly run: one device got another's
+  key, one public key was uploaded without the other. What worked: one short `scp` that
+  fetches a script, then `powershell -ExecutionPolicy Bypass -File <script>`. The script
+  creates its own folder, prints each step and stops at the first error. node4's
+  `journalctl -t sshd-session` shows each `scp` the laptop makes, which is the only view
+  of what ran there.
 
 ---
 
@@ -618,7 +626,7 @@ itself is the evidence.
 - Redis 7.4.12 master (node3) + replica (node2); roles persisted on disk; three
   Sentinels with authentication, quorum OK, state persisted (`myid`, peers, epoch 7).
 - Edge: Caddy proxying to Gitea and the app host, with security headers.
-- Vault 1.18.5 initialised (one unseal key, on paper with the owner), on the overlay only
+- Vault 2.2.2 (1.18.5 until 2026-12-05) initialised (one unseal key, on paper with the owner), on the overlay only
   (`10.44.0.1:8200`, LAN-route test blocked). Holds no secrets yet; re-seals on restart,
   and has been sealed since node1's restart on 2026-11-26. Its TLS key is readable only by
   its owner and the group Vault runs in (2026-11-29).
@@ -703,7 +711,7 @@ itself is the evidence.
 | **100 Mb/s links, BIOS power-on-after-AC-loss** | Physical/BIOS. |
 | **node4 converged (roadmap M3)** | Only the reboot onto kernel -44 is left, which also proves that the firewall comes back. Its SSH (2345, key-only) stays open to any source until M4. |
 | **TLS at the edge** | Needs a DNS name decision. |
-| **Remote access over WireGuard** | Prepared ([runbook](runbooks/remote-access.md)); the router's forwards and the devices' range `10.44.1.0/24` are in (2026-12-04). Waits for the devices' keys. |
+| **Remote access over WireGuard** | Works for the Windows laptop and the iPhone (2026-12-05, tested from outside the house); the Mac's file is made, not imported ([runbook](runbooks/remote-access.md)). Port 2345 stays open until the owner decides to close it. |
 | **node1 stops on its own** | Five stops without a shutdown since 2026-11-05, the last on 11-30. netconsole records the next one (2026-12-04); memtest86+ and the power supply are the owner's (plan R2.6). |
 | **Backup key offline (`age`), off-site copy** | Design decision on where the key and the off-site copy live. |
 | **Gitea has no user** | Registration is off and no admin was ever created, so nobody can sign in (found 2026-11-24). The owner creates the first one in their own terminal. |

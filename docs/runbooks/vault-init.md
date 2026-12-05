@@ -41,6 +41,15 @@ will ever hold.
 
 ## Unseal
 
+From node4, in a tmux window of its own (Ctrl-b c), never the one that runs Claude Code:
+
+~~~bash
+sh ~/Projects/homelab-infrastructure/scripts/vault-unseal.sh
+# type the unseal key at the hidden prompt; the status it prints must say Sealed false
+~~~
+
+By hand, on node1:
+
 ~~~bash
 docker exec -it vault vault operator unseal -address=https://127.0.0.1:8200 -ca-cert=/vault/tls/vault.crt
 # paste the unseal key at the hidden prompt
@@ -49,6 +58,17 @@ docker exec vault vault status -address=https://127.0.0.1:8200 -ca-cert=/vault/t
 ~~~
 
 Vault **re-seals on every restart**, including node1 reboots: after each, unseal again.
+
+## Version notes (2.x, since 2026-12-05)
+
+- The image runs as `vault` (uid 100) from the start and has no `curl` or `wget`. The
+  Compose health check uses `vault status`; its exit code 2 (sealed) still counts as
+  healthy, because the seal is alerted separately.
+- `disable_mlock = true` must stay explicit with Raft storage; `IPC_LOCK` is not granted.
+- `sys/generate-root` and `sys/rekey` need a token since 2.0, unless
+  `enable_unauthenticated_access` lists them. Settle this before revoking the root token.
+- An upgrade changes the data store one way. Stop the container and copy `vault-data`
+  first; the 1.18.5 copy is `/root/vault-data-1.18.5-20261205.tar` on node1.
 
 ## Then
 

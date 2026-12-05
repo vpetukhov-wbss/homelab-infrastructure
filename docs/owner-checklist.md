@@ -22,13 +22,13 @@ Claude Code. Пълният план с находките от одита:
 
 - [ ] Направено
 
-Vault е заключен (sealed) от рестарта на node1 на 26.11. Ключът е на хартия при теб.
+Vault е заключен (sealed): от рестарта на node1 на 26.11 и пак след ъпгрейда до 2.2.2 на
+5.12.2026. Ключът е на хартия при теб.
 
 1. В SSH сесията към node4 натисни `Ctrl-b`, пусни и натисни `c`.
 2. Пусни:
    ~~~bash
-   ssh -t -i ~/.ssh/homelab-controller -o HostKeyAlias=node1-gateway -p 2222 vpetukhov@192.168.0.101 \
-     docker exec -it vault vault operator unseal -address=https://127.0.0.1:8200 -ca-cert=/vault/tls/vault.crt
+   sh ~/Projects/homelab-infrastructure/scripts/vault-unseal.sh
    ~~~
 3. Въведи ключа, когато го поиска. Не се показва на екрана. Накрая трябва да пише
    `Sealed  false`.
@@ -139,41 +139,27 @@ Redis failover преди всеки. Записите в PostgreSQL спира�
 
 ### 8. WireGuard на устройствата
 
-- [ ] Linux
-- [ ] Mac
-- [ ] iPhone
+- [x] Windows лаптоп (`10.44.1.11`): работи от 5.12.2026.
+- [x] iPhone (`10.44.1.13`): работи от 5.12.2026, проверено отвън.
+- [ ] Mac (`10.44.1.12`): ключът е на сървърите, файлът `hl-mac.conf` е готов.
+- [ ] Изтрий писмото с двата `.conf` файла (и от Кошчето) и папката `homelab-wg` на Windows.
 
-Устройствата имат свой диапазон, `10.44.1.x` (готов от 4.12.2026). През тунела стигат до
-SSH на всеки сървър и до услугите, но базата данни ги отказва.
-
-Изпълнява се **на самото устройство**. Тук АДРЕС винаги е външният адрес, дори да си
-вкъщи. В края всяко `make-wg-client.sh` показва **публичен ключ** (един ред, завършва на
-`=`). Прати на Claude само тези три реда.
-
-**Linux:**
-~~~bash
-sudo apt install wireguard-tools
-scp -P 2345 'vpetukhov@АДРЕС:homelab-remote/*' .
-sh make-wg-client.sh linux 10.44.1.11 АДРЕС
-~~~
+Устройствата имат свой диапазон, `10.44.1.x`. През тунела стигат до SSH на всеки сървър и
+до услугите, но базата данни ги отказва. Тунелът носи само трафика към сървърите.
 
 **Mac:**
-~~~bash
-brew install wireguard-tools qrencode
-scp -P 2345 'vpetukhov@АДРЕС:homelab-remote/*' .
-sh make-wg-client.sh mac 10.44.1.12 АДРЕС
+1. Инсталирай **WireGuard** от App Store.
+2. Отвори писмото и свали `hl-mac.conf`. Отива в Downloads.
+3. В WireGuard: **Import tunnel(s) from file**, избери файла, **Allow**.
+4. Натисни **Activate** и пиши на Claude „включих Mac“.
+
+**Накрая**, когато и двете работят, изтрий писмото, включително от Кошчето, и папката. В
+PowerShell на Windows лаптопа:
+~~~powershell
+Remove-Item -Recurse -Force $HOME\homelab-wg
 ~~~
 
-**iPhone** (на Mac-а; QR кодът се сканира с приложението WireGuard, никой друг да не го
-вижда):
-~~~bash
-sh make-wg-client.sh iphone 10.44.1.13 АДРЕС
-qrencode -t ansiutf8 < hl-iphone.conf
-rm hl-iphone.conf
-~~~
-
-После Claude добавя устройствата и ти казва как да включиш тунела. Проверката е от
-мобилни данни, не от домашния Wi-Fi. Подробности: [runbook](runbooks/remote-access.md).
+За ново устройство Claude дава команди за Windows ([runbook](runbooks/remote-access.md)).
 
 ### 9. Физически задачи
 
