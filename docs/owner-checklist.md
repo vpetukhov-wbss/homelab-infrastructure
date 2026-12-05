@@ -3,7 +3,7 @@
 > The owner's own to-do list, in Bulgarian, with the exact steps. Claude Code keeps it up
 > to date; a box is ticked only after the result was checked on the running machines.
 
-Обновено: **2026-11-29**. Всичко останало (commit-и, сливане в `main`, Ansible) го прави
+Обновено: **2026-12-05**. Всичко останало (commit-и, сливане в `main`, Ansible) го прави
 Claude Code. Пълният план с находките от одита:
 [audit-remediation-plan.md](audit-remediation-plan.md).
 
@@ -193,7 +193,7 @@ rm hl-iphone.conf
 
 ### 10. Известия на телефона
 
-- [ ] iPhone
+- [x] iPhone: пробното известие дойде на 5.12.2026.
 
 Всяка машина се проверява на 5 минути и праща известие при проблем и при оправяне (от
 4.12.2026). Подробности: [runbook](runbooks/alerts.md).

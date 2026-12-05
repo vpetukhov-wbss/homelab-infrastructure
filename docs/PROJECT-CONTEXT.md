@@ -682,7 +682,7 @@ itself is the evidence.
 - **Alerts through ntfy, 2026-12-04** (role `alerts`). Every node checks itself every
   five minutes and sends one message per change. A dead node is reported by the others
   through `wg1`. Every check that can be provoked safely was provoked once, and its alert
-  and recovery reached ntfy. Not yet seen on the owner's phone.
+  and recovery reached ntfy. A test message reached the owner's iPhone on 2026-12-05.
 - **The old laptop tunnel `wg0` is gone, 2026-12-04.** node1 no longer listens on UDP
   51820, takes SSH from `10.10.10.0/24`, or masquerades all of `eno1`. node4's restored
   copy is deleted too. The `wireguard` and `firewall` roles assert that it stays so.
@@ -707,7 +707,7 @@ itself is the evidence.
 | **node1 stops on its own** | Five stops without a shutdown since 2026-11-05, the last on 11-30. netconsole records the next one (2026-12-04); memtest86+ and the power supply are the owner's (plan R2.6). |
 | **Backup key offline (`age`), off-site copy** | Design decision on where the key and the off-site copy live. |
 | **Gitea has no user** | Registration is off and no admin was ever created, so nobody can sign in (found 2026-11-24). The owner creates the first one in their own terminal. |
-| **Alerts** | Deployed on 2026-12-04 ([runbook](runbooks/alerts.md)). Left: the owner subscribes on the phone, and an outside heartbeat (decision) for a whole-house outage. |
+| **Alerts** | Deployed on 2026-12-04 ([runbook](runbooks/alerts.md)). The owner's iPhone is subscribed (test message received 2026-12-05). Left: an outside heartbeat (decision) for a whole-house outage. |
 | **Monitoring and metrics** | HomeLab Pulse, planned on node4; not deployed. |
 
 ### The single largest risk

@@ -177,12 +177,14 @@ nowhere. This stage is a stopgap. Pulse replaces it when it can send the same al
   relay. Also an outside heartbeat (for example healthchecks.io), so that silence from
   the whole house is an alert too.
 - [x] R2.2 A check script on every node, on a five-minute timer, installed by a small
-  role with the token in ansible-vault. **Done on 2026-12-04:** role `alerts`
-  ([runbook](runbooks/alerts.md)), without the heartbeat (R2.1). It also watches
-  containers that should run. Each check was provoked once and arrived at ntfy, except
-  the ones only a real fault can trigger (listed in the runbook). Each node checks itself and pings the
-  heartbeat, so a dead node shows as silence. It sends one message when a state
-  changes and one when it recovers. It watches:
+  role with the topic in ansible-vault. **Done on 2026-12-04:** role `alerts`
+  ([runbook](runbooks/alerts.md)), without the outside heartbeat (R2.1). Each node checks
+  itself, and the others report a dead node through `wg1`. It sends one message when a
+  state changes and one when it recovers. Each check that can be provoked safely was
+  provoked once and arrived at ntfy.sh; the ones only a real fault can trigger are listed
+  in the runbook. A test message reached the owner's iPhone on 2026-12-05; the provoked
+  alerts were sent before the phone subscribed. It watches containers that should run,
+  and:
   - a new boot ID;
   - Vault sealed;
   - the newest archive on node1 or node3 older than 26 hours, and node3's exports older
@@ -212,7 +214,9 @@ nowhere. This stage is a stopgap. Pulse replaces it when it can send the same al
   three days.
 
 **Done when** each alert was provoked once and arrived on the owner's phone, and a test
-kernel message written on node1 shows up on node3.
+kernel message written on node1 shows up on node3. **State on 2026-12-05:** the kernel
+probe reached node3; the alerts reached ntfy.sh and a test message reached the phone, but
+the provoked alerts predate the phone's subscription.
 
 ## R3: Backups that fail loudly
 
