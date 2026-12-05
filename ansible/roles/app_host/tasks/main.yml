@@ -45,14 +45,15 @@
     dest: "{{ app_sites_dir }}/00-default.conf"
     mode: "0644"
 
+# Whatever no vhost claims lands here, and the edge makes it public, so the page names
+# nothing about the host. Vhosts go in app_sites_dir, site files in app_www_dir.
 - name: Create a placeholder index page
   ansible.builtin.copy:
     content: |
       <!doctype html>
       <meta charset="utf-8">
-      <title>homelab app host</title>
-      <h1>Application host is serving</h1>
-      <p>Drop vhosts in {{ app_sites_dir }} and site files in {{ app_www_dir }}.</p>
+      <title>Nothing here yet</title>
+      <h1>Nothing here yet</h1>
     dest: "{{ app_www_dir }}/index.html"
     mode: "0644"
     force: false

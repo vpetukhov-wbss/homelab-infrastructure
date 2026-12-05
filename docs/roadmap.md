@@ -254,11 +254,21 @@ Each service goes through `/service-onboard`, which produces:
 
 ## M6 — TLS at the edge
 
-- [ ] Choose a DNS name (decision below), then Caddy certificates and redirection from
-  HTTP to HTTPS, port 443 in use, Gitea's `ROOT_URL` on the HTTPS name, `/git/` open to
-  the LAN again if plan R4.5 closed it.
+- [x] DNS name, decided 2026-12-05: the owner buys a domain at Cloudflare, which also
+  serves its DNS. The deployed sites are public on it; Gitea, Vault, the databases and
+  the rest of administration stay on WireGuard.
+- [x] Gitea off the LAN (plan R4.5, 2026-12-05). It keeps `http://10.44.0.1/git/` after
+  TLS: WireGuard already encrypts that path, and Gitea gets no public name.
+- [ ] The owner buys the domain.
+- [ ] A DNS record for each public name, kept on the home address by an updater on node1
+  (the address may change; its API token goes into ansible-vault).
+- [ ] Caddy: certificates for the public names over HTTP-01, redirection from HTTP to
+  HTTPS, HSTS, port 443 in use; plain HTTP left only for the overlay.
+- [ ] Router: TCP 80 and 443 to node1. Then, from mobile data without WireGuard: the site
+  loads over HTTPS, and `/git/` and every administrative port do not answer.
 
-**Done when** every public route is HTTPS-only with a valid certificate and HSTS.
+**Done when** every public route is HTTPS-only with a valid certificate and HSTS, and
+nothing administrative answers from the Internet.
 
 ## M7 — Secrets in Vault
 
@@ -326,7 +336,7 @@ The audit added more, with recommendations, in
 
 | Decision | Options | Blocks |
 |---|---|---|
-| A domain for TLS | a public name with Let's Encrypt (HTTP-01 needs port 80 forwarded; DNS-01 needs a DNS API); or Caddy's internal CA for WireGuard-only use | M6, Vaultwarden |
+| ~~A domain for TLS~~ | decided 2026-12-05: the owner's own domain, with DNS at Cloudflare and Let's Encrypt over HTTP-01. Still open: how a WireGuard-only service such as Vaultwarden gets its certificate | Vaultwarden |
 | LocalStack | free Hobby tier with an auth token (non-commercial use only); the last community image, pinned and frozen; or Moto, an open-source AWS mock | M5 LocalStack |
 | Off-site backups | where they go (a cloud bucket or a second location) and who holds the key | M8 |
 | Who sees the Pulse dashboard | WireGuard only, as the goal says (recommended until M6); or public behind Caddy with TLS, which its anonymous read endpoints are written for | M5 monitoring |

@@ -237,7 +237,7 @@ Gitea snapshots, pulled into the next archive).
 |---|---|---|
 | **No outside heartbeat** | Since 2026-12-04 every node sends alerts through ntfy, and a dead node is reported by the others. A power or Internet cut of the whole house sends nothing. Whoever learns the ntfy topic can read the alerts | An outside heartbeat (plan R2.1, owner's decision); later HomeLab Pulse |
 | **Vault holds nothing yet; the root token is live** | Secrets still sit in ansible-vault files; the initial root token can do anything | Admin policy + identity, then revoke the root token; raft snapshot in the backup (roadmap M7) |
-| **No TLS at the edge** | Gitea logins cross the LAN in clear text, and anyone on the LAN sees the sign-in page | Restrict `/git/` to the overlay until M6 (plan R4.5); a DNS name + certificate before any router forward |
+| **No TLS at the edge** | Caddy serves plain HTTP. Nothing is public yet: the router forwards neither 80 nor 443. Since 2026-12-05 Gitea answers only the overlay, where WireGuard encrypts it | The owner's domain (decided 2026-12-05), a Let's Encrypt certificate and HSTS, then the router forward (roadmap M6) |
 | **Backup key next to the archives** | Whoever takes node1's disk can decrypt its archives | Encrypt to an `age` public key; keep the identity offline |
 | **No off-site backup** | Both copies are in the same building | Weekly copy off site |
 | **No disk is encrypted** | Whoever takes node4's disk gets the vault password file and three SSH keys without a passphrase | Owner's decision: disk encryption at a reinstall, a typed vault password, or accept it |

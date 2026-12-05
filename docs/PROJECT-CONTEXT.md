@@ -180,11 +180,15 @@ and reverse-proxies over the overlay:
 
 ```
 Internet → router → node1:80/443 (Caddy)
-                      ├── /git/*  → 10.44.0.3:3000 (Gitea)
+                      ├── /git/*  → 10.44.0.3:3000 (Gitea; overlay and devices only, else 404)
                       └── /*      → 10.44.0.3:8080 (nginx → app containers)
 ```
 
 **No router port-forward to node1's 80/443 exists yet**, so this is LAN-reachable only.
+
+Gitea is administration. Since 2026-12-05 `/git/*` answers only the overlay and the
+owner's devices (plan R4.5), and it gets no public name with TLS: the public names will
+carry only the deployed sites.
 
 The router forwards, as of 2026-12-04:
 

@@ -100,7 +100,7 @@ reachable only over WireGuard.
 | Redis (master/replica) | node2, node3 | 7.4.12 | overlay `:6379` | data dir (AOF) | nightly RDB from the live master | automatic — [redis-failover](../runbooks/redis-failover-and-reboots.md) |
 | Redis Sentinel ×3 | node1–3 | 7.4.12 | overlay `:26379` | config dir (owned by Sentinel) | — | quorum 2 of 3 |
 | App host (nginx) | node3 | 1.27.5 | overlay `:8080` | `~/stacks/apphost` | SQLite snapshots nightly | — |
-| Gitea | node3 | 1.22.6 | overlay `:3000` (HTTP), `:2223` (SSH); `/git/` via Caddy | volume | nightly `gitea dump` | [backup-restore](../runbooks/backup-restore.md) |
+| Gitea | node3 | 1.22.6 | overlay `:3000` (HTTP), `:2223` (SSH); `/git/` via Caddy, from the overlay and the owner's devices only | volume | nightly `gitea dump` | [backup-restore](../runbooks/backup-restore.md) |
 | act_runner | node3 | 0.6.1 | — | runner data dir | — (re-registers) | — |
 | SFTP mirror | node1 → node3 | lsyncd → rrsync | SSH over `wg1` | `/srv/homelab-sync/data/sftp-mirror` | — (it is a mirror) | — |
 | Health check + alerts | all four | — | outbound HTTPS to ntfy.sh only | `/var/lib/homelab-check` | — | [alerts](../runbooks/alerts.md) |

@@ -98,7 +98,12 @@ pg_hba.conf entry".
 
 On 2026-12-05 the laptop and the iPhone shook hands with all four nodes from outside the
 house, and the iPhone's request reached Caddy on node1. It asked for `/git` without the
-slash, which falls through to the app host and returns 404; plan R4.5 adds the redirect.
+slash, which then fell through to the app host and returned 404. Since the same day
+Caddy redirects `/git` to `/git/`.
+
+At home the same tunnel should work: the router loops connections to its own public
+address back into the LAN. That was tested over TCP from node1 on 2026-12-05; WireGuard's
+UDP from inside the house is not tested yet.
 
 ## Remove a device
 

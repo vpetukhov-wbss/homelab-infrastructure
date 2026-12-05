@@ -21,7 +21,11 @@ services:
       GITEA__server__SSH_LISTEN_PORT: "22"
       GITEA__actions__ENABLED: "true"
       GITEA__service__DISABLE_REGISTRATION: "true"
+      # Nothing is visible without signing in, not even public repositories.
+      GITEA__service__REQUIRE_SIGNIN_VIEW: "true"
       GITEA__security__INSTALL_LOCK: "true"
+      # Only Caddy on the edge may set the client address in X-Forwarded-For.
+      GITEA__security__REVERSE_PROXY_TRUSTED_PROXIES: "{{ hostvars['node1-gateway'].wg_overlay_ip }}/32"
     volumes:
       - {{ stack_dir }}/gitea-data:/data
       - /etc/timezone:/etc/timezone:ro
