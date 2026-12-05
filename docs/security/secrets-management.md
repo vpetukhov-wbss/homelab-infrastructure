@@ -19,7 +19,7 @@
 | Backup passphrase and credentials on node1 | `/etc/homelab/` | root only | Ansible, from ansible-vault |
 | SFTP-mirror sync key | node1 `/etc/lsyncd/id_sftp_mirror` | root only | regenerated and re-authorised by `sftp_mirror` |
 | Gitea secrets (`app.ini`) and the runner token | Gitea's data volume on node3 | container volume | the nightly `gitea dump` |
-| Vault unseal key (one share) and initial root token | **on paper with the owner**, two copies in two places — never on a node, in the repository or in a chat | offline | nothing: a lost unseal key loses everything Vault holds ([`runbooks/vault-init.md`](../runbooks/vault-init.md)) |
+| Vault unseal key (one share) and initial root token | **on paper with the owner**, two copies in two places — never on a node, in the repository or in a chat. Since 2026-12-05 the key alone can make a new root token (`generate-root`), so it stays the way back in once the root token is revoked | offline | nothing: a lost unseal key loses everything Vault holds ([`runbooks/vault-init.md`](../runbooks/vault-init.md)) |
 
 Variable names, without values, are listed in
 [`inventory/secrets.example.yml`](../../inventory/secrets.example.yml).
