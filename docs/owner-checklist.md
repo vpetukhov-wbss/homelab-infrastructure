@@ -52,7 +52,9 @@ sha256sum -c *.sha256        # на Mac: shasum -a 256 -c *.sha256
 
 ### 3. Защита на `main` в GitHub
 
-- [ ] Направено
+- [x] Направено на 5.12.2026. Правилото `protect-main` е активно: проверих през GitHub
+  API, че върху `main` са забранени триенето и force push. Няма изискване за pull
+  request, затова пушовете от node4 продължават да работят.
 
 В репото: Settings → Rules → Rulesets (или Branches), правило за `main`: забрани force
 push и триене. На node4 стои deploy ключ с право за запис.

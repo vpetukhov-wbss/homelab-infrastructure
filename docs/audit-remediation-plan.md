@@ -325,11 +325,14 @@ primary still writes the other parts, node1's key cannot delete on node3 (done
   so a job can open connections to PostgreSQL, Redis and RabbitMQ, and only their
   passwords stand in the way. Before the first pipeline: a fixed job network and rules
   that drop job traffic to `10.44.0.0/24` and the LAN, except Gitea's own address.
-- [ ] R4.9 Owner. ~~On the router: check that IPv6 inbound is off or firewalled, and that
+- [x] R4.9 Owner. ~~On the router: check that IPv6 inbound is off or firewalled, and that
   no UDP forward points at 51820.~~ Done on 2026-12-04: the IPv6 firewall is on, the
   provider assigns no global IPv6 address, and the UDP 51820 forward to node4, where
-  nothing listened, was removed. Still open: on GitHub, protect `main` against force
-  pushes and deletion, because a deploy key with write access sits on node4.
+  nothing listened, was removed. **Done on 2026-12-05:** on GitHub the ruleset
+  `protect-main` is active and blocks deletion and force pushes on `main`, because a
+  deploy key with write access sits on node4. Checked through the GitHub API: the rules
+  that apply to `main` are `deletion` and `non_fast_forward`, with no pull-request rule,
+  so pushes from node4 still work.
 
 **Done when** the LAN scan, the LAN-route test and a login with each removed key were
 repeated and nothing new answers.
@@ -491,7 +494,6 @@ From anywhere:
 - unseal Vault in your own terminal ([`vault-init.md`](runbooks/vault-init.md)). It has
   been sealed since 2026-11-26, and this also proves the paper key;
 - the decisions below;
-- protect `main` on GitHub (R4.9);
 - keep two copies of the new bundle off node4 (R0.3);
 - for R3.4: put the backup role's password into ansible-vault;
 - after R6.1: create the first Gitea admin (checklist step 1);
