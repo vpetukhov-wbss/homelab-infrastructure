@@ -501,7 +501,9 @@ booted without a watchdog. The role now asks which driver owns `watchdog0`.
   depend on it: logins attach to a tmux session on node4 (role `persistent_session`),
   verified by killing a real connection under a running process. tmux runs its panes
   under the user manager, so the role also enables linger. A reboot still ends it;
-  `claude --continue` resumes the conversation.
+  `claude --continue` resumes the conversation. The owner wants it to look like the plain
+  Ubuntu terminal (2026-12-05), so tmux shows no status bar and leaves the mouse to the
+  client terminal; do not bring either back.
 - **dockerd reads the log options at start, never on reload,** and a container keeps the
   options it was created with. No container on node2 or node3 rotates its log until it is
   recreated (plan R5.5).

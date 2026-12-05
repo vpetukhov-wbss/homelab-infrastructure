@@ -11,6 +11,7 @@
     src: tmux.conf
     dest: "{{ ansible_env.HOME }}/.tmux.conf"
     mode: "0644"
+  notify: Reload the configuration in the running tmux server
 
 - name: Attach interactive SSH logins to the persistent session
   ansible.builtin.blockinfile:
@@ -31,6 +32,9 @@
   ansible.builtin.command: loginctl enable-linger
   when: persistent_session_linger_before.stdout != 'yes'
   changed_when: true
+
+- name: Apply a changed configuration to the running session before checking it
+  ansible.builtin.meta: flush_handlers
 
 # --- Effective state -------------------------------------------------------------
 # Not in check mode: a dry run on a fresh host has nothing in effect to assert yet.
@@ -53,7 +57,8 @@
       ansible.builtin.shell:
         cmd: |
           tmux -L homelab-check -f "$HOME/.tmux.conf" new-session -d -s check || exit 1
-          tmux -L homelab-check show-options -gv status-interval
+          tmux -L homelab-check show-options -gv status
+          tmux -L homelab-check show-options -gv history-limit
           tmux -L homelab-check kill-server
         executable: /bin/bash
       register: persistent_session_tmux
@@ -64,7 +69,24 @@
         that:
           - persistent_session_kill.stdout == 'b false'
           - persistent_session_linger.stdout == 'yes'
-          - persistent_session_tmux.stdout_lines == ['15']
+          - persistent_session_tmux.stdout_lines == ['off', '50000']
         fail_msg: >-
           logind kills processes at logout (KillUserProcesses), the user does not linger, or
           tmux does not load ~/.tmux.conf: a dropped connection would still end the session.
+
+    - name: Read how the running session looks (no server running prints nothing)
+      ansible.builtin.shell:
+        cmd: |
+          tmux has-session 2>/dev/null || exit 0
+          tmux show-options -gv status
+          tmux show-options -gv mouse
+        executable: /bin/bash
+      register: persistent_session_live
+      changed_when: false
+
+    - name: Assert that the running session looks like a plain terminal
+      ansible.builtin.assert:
+        that: persistent_session_live.stdout_lines in [[], ['off', 'off']]
+        fail_msg: >-
+          The running tmux server still shows a status bar or captures the mouse:
+          {{ persistent_session_live.stdout_lines }}
