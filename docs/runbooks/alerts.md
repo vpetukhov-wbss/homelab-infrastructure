@@ -1,8 +1,8 @@
 # Runbook: alerts
 
 **State:** deployed on all four machines on 2026-12-04 (role `alerts`, `playbooks/alerts.yml`).
-Messages reach ntfy.sh. Whether they reach the owner's phone is not proven yet: that needs
-the owner's subscription (checklist, section 10).
+Messages reach ntfy.sh. On 2026-12-05 a test message sent from node4 arrived on the
+owner's iPhone. The alerts provoked on 2026-12-04 were sent before the phone subscribed.
 
 This is the stopgap of plan R2. HomeLab Pulse replaces it once it can send the same alerts
 (roadmap M5).
