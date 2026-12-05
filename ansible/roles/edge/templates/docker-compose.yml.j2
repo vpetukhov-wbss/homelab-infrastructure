@@ -17,8 +17,8 @@ services:
     image: {{ image_vault }}
     container_name: vault
     restart: unless-stopped
-    cap_add:
-      - IPC_LOCK
+    # No IPC_LOCK: vault.hcl sets disable_mlock, which HashiCorp recommends with Raft
+    # storage, and the 2.x image runs as the unprivileged vault user (uid 100).
     command: ["vault", "server", "-config=/vault/config/vault.hcl"]
     volumes:
       - {{ stack_dir }}/vault.hcl:/vault/config/vault.hcl:ro
@@ -27,6 +27,15 @@ services:
     ports:
       # Loopback until initialised — see vault_publish_ip in defaults/main.yml.
       - "{{ vault_publish_ip }}:8200:8200"
+    # `vault status` exits 0 when unsealed and 2 when sealed: either way the server
+    # answers. Only 1 (no answer) is unhealthy; the seal itself is alerted by
+    # homelab-check. The image has no curl or wget.
+    healthcheck:
+      test: ["CMD-SHELL", "vault status -address=https://127.0.0.1:8200 -ca-cert=/vault/tls/vault.crt >/dev/null 2>&1; test $$? -ne 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
 
   sftp:
     image: {{ image_sftp }}

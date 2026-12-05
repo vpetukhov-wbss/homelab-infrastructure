@@ -1,12 +1,13 @@
 # Runbook — remote access over WireGuard
 
-**State:** prepared, not working yet: no device has been added. The router's UDP forwards
-and the devices' range are in place (2026-12-04).
+**State:** working for the Windows laptop (`.11`) and the iPhone (`.13`) since 2026-12-05,
+tested from outside the house. The Mac's (`.12`) key is in and its file is made, not yet
+imported. node4's SSH on port 2345 is still forwarded.
 
 A device peers with every node directly. No node forwards traffic, so each stays reachable
 when another is down.
 
-Devices have their own range, `10.44.1.0/24` (`wg_remote_cidr`): Linux `.11`, Mac `.12`,
+Devices have their own range, `10.44.1.0/24` (`wg_remote_cidr`): laptop `.11`, Mac `.12`,
 iPhone `.13`. The servers' range `10.44.0.0/24` stays the servers' alone, so whatever
 trusts it does not trust a device, and WireGuard accepts from a device only its own
 address. Over the tunnel a device reaches:
@@ -56,6 +57,27 @@ On the Mac, `sh make-wg-client.sh iphone 10.44.1.13 <home-address>`, then
 `qrencode -t ansiutf8 < hl-iphone.conf` and scan it in the WireGuard app. Nobody else may
 see that screen: the QR holds the private key. Delete the file afterwards.
 
+## 3b. From a Windows laptop (what ran on 2026-12-05)
+
+The owner had only a Windows laptop at hand, so all three keys were made there with
+`C:\Program Files\WireGuard\wg.exe` from WireGuard for Windows. For each device the
+controller wrote `<device>-peers.txt` into `~/homelab-remote/` on node4: the device's
+`Address` line and the `[Peer]` blocks of `peers.conf` with the home address filled in.
+In PowerShell (not cmd), per device:
+
+~~~powershell
+$wg = "C:\Program Files\WireGuard\wg.exe"
+$key = & $wg genkey
+$key | & $wg pubkey | Set-Content mac.pub          # only this goes to the controller
+@("[Interface]", "PrivateKey = $key") + (Get-Content mac-peers.txt) | Set-Content hl-mac.conf
+~~~
+
+The laptop imports its own file in the WireGuard app. Another device's file has to
+travel: on 2026-12-05 it went by the owner's own e-mail, and the iPhone imported the
+attachment (Share, WireGuard). Delete the e-mail and the folder once the device works.
+Hand the owner one short `scp` and one script rather than a pasted block
+([PROJECT-CONTEXT §7](../PROJECT-CONTEXT.md#7-traps-discovered-the-hard-way)).
+
 ## 4. Controller
 
 Add each device to `wg_remote_peers` in `inventory/hosts.yml`
@@ -73,6 +95,15 @@ cd ~/Projects/homelab-infrastructure/ansible
 Expected: `nc -vz 10.44.0.2 22` connects; `nc -vz 10.44.0.2 9999`, like any port that is
 neither SSH nor a published service, times out; `psql -h 10.44.0.2` ends in "no
 pg_hba.conf entry".
+
+On 2026-12-05 the laptop and the iPhone shook hands with all four nodes from outside the
+house, and the iPhone's request reached Caddy on node1. It asked for `/git` without the
+slash, which then fell through to the app host and returned 404. Since the same day
+Caddy redirects `/git` to `/git/`.
+
+At home the same tunnel should work: the router loops connections to its own public
+address back into the LAN. That was tested over TCP from node1 on 2026-12-05; WireGuard's
+UDP from inside the house is not tested yet.
 
 ## Remove a device
 

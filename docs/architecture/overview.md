@@ -67,8 +67,8 @@ not hub-and-spoke, so any one node can fail without partitioning the others.
 Each peer carries a single `/32` `AllowedIPs`. Every database, Vault and SFTP socket
 binds to the overlay address only.
 
-The owner's devices will use a range of their own, `10.44.1.0/24` (ready since
-2026-12-04, no device yet). On every node ufw grants that range SSH alone. The servers'
+The owner's devices use a range of their own, `10.44.1.0/24`: the Windows laptop `.11`
+and the iPhone `.13` since 2026-12-05, the Mac `.12` not yet. On every node ufw grants that range SSH alone. The servers'
 range stays theirs.
 
 node4 joined `wg1` as `10.44.0.4` on 2026-11-24; Ansible still reaches the fleet over the
@@ -92,7 +92,7 @@ reachable only over WireGuard.
 | Service | Node | Version | Listens on | State lives in | Backed up | Failover / runbook |
 |---|---|---|---|---|---|---|
 | Caddy (edge) | node1 | 2.11.9 | `0.0.0.0:80` (LAN only — no router forward); `:443` published, nothing behind it | `caddy_data` volume | config in this repo | — |
-| Vault | node1 | 1.18.5 | overlay `:8200` (initialised; re-seals on restart; sealed since 2026-11-26) | Raft data dir | not yet — raft snapshot planned (M7) | [vault-init](../runbooks/vault-init.md) |
+| Vault | node1 | 2.2.2 | overlay `:8200` (initialised; re-seals on restart; sealed since the 2026-12-05 upgrade, until the owner unseals it) | Raft data dir | not yet — raft snapshot planned (M7) | [vault-init](../runbooks/vault-init.md) |
 | SFTP | node1 | atmoz/sftp (digest-pinned) | overlay `:2022` | `~/stacks/edge/sftp_data` | nightly tree + live mirror on node3 | promote the mirror (`chown 1001:1001`) |
 | RabbitMQ | node1 | 3.13.7 | overlay `:5672`, `:15672` (UI) | volume | definitions nightly (not messages) | — |
 | PostgreSQL primary | node2 | 16.16 | overlay `:5432` | volume | nightly `pg_dump` of every database + globals | manual — [postgres-promotion](../runbooks/postgres-promotion.md) |
@@ -100,7 +100,7 @@ reachable only over WireGuard.
 | Redis (master/replica) | node2, node3 | 7.4.12 | overlay `:6379` | data dir (AOF) | nightly RDB from the live master | automatic — [redis-failover](../runbooks/redis-failover-and-reboots.md) |
 | Redis Sentinel ×3 | node1–3 | 7.4.12 | overlay `:26379` | config dir (owned by Sentinel) | — | quorum 2 of 3 |
 | App host (nginx) | node3 | 1.27.5 | overlay `:8080` | `~/stacks/apphost` | SQLite snapshots nightly | — |
-| Gitea | node3 | 1.22.6 | overlay `:3000` (HTTP), `:2223` (SSH); `/git/` via Caddy | volume | nightly `gitea dump` | [backup-restore](../runbooks/backup-restore.md) |
+| Gitea | node3 | 1.22.6 | overlay `:3000` (HTTP), `:2223` (SSH); `/git/` via Caddy, from the overlay and the owner's devices only | volume | nightly `gitea dump` | [backup-restore](../runbooks/backup-restore.md) |
 | act_runner | node3 | 0.6.1 | — | runner data dir | — (re-registers) | — |
 | SFTP mirror | node1 → node3 | lsyncd → rrsync | SSH over `wg1` | `/srv/homelab-sync/data/sftp-mirror` | — (it is a mirror) | — |
 | Health check + alerts | all four | — | outbound HTTPS to ntfy.sh only | `/var/lib/homelab-check` | — | [alerts](../runbooks/alerts.md) |
@@ -253,7 +253,7 @@ password ([secrets management](../security/secrets-management.md)). The controll
 rebuilt from an encrypted recovery bundle that the installer stick carries
 ([controller recovery](../runbooks/controller-recovery.md)).
 
-HashiCorp Vault 1.18.5 runs on node1 with Raft storage behind self-signed TLS. It was
+HashiCorp Vault 2.2.2 runs on node1 with Raft storage behind self-signed TLS. It was
 **initialised on 2026-11-21** (one unseal key, held offline by the owner) and is published
 on the overlay only; it re-seals on every restart and is unsealed by hand. It holds no
 secrets yet, and has been sealed since node1's restart on 2026-11-26 — see
@@ -272,9 +272,9 @@ containers are configured without the Docker socket, and no job has run yet.
   controller again, with the firewall, overlay guard and Fail2Ban since 2026-11-24;
   Docker, smartd and the watchdog since the same day (roadmap M3). Then it hosts MongoDB 8 (the only AVX machine), LocalStack, Vaultwarden
   and monitoring (M5). On `wg1` since 2026-11-24.
-- **Remote access over WireGuard.** The router forwards UDP 51821–51824 to the four
-  `wg1` endpoints (2026-12-04), but no device is a peer yet. Today the owner's only
-  remote path is SSH to node4 through a router forward (port 2345), a tracked gap.
+- **Remote access over WireGuard, the rest.** The Windows laptop and the iPhone are peers
+  since 2026-12-05; the Mac is not yet. SSH to node4 through a router forward (port 2345)
+  is still open, a tracked gap that closes once the owner agrees.
 - **TLS at the edge.** `:443` is published but no TLS site is configured; the
   Caddyfile sets `auto_https off` and defines only a `:80` block.
 - **Public ingress.** No router port-forward to node1 exists, so `:80`/`:443` are

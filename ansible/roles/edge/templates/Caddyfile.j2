@@ -18,7 +18,14 @@
 	# Gitea, under a path prefix. handle_path strips the prefix before forwarding,
 	# which is what Gitea expects when its ROOT_URL carries that same prefix.
 	# This must come before the catch-all below; Caddy evaluates handle blocks in order.
+	# Without the trailing slash a request would fall to the app host and get its 404.
+	redir {{ edge_gitea_prefix }} {{ edge_gitea_prefix }}/ 308
 	handle_path {{ edge_gitea_prefix }}/* {
+		# Gitea answers the overlay only: the servers and the owner's devices. Not the
+		# LAN, and not the Internet once the router forwards 80 and 443 here. Within a
+		# block Caddy runs respond before reverse_proxy, so this check comes first.
+		@outside_overlay not remote_ip {{ wg_overlay_cidr }} {{ wg_remote_cidr }}
+		respond @outside_overlay 404
 		reverse_proxy {{ hostvars[edge_gitea_host].wg_overlay_ip }}:{{ edge_gitea_port }} {
 			header_up X-Real-IP {remote_host}
 			header_up X-Forwarded-For {remote_host}

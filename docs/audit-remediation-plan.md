@@ -307,12 +307,17 @@ primary still writes the other parts, node1's key cannot delete on node3 (done
   (0600 would stop Vault at its next start), and the task that handles the runner's
   registration token gets `no_log`. Done 2026-11-29; the Gitea role was not re-run,
   because `no_log` only changes its output.
-- [ ] R4.5 Gitea until TLS exists (a short restart of Gitea and Caddy). The LAN reaches
+- [x] R4.5 Gitea until TLS exists (a short restart of Gitea and Caddy). The LAN reaches
   the sign-in page over plain HTTP, anonymous viewing is on and any proxy is trusted.
   In Caddy, allow `/git/*` from the overlay only and redirect `/git` to `/git/`. In
   Gitea, set `REQUIRE_SIGNIN_VIEW` and trust only `10.44.0.1` as proxy. Decision: one
   canonical `ROOT_URL` (recommended: `http://10.44.0.1/git/` until M6). Today's LAN
   address ends up in clone URLs and in the address that job checkouts use.
+  Done 2026-12-05: `/git` redirects to `/git/`, and `/git/*` answers the overlay and the
+  owner's devices only (from node4's LAN address 404, from its overlay address 200).
+  `ROOT_URL` is `http://10.44.0.1/git/`, anonymous viewing ends at the sign-in page, and
+  Gitea logs the client's address, not Caddy's. It stays so after M6: Gitea is
+  administration and gets no public name.
 - [ ] R4.6 Caddy on IPv4 only, and not on 443, until M6. Compose publishes `80:80` and
   `443:443` on every address, IPv6 included, and nothing listens behind 443. If the ISP
   turns on IPv6, the edge could answer from the Internet without a forward. Check
@@ -397,9 +402,13 @@ Each of these restarts a service. Each gets its own go-ahead and a fresh backup 
 - [ ] R6.2 RabbitMQ 3.13 is end of life. There are no queues and no clients. Change the
   pin to a 4.x line, run the play, check the user, the vhost and the permissions, run
   the drill. The broker is down for about a minute.
-- [ ] R6.3 Vault 1.18 is past its support window. Upgrade it while it is empty and
+- [x] R6.3 Vault 1.18 is past its support window. Upgrade it while it is empty and
   before M7 puts secrets into it. The restart re-seals it, so the owner unseals
-  afterwards. Add its health check in the same step.
+  afterwards. Add its health check in the same step. Done 2026-12-05: 2.2.2 by digest;
+  `vault status` is the health check (sealed counts as answering; the alert covers the
+  seal); `IPC_LOCK` is gone because `disable_mlock` is set. The upgrade changes the data
+  store one way, so the data directory was copied first, to
+  `/root/vault-data-1.18.5-20261205.tar` on node1. The owner's unseal is still to come.
 - [ ] R6.4 nginx 1.27 is a closed line. Move the pin to the current stable line.
 - [ ] R6.5 Docker Engine runs four versions (29.4.2 to 29.10.0) and nothing updates it.
   Run the `docker` role on all four with one pinned version. First repair the apt
@@ -521,7 +530,7 @@ At home:
 | Where alerts go, and the outside heartbeat | a push service, a chat bot, e-mail through a relay | a push service: one HTTPS call | R2 |
 | Legacy `wg0` | remove it now, or after M4 | now: nothing uses it | R4.2 |
 | The workstation key on node2 and node3 | yes, as a way in without node4; or the shortest list | yes: SSH there is open to the LAN and `wg1` only | R4.1 |
-| Gitea's address until TLS | the overlay address, or the LAN address | `http://10.44.0.1/git/` | R4.5 |
+| ~~Gitea's address until TLS~~ | decided 2026-12-05 | `http://10.44.0.1/git/`, from the overlay only, also after TLS | — |
 | How code reaches Gitea | push to both from node4; Gitea with a push mirror to GitHub; a pull mirror from GitHub | push to both: no mirror to keep working | R7.7 |
 | Fail2Ban's aggressive mode on node4 | on, or off | off until M4: a ban of the owner's own address would cut the only remote path | nothing |
 | Recovery targets and point-in-time recovery | the nightly dump (up to 24 hours lost), or a WAL archive | before the first application | R3.10, R8.3 |
@@ -531,7 +540,7 @@ At home:
 | Sticks for the three servers | build and test one per server, or narrow the goal to node4 | open | R8.8 |
 | node4's secrets | disk encryption at the next reinstall; the vault password typed per session; accept and record | after M4 | R8.9 |
 | Addresses of the owner's devices | inside `10.44.0.0/24`, or their own range with rules per port | their own range (`10.44.1.0/24`, applied 2026-12-04) | M4 |
-| Still open from the roadmap | a domain for TLS; LocalStack; off-site backups and who holds the key; who sees Pulse | Pulse: WireGuard only | M6, M5, M8 |
+| Still open from the roadmap | LocalStack; off-site backups and who holds the key; who sees Pulse. The domain was decided on 2026-12-05 | Pulse: WireGuard only | M5, M8 |
 
 ## What changes in the roadmap
 

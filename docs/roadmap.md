@@ -186,13 +186,17 @@ the password manager never shares a host with CI jobs.
 - [x] The laptop's legacy `wg0` (10.10.10.0/24) and node1's end of it, which forwarded
   into the LAN: removed on 2026-12-04 (owner's decision, plan R4.2). The roles keep it
   absent.
-- [x] The owner's devices get their own range, `10.44.1.0/24` (2026-12-04): Linux `.11`,
+- [x] The owner's devices get their own range, `10.44.1.0/24` (2026-12-04): laptop `.11`,
   Mac `.12`, iPhone `.13`. ufw on `wg1` trusts the servers' `10.44.0.0/24` only and
   grants the devices' range SSH alone. `pg_hba` and Fail2Ban never trusted it. Every node
   routes the range into `wg1` and has the guard's unreachable route for it. Applied on all
   four machines, verified live, idempotent.
-- [ ] Add the owner's devices (Linux, macOS, iPhone). The role, the client script and the
-  [runbook](runbooks/remote-access.md) are ready; the devices' public keys are missing.
+- [x] The Windows laptop (`.11`) and the iPhone (`.13`) are peers (2026-12-05). Both shook
+  hands with all four servers from outside the house, and the iPhone's HTTP request reached
+  Caddy on node1 over the tunnel. Their keys were made on the Windows laptop
+  ([runbook](runbooks/remote-access.md)); the iPhone's file went to it by the owner's e-mail.
+- [ ] The MacBook (`.12`): its key is on all four servers and its file is made, not yet
+  imported.
 - [x] Four UDP forwards on the router, one per node, and the stale UDP 51820 one removed
   (2026-12-04, with the owner's go-ahead). A probe from node4 to the public address on
   51822 reached node2 through the router's NAT. Proven from outside only when a device
@@ -250,11 +254,21 @@ Each service goes through `/service-onboard`, which produces:
 
 ## M6 — TLS at the edge
 
-- [ ] Choose a DNS name (decision below), then Caddy certificates and redirection from
-  HTTP to HTTPS, port 443 in use, Gitea's `ROOT_URL` on the HTTPS name, `/git/` open to
-  the LAN again if plan R4.5 closed it.
+- [x] DNS name, decided 2026-12-05: the owner buys a domain at Cloudflare, which also
+  serves its DNS. The deployed sites are public on it; Gitea, Vault, the databases and
+  the rest of administration stay on WireGuard.
+- [x] Gitea off the LAN (plan R4.5, 2026-12-05). It keeps `http://10.44.0.1/git/` after
+  TLS: WireGuard already encrypts that path, and Gitea gets no public name.
+- [ ] The owner buys the domain.
+- [ ] A DNS record for each public name, kept on the home address by an updater on node1
+  (the address may change; its API token goes into ansible-vault).
+- [ ] Caddy: certificates for the public names over HTTP-01, redirection from HTTP to
+  HTTPS, HSTS, port 443 in use; plain HTTP left only for the overlay.
+- [ ] Router: TCP 80 and 443 to node1. Then, from mobile data without WireGuard: the site
+  loads over HTTPS, and `/git/` and every administrative port do not answer.
 
-**Done when** every public route is HTTPS-only with a valid certificate and HSTS.
+**Done when** every public route is HTTPS-only with a valid certificate and HSTS, and
+nothing administrative answers from the Internet.
 
 ## M7 — Secrets in Vault
 
@@ -263,8 +277,13 @@ Each service goes through `/service-onboard`, which produces:
   output was pasted into a chat, so the empty Vault was reset and initialised again.
 - [x] Vault published on the overlay (`10.44.0.1:8200`). Reachable from node2 and
   node3; the LAN-route test is blocked.
-- [ ] Upgrade Vault first: 1.18 is out of support, and it is still empty (plan R6.3).
-- [ ] An admin policy and identity, then revoke the initial root token.
+- [x] Upgrade Vault while it is empty (plan R6.3): 2.2.2 since 2026-12-05, pinned by digest,
+  with a health check, running as its unprivileged user without `IPC_LOCK`. The restart
+  re-sealed it; the owner unseals it with `scripts/vault-unseal.sh`.
+- [ ] An admin policy and identity, then revoke the initial root token. Since 2.0,
+  `generate-root` and `rekey` need a token unless `enable_unauthenticated_access` allows
+  them. Decide that first: otherwise a lost admin identity cannot be replaced with the
+  paper key alone.
 - [ ] Back up Vault (Raft snapshot) and test the restore.
 - [ ] Move the first consumers from ansible-vault to Vault.
 - [ ] One sudo password per server, kept in Vault (plan R8.7).
@@ -317,7 +336,7 @@ The audit added more, with recommendations, in
 
 | Decision | Options | Blocks |
 |---|---|---|
-| A domain for TLS | a public name with Let's Encrypt (HTTP-01 needs port 80 forwarded; DNS-01 needs a DNS API); or Caddy's internal CA for WireGuard-only use | M6, Vaultwarden |
+| ~~A domain for TLS~~ | decided 2026-12-05: the owner's own domain, with DNS at Cloudflare and Let's Encrypt over HTTP-01. Still open: how a WireGuard-only service such as Vaultwarden gets its certificate | Vaultwarden |
 | LocalStack | free Hobby tier with an auth token (non-commercial use only); the last community image, pinned and frozen; or Moto, an open-source AWS mock | M5 LocalStack |
 | Off-site backups | where they go (a cloud bucket or a second location) and who holds the key | M8 |
 | Who sees the Pulse dashboard | WireGuard only, as the goal says (recommended until M6); or public behind Caddy with TLS, which its anonymous read endpoints are written for | M5 monitoring |

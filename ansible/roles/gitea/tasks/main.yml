@@ -78,6 +78,7 @@
       --name {{ inventory_hostname }}-runner
       --labels {{ gitea_runner_labels | join(',') }}
   when: not runner_registered.stat.exists
+  changed_when: true   # it runs only when there is no registration, and then it makes one
   no_log: true
 
 # An existing registration stores the instance address in .runner; repoint it rather
@@ -117,22 +118,28 @@
 # Verify the effective state: a crash-looping runner looks "Up" for a few seconds.
 # Look at the logs since the container's CURRENT start: on an unchanged re-run the
 # runner was not restarted, so there is no recent declare line to find.
+# The checks below only read, so they also run in check mode, where a skipped command
+# would otherwise leave nothing to test and fail after every retry.
 - name: Wait until the runner has declared itself to Gitea
   ansible.builtin.shell:
     cmd: >
+      set -o pipefail;
       docker logs --since "$(docker inspect -f '{{ "{{" }}.State.StartedAt{{ "}}" }}' act_runner)" act_runner 2>&1
       | grep -c 'declare successfully' || true
+    executable: /bin/bash
   register: runner_declared
   until: runner_declared.stdout | int > 0
   retries: 20
   delay: 3
   changed_when: false
+  check_mode: false
 
 - name: Read the runner restart count
   ansible.builtin.command:
     cmd: docker inspect -f '{{ "{{" }}.RestartCount{{ "}}" }}' act_runner
   register: runner_restarts_before
   changed_when: false
+  check_mode: false
 
 - name: Give a crash loop time to show itself
   ansible.builtin.pause:
@@ -143,4 +150,5 @@
     cmd: docker inspect -f '{{ "{{" }}.RestartCount{{ "}}" }} {{ "{{" }}.State.Status{{ "}}" }}' act_runner
   register: runner_restarts_after
   changed_when: false
+  check_mode: false
   failed_when: runner_restarts_after.stdout != (runner_restarts_before.stdout ~ ' running')

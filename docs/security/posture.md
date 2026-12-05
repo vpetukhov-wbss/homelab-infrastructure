@@ -38,18 +38,21 @@ on the machines having no global IPv6 address.
 node4 and UDP 51821–51824 → `wg1` on node1–node4. A stale UDP 51820 → node4 forward was
 removed that day. UPnP and remote management are off, and its IPv6 firewall is on; the
 provider assigns no global IPv6 address. WireGuard sends nothing to a packet that does not
-come from a known key, and no device key exists yet, so the four UDP ports answer nobody. A
-probe from node4 to the public address on 51822 reached node2 through the router's NAT;
-no test from outside the building has been run. The router cannot reserve DHCP addresses:
+come from a known key, so the four UDP ports answer only the owner's device keys. On
+2026-12-05 the Windows laptop and the iPhone shook hands with all four nodes from outside
+the building. The router cannot reserve DHCP addresses:
 the servers set their own, and its pool (.110–.254) holds none of them, so a forward
 cannot land on another machine.
 
-**The owner's devices** (none added yet) come in on `wg1` from their own range,
+**The owner's devices** (the Windows laptop and the iPhone since 2026-12-05; the Mac's key is
+in, its tunnel not yet) come in on `wg1` from their own range,
 `10.44.1.0/24`. On the hosts, ufw lets them reach SSH and nothing else. The
 Docker-published overlay ports bypass ufw, so a device reaches them as a server would,
 and only each service's login stops it. PostgreSQL refuses a device: `pg_hba` admits only
 `10.44.0.0/24`. A lost device must be removed at once
-([runbook](../runbooks/remote-access.md)).
+([runbook](../runbooks/remote-access.md)). The Mac's and the iPhone's private keys were made
+on the Windows laptop and reached the devices through the owner's own e-mail; that e-mail
+and the laptop's `homelab-wg` folder are to be deleted once both devices work.
 
 ## The overlay guard — the control that actually keeps services private
 
@@ -234,7 +237,7 @@ Gitea snapshots, pulled into the next archive).
 |---|---|---|
 | **No outside heartbeat** | Since 2026-12-04 every node sends alerts through ntfy, and a dead node is reported by the others. A power or Internet cut of the whole house sends nothing. Whoever learns the ntfy topic can read the alerts | An outside heartbeat (plan R2.1, owner's decision); later HomeLab Pulse |
 | **Vault holds nothing yet; the root token is live** | Secrets still sit in ansible-vault files; the initial root token can do anything | Admin policy + identity, then revoke the root token; raft snapshot in the backup (roadmap M7) |
-| **No TLS at the edge** | Gitea logins cross the LAN in clear text, and anyone on the LAN sees the sign-in page | Restrict `/git/` to the overlay until M6 (plan R4.5); a DNS name + certificate before any router forward |
+| **No TLS at the edge** | Caddy serves plain HTTP. Nothing is public yet: the router forwards neither 80 nor 443. Since 2026-12-05 Gitea answers only the overlay, where WireGuard encrypts it | The owner's domain (decided 2026-12-05), a Let's Encrypt certificate and HSTS, then the router forward (roadmap M6) |
 | **Backup key next to the archives** | Whoever takes node1's disk can decrypt its archives | Encrypt to an `age` public key; keep the identity offline |
 | **No off-site backup** | Both copies are in the same building | Weekly copy off site |
 | **No disk is encrypted** | Whoever takes node4's disk gets the vault password file and three SSH keys without a passphrase | Owner's decision: disk encryption at a reinstall, a typed vault password, or accept it |
@@ -246,7 +249,7 @@ Gitea snapshots, pulled into the next archive).
 | **PostgreSQL superuser over the overlay** | Every user incl. superuser may connect from `10.44.0.0/24` | A `pg_read_all_data` role for backups; superuser local-only |
 | **Kernel updates wait for reboots** | node2, node3 and node4 run older kernels than installed | Plan R5 |
 | **Docker Engine is not updated automatically** | Four different versions; unattended-upgrades skips Docker's repository | One pinned version, a monthly window (plan R6.5, R6.6) |
-| **End-of-life versions** | Gitea 1.22, RabbitMQ 3.13, Vault 1.18 and nginx 1.27 no longer receive fixes; Ubuntu 22.04 (node1, node3) leaves standard support in 2027 | Planned upgrades, after a backup (plan R6) |
+| **End-of-life versions** | Gitea 1.22, RabbitMQ 3.13 and nginx 1.27 no longer receive fixes (Vault went to 2.2.2 on 2026-12-05); Ubuntu 22.04 (node1, node3) leaves standard support in 2027 | Planned upgrades, after a backup (plan R6) |
 
 ## The overlay binding that protected nothing
 

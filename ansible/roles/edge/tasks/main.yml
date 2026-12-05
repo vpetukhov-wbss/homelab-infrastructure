@@ -68,7 +68,7 @@
     src: Caddyfile.j2
     dest: "{{ stack_dir }}/Caddyfile"
     mode: "0644"
-  notify: restart caddy
+  notify: Restart caddy
 
 - name: Template vault.hcl and compose
   ansible.builtin.template:
