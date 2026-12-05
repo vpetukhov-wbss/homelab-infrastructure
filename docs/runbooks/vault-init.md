@@ -81,8 +81,64 @@ Vault **re-seals on every restart**, including node1 reboots: after each, unseal
 1. Publish it to the overlay: in the inventory set `vault_publish_ip: "{{ wg_overlay_ip }}"`
    for `node1-gateway`, run `playbooks/edge.yml`, and confirm with
    `ss -tln | grep 8200` → `10.44.0.1:8200`.
-2. Add a raft snapshot to the backup job (`vault operator raft snapshot save`).
-3. Revoke the initial root token once an admin policy and identity exist.
+2. Set it up for use: the next section.
+3. Add a raft snapshot to the backup job (`vault operator raft snapshot save`), with the
+   AppRole that the setup creates.
+
+## Set up for use (once, after the first unseal)
+
+**Who:** the owner, in a tmux window of their own on node4, with the root token from paper.
+
+~~~bash
+bash ~/Projects/homelab-infrastructure/scripts/vault-bootstrap.sh
+# asks for the root token, then a new password twice, at hidden prompts
+# Expect: four steps, three checks, "revoked", then "OK. Vault is set up."
+~~~
+
+It writes the policies `admin` (`scripts/vault/admin.hcl`) and `backup-snapshot`, and
+enables `userpass`, `approle` and a kv-v2 store at `secret/`. Then it creates:
+- the owner's login, `vpetukhov`: policy `admin`, tokens for 1 h, renewable up to 8 h;
+- the AppRole `backup`: snapshot only, usable only from inside the Vault container.
+
+It checks that the new password logs in as admin, that the AppRole takes a snapshot that
+reads back, and that `generate-root` answers without a token. It then encrypts the
+AppRole's credentials into `inventory/group_vars/homelab/vault_approle.yml` and only then
+revokes the root token. A failure before that point revokes nothing.
+
+A re-run, for example after a rebuild of node1, needs a root token made with the paper key
+(below). It replaces the AppRole's secret ID (the old one stops working), sets the password
+again and revokes that token.
+
+Tested on 2026-12-05 against throwaway Raft Vaults 2.2.2 on node1, with no network, using
+the script unchanged:
+- the setup, the checks and the revocation passed;
+- a re-run replaced the secret ID;
+- the backup's role took a snapshot but could not read a secret.
+
+## Break glass: a new root token from the paper key
+
+For a forgotten password, or a re-run of the setup. Since 2026-12-05 `generate-root` needs
+no token (`enable_unauthenticated_access`), only the unseal key. On node1:
+
+~~~bash
+v() { docker exec -it vault vault "$@" -address=https://127.0.0.1:8200 -ca-cert=/vault/tls/vault.crt; }
+v operator generate-root -init          # prints a Nonce and an OTP; keep both on screen
+v operator generate-root -nonce=<Nonce> # asks for the unseal key; prints an Encoded Token
+v operator generate-root -decode=<Encoded Token> -otp=<OTP>   # prints the root token
+~~~
+
+Use it for the one task, for example the setup script, which revokes it. Otherwise end with
+`VAULT_TOKEN=<token> vault token revoke -self` inside the container. Tested on 2026-12-05
+on a throwaway Vault, with no token present.
+
+## Restore from a snapshot
+
+`vault operator raft snapshot restore -force <file>` into a Vault that is running and
+unsealed, even a freshly initialised one, replaces all of its data. That Vault seals
+itself, and it then unseals with the **original** paper key, not its own. The owner's
+login and the secrets from the snapshot work again. Tested on 2026-12-05 on throwaway
+Vaults: a secret written before the snapshot read back after the restore. The nightly job
+does not take snapshots yet (step 3 above).
 
 ## Rollback
 
