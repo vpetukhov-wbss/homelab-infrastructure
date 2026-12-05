@@ -95,7 +95,7 @@ the app host's SQLite, and the backup pulls those exports.
 | `lxd_disabled` | On every node: empties the `lxd` group, masks the installer socket, disables the LXD snap (never one with instances). Asserts all |
 | `restore_drill_schedule` | On node4: the monthly user timer that runs `restore-drill.yml` |
 | `restore_drill` | Restores the newest archive into throwaway containers without a network, in a RAM mount, and checks every part ([runbook](../docs/runbooks/backup-restore.md)) |
-| `persistent_session` | On node4: every interactive SSH login attaches to the tmux session `main`, which outlives the connection. Asserts that logind does not kill it |
+| `persistent_session` | On node4: every interactive SSH login attaches to the tmux session `main`, which outlives the connection and looks like a plain terminal (no status bar, mouse left to the client). Asserts that logind does not kill it and that the running session shows no bar |
 
 ### `host_hardening`
 

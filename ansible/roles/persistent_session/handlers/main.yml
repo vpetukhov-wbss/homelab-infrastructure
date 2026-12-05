@@ -1,0 +1,11 @@
+---
+# A running tmux server keeps its options until it reads the file again; the owner's
+# session (and Claude Code in it) stays up. Options dropped from the file keep their old
+# value until the server restarts.
+- name: Reload the configuration in the running tmux server
+  ansible.builtin.shell:
+    cmd: |
+      tmux has-session 2>/dev/null || exit 0
+      tmux source-file "$HOME/.tmux.conf"
+    executable: /bin/bash
+  changed_when: true
