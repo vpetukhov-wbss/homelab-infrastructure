@@ -484,6 +484,8 @@ booted without a watchdog. The role now asks which driver owns `watchdog0`.
 
 ### Smaller ones
 
+- **An apostrophe in a `community.general.ufw` comment** fails the task with "Invalid
+  command syntax in run_command", which names neither the comment nor the quote.
 - **`${#array[@]}` in a `.j2` bash template opens a Jinja comment** (`{#`): "Missing end
   of comment tag". Count with a variable instead.
 - **ControlPersist hides host-key checking.** A deliberately wrong pinned key "passed"

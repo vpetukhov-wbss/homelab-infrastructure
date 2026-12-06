@@ -1,0 +1,6 @@
+---
+- name: Restart rootless docker
+  ansible.builtin.command:
+    argv: [runuser, -u, "{{ localstack_user }}", --, env, "XDG_RUNTIME_DIR=/run/user/{{ localstack_uid }}",
+           sh, -c, "systemctl --user daemon-reload && systemctl --user restart docker"]
+  changed_when: true

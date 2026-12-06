@@ -59,7 +59,7 @@ from every machine; nothing from the LAN or the Internet unless named public bel
 | 1 | Vault: restart for the browser fix (done 13:34 UTC), paper-key restore drill (M7) | the paper key, typed twice in their own window | the drill Vault shows the live cluster ID and is removed |
 | 2 | Kernel reboots: node3 (the Redis master moves to node2 first), node2, then node4 last | go-ahead given 2026-12-06 („рестартирай машините ти“); the Windows stick out of node2; at home for node4 | each node on its new kernel; replication, quorum, firewall, guard and WireGuard up after boot |
 | 3 | Every service from the owner's devices and between the machines (PostgreSQL's `pg_hba` admits only `10.44.0.0/24` today); a connection sheet in Bulgarian | runs one test script on the Windows laptop | every port answers from `10.44.1.11` and from each node; none along the LAN route |
-| 4 | LocalStack on node4: the last community image, pinned by digest and frozen, overlay only | — | an S3 and an SQS round trip from another node |
+| 4 | LocalStack on node4: the last community image, pinned by digest and frozen, overlay only; Lambda, EventBridge and SQS (the owner's ask) | — | S3, SQS, Lambda and EventBridge round trips from another node |
 | 5 | Domain: public names (Pulse, apps) by HTTP-01 on the home address, kept current by an updater; private names on overlay addresses, certificates by DNS-01 (M6) | the domain and its DNS host; an API token typed into ansible-vault in their own window; router TCP 80/443 to node1 | from mobile data: public names HTTPS-only, private names do not answer |
 | 6 | HomeLab Pulse: agents on all four, receiver on node4, dashboard public through Caddy (M5) | — | the dashboard loads from mobile data; disk, backup age, replication, quorum and SMART alerts reach the phone |
 | 7 | Vaultwarden on node4, on a private name with HTTPS (M5) | creates their account | login over WireGuard; backup and restore drill |
@@ -268,9 +268,13 @@ Each service goes through `/service-onboard`, which produces:
 - [x] **LocalStack**: decided 2026-12-06: the last community image, pinned by digest and
   frozen (no auth token, no updates). Its state is disposable and not backed up. Deployed
   the same day: 4.14.0 (2026-02-26; `community-archive` is a later dev build), overlay
-  `:4566`, no Docker socket (so no Lambda execution). S3 and SQS round trips from node1
-  and node3 (`scripts/localstack-smoke.py`), it answers the devices' range, and nothing
-  answers along the LAN route or on node4's LAN address.
+  `:4566`. The owner runs Lambda functions, so it moved the same day to a rootless Docker
+  daemon of its own (user `localstack`), whose socket it gets; the root daemon's would be
+  root on the controller. `scripts/localstack-smoke.py` passed from node4, node1 and node3:
+  S3, SQS, a `python3.12` function invoked directly, and an EventBridge rule delivering
+  to a queue and to the function. It answers the devices' range, nothing answers along the
+  LAN route or on node4's LAN address, and it came back by itself 10 s after its user
+  manager was restarted (as at boot, by linger).
 - [ ] **Monitoring**: HomeLab Pulse (decided 2026-11-24, instead of Prometheus and
   Grafana): the agent on all four machines, the receiver and dashboard on node4. It is
   written and tested, its Compose stack has run on node4 as a test, and it is deployed
