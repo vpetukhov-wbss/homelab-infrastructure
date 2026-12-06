@@ -35,7 +35,8 @@ owner continue until the key is written down correctly. The owner ran it on 2026
 the read-back passed and the setup finished with the root token revoked. After Vault was
 published on the overlay, which re-sealed it, the paper key unsealed it.
 
-From node4, in a tmux window of its own (Ctrl-b c), never the one that runs Claude Code:
+From node4, in a tmux window of its own that Claude opens (see below), never the one that
+runs Claude Code:
 
 ~~~bash
 bash ~/Projects/homelab-infrastructure/scripts/vault-init.sh
@@ -58,9 +59,11 @@ else's init is noticed. Then it:
 Never put the key in the repository, a chat, a ticket or a file on a node. Losing it means
 losing everything Vault holds.
 
-If `Ctrl-b c` does not reach tmux (some SSH clients take `Ctrl-b`), Claude opens the
-window for the owner with `tmux new-window -n vault-init '<command>'`. The client switches
-to it, and the window closes when the command ends. Claude never reads that window.
+`Ctrl-b` does not reach tmux from the owner's SSH client, so the owner never opens a
+window. Claude opens it with `tmux new-window -n vault-init '<command>'`, without `-d`: the
+attached client switches to it, and the window closes when the command ends, which
+brings the owner back to Claude. Claude never reads that window. On 2026-12-06 a window
+opened with `-d`, plus an instruction to press `Ctrl-b`, left the owner stuck.
 
 Tested before the owner ran it: 14 checks against a throwaway Vault 2.2.2 on node1, with
 no network, run inside a separate tmux server the way the owner runs it. They covered:
@@ -106,7 +109,8 @@ with "This site can't provide a secure connection".
 
 ## Unseal
 
-From node4, in a tmux window of its own (Ctrl-b c), never the one that runs Claude Code:
+From node4, in a tmux window of its own that Claude opens (see above), never the one that
+runs Claude Code:
 
 ~~~bash
 sh ~/Projects/homelab-infrastructure/scripts/vault-unseal.sh
