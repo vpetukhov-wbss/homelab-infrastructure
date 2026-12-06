@@ -1,6 +1,6 @@
 ---
 name: performance-investigator
-description: "Use when latency, CPU, memory, EF Core SQL or Blazor/MAUI rendering problems require evidence."
+description: "Use when latency, CPU, memory or EF Core SQL problems require evidence."
 tools: Read, Grep, Glob
 ---
 
