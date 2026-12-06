@@ -352,19 +352,20 @@ node2, so the fix of R0.1 is proven first on the node that matters less.
 Before any window: R0 is done, last night's archive is on node1 and node3, and only one
 node is down at a time. All three windows are *disruptive*.
 
-- [ ] R5.1 node3 ends its boot "degraded" after two minutes of
+- [x] R5.1 node3 ends its boot "degraded" after two minutes of
   `systemd-networkd-wait-online`. Checked on 2026-11-29: its address came from a
   hand-written networkd file (netplan's `lan_address` file since 2026-12-04), and
   `wait-online` succeeded at once. The timeout of
   11-01 came while the link was flapping, so nothing was changed. If the next boot ends
-  degraded again, restrict `wait-online` to `enp0s25`.
+  degraded again, restrict `wait-online` to `enp0s25`. Its boot of 2026-12-06 ended
+  `running`, `wait-online` succeeded.
 - [ ] R5.2 Window 1, node4 (the owner is at home; checklist step 2). Impact: the
   controller and the only remote path are gone for about three minutes, and the tmux
   session ends. Afterwards: kernel -44; sshd on 2345; ufw; the Fail2Ban jail; three
   `wg1` handshakes; the guard and the unreachable route; Wi-Fi power saving off; the
   watchdog loader active. From node1: a port scan of node4, and the LAN-route test
   against `10.44.0.4` with a test listener. This ticks M3's last box.
-- [ ] R5.3 Window 2, node3. First a controlled Redis failover to node2. It is the first
+- [x] R5.3 Window 2, node3. First a controlled Redis failover to node2. It is the first
   since Sentinel owns its config directory: node2 must say `role:master`, node3's
   `redis.conf` must gain `replicaof`, and all three Sentinels must persist the new
   epoch. Then reboot. Impact: the standby, Gitea, the app host and the edge's backends
@@ -373,6 +374,12 @@ node is down at a time. All three windows are *disruptive*.
   - `watchdog0` is "Software Watchdog" and active;
   - `systemctl is-system-running` says `running`;
   - the standby streams and `CKQUORUM` is OK.
+
+  Done 2026-12-06 with the owner's go-ahead: Sentinel moved the master to node2 in 2 s,
+  node3's `redis.conf` gained `replicaof 10.44.0.2`, all three Sentinels persisted epoch
+  8. node3 came back on 5.15.0-204 in 68 s with every check above true (Software
+  Watchdog active, containerd store, six containers), the guard, both unreachable routes,
+  its static .103, and Gitea and the app answering through the edge.
 - [ ] R5.4 Window 3, node2 (the USB stick is out; its address is static since
   2026-12-04, so the reboot also proves that it persists). First fail Redis back to node3.
   Impact: no PostgreSQL writes for about 1.5 minutes; two Sentinels keep quorum. Do not
@@ -381,8 +388,10 @@ node is down at a time. All three windows are *disruptive*.
 - [ ] R5.5 Log rotation for the existing containers. dockerd reads log options at
   start, and a container keeps the ones it was created with, so no container on node2
   or node3 rotates its log. In each window, after the reboot, recreate the stacks one
-  at a time and check each container's `LogConfig`. On node2 that is a second gap of a
-  few seconds for PostgreSQL. Check node1's containers too.
+  at a time and check each container's `LogConfig`. node3: done 2026-12-06, all six with
+  `max-size:10m max-file:3`; `act_runner` lost the race to Gitea once and recovered by its
+  restart policy. node1's already had them. node2 is left; there it is a second gap of a
+  few seconds for PostgreSQL.
 - [ ] R5.6 If Docker comes up empty anyway, the data is still in the other store. Set
   `daemon.json` to the store that holds it and restart dockerd.
 

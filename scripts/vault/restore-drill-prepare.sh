@@ -31,10 +31,12 @@ if [ "${1:-}" = --check ]; then
   live=$(status_of vault cluster_id)
   sealed=$(status_of "$name" sealed)
   restored=$(status_of "$name" cluster_id)
+  # A check before the owner's unseal must not end the drill: keep it while either is sealed.
+  [ "$sealed" = false ] || fail "$name is still sealed: step 2 first. It is kept."
+  [ -n "$live" ] || fail "the live Vault reports no cluster ID (sealed?). $name is kept."
   docker rm -f "$name" >/dev/null
   echo "removed $name and its RAM-only data"
-  [ "$sealed" = false ] || fail "$name was still sealed: the paper key did not unseal it"
-  [ -n "$live" ] && [ "$restored" = "$live" ] || fail "cluster ID '$restored', the live Vault has '$live'"
+  [ "$restored" = "$live" ] || fail "cluster ID '$restored', the live Vault has '$live'"
   echo "PASS: the paper key unsealed the restored snapshot; its cluster ID is the live Vault's ($live)"
   exit 0
 fi
