@@ -409,7 +409,8 @@ Each of these restarts a service. Each gets its own go-ahead and a fresh backup 
   seal); `IPC_LOCK` is gone because `disable_mlock` is set. The upgrade changes the data
   store one way, so the data directory was copied first, to
   `/root/vault-data-1.18.5-20261205.tar` on node1. That Vault's key was lost, so it was
-  reset and initialised again on 2026-12-06; the owner unsealed it the same day.
+  reset and initialised again on 2026-12-06; the owner unsealed it the same day. The
+  tar copy and the old data directory were deleted that day.
 - [ ] R6.4 nginx 1.27 is a closed line. Move the pin to the current stable line.
 - [ ] R6.5 Docker Engine runs four versions (29.4.2 to 29.10.0) and nothing updates it.
   Run the `docker` role on all four with one pinned version. First repair the apt
