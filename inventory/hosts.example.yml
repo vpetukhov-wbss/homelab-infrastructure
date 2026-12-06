@@ -25,6 +25,9 @@ all:
     # The owner's devices (docs/runbooks/remote-access.md). Public keys only.
     # wg_remote_peers:
     #   - {name: linux, ip: 10.44.1.11, public_key: "..."}
+    # SSH public keys of the owner's devices; SFTP accepts them besides the controller's.
+    # owner_ssh_public_keys:
+    #   - "ssh-ed25519 AAAA... me@laptop"
   children:
     homelab:
       children:

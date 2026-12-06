@@ -74,7 +74,10 @@ LAN ports 80 and 443, and comes out of node4's RAM budget above.
 **Progress.** Stage 1: Vault restarted on 2026-12-06 and the browser fix proven; the
 paper-key drill did not pass on its first run and stays open (M7).
 Stage 2: node3 done on 2026-12-06; node2 waits for its USB stick to come out, node4 for
-the owner at home.
+the owner at home. Stage 3: done on the servers' side on 2026-12-06 (PostgreSQL admits the
+devices' range, SFTP the owner's laptop key with stable host keys; 15 of 15 services answer
+from every node, 0 of 15 along the LAN route); the run from the owner's laptop is next.
+The connection sheet: [connect.md](connect.md).
 
 ## Done
 
@@ -217,7 +220,8 @@ the owner at home.
   absent.
 - [x] The owner's devices get their own range, `10.44.1.0/24` (2026-12-04): laptop `.11`,
   Mac `.12`, iPhone `.13`. ufw on `wg1` trusts the servers' `10.44.0.0/24` only and
-  grants the devices' range SSH alone. `pg_hba` and Fail2Ban never trusted it. Every node
+  grants the devices' range SSH alone. Fail2Ban never trusted it; `pg_hba` admits it since
+  2026-12-06 (stage 3 below). Every node
   routes the range into `wg1` and has the guard's unreachable route for it. Applied on all
   four machines, verified live, idempotent.
 - [x] The Windows laptop (`.11`) and the iPhone (`.13`) are peers (2026-12-05). Both shook

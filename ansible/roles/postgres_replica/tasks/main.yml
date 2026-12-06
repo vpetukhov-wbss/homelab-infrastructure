@@ -49,7 +49,7 @@
 - name: Template replica PostgreSQL config + pg_hba (container-readable)
   ansible.builtin.template:
     src: "{{ item }}"
-    dest: "{{ stack_dir }}/pgconf/{{ item | replace('.j2','') }}"
+    dest: "{{ stack_dir }}/pgconf/{{ item | replace('.j2', '') }}"
     mode: "0644"
   loop:
     - postgresql.conf.j2

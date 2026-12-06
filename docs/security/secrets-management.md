@@ -19,6 +19,8 @@
 | Rendered service credentials | compose/config files under `~/stacks/` on each node (0600 or 0640) | file permissions | Ansible re-renders them |
 | Backup passphrase and credentials on node1 | `/etc/homelab/` | root only | Ansible, from ansible-vault |
 | SFTP-mirror sync key | node1 `/etc/lsyncd/id_sftp_mirror` | root only | regenerated and re-authorised by `sftp_mirror` |
+| SFTP server host keys (since 2026-12-06) | node1 `~/stacks/edge/sftp_hostkeys/` | root only, 0600 | not backed up: the `edge` role makes new ones, and clients then warn once ([connect.md](../connect.md) has the fingerprint) |
+| SSH public keys the SFTP server accepts | the controller's, and the owner's laptop (`owner_ssh_public_keys` in the git-ignored inventory) | public keys | the inventory, the recovery bundle |
 | Gitea secrets (`app.ini`) and the runner token | Gitea's data volume on node3 | container volume | the nightly `gitea dump` |
 | Vault unseal key (one share), from the 2026-12-06 init | **on paper and in Bitwarden with the owner** — never on a node, in the repository or in a chat. `vault-init.sh` checked the paper copy, and the owner's unseal with it proved it against Vault. The key alone can make a new root token (`generate-root`), so it is the way back in | offline | nothing: a lost unseal key loses everything Vault holds ([`runbooks/vault-init.md`](../runbooks/vault-init.md)) |
 | Vault root token | **nowhere**: `vault-init.sh` handed it to the setup, which revoked it in the same run; it was never shown | — | a new one from the paper key, only when needed (runbook, "Break glass") |

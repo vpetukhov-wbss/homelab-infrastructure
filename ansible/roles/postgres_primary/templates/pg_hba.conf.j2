@@ -4,5 +4,9 @@ local   all             all                                     trust
 host    all             all             127.0.0.1/32            scram-sha-256
 # App/admin access only over the WireGuard overlay subnet
 host    all             all             10.44.0.0/24            scram-sha-256
+# The owner's devices over WireGuard (roadmap M4; the owner wanted every service reachable
+# from them, 2026-12-06). WireGuard pins each of these addresses to one device's key, and
+# the overlay guard drops packets for the overlay that arrive on any other interface.
+host    all             all             {{ wg_remote_cidr }}            scram-sha-256
 # Streaming replication only from node3 replica, over the overlay
 host    replication     replicator      {{ hostvars['node3-data'].wg_overlay_ip }}/32   scram-sha-256

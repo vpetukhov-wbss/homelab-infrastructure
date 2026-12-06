@@ -116,7 +116,7 @@ flowchart LR
     peer(["a wg1 peer"])
 
     internet -- "TCP 2345<br/>the only TCP router forward" --> laptop["node4 SSH :2345<br/>keys only · Fail2Ban"]
-    internet -. "UDP 51821–51824 forwarded (2026-12-04)<br/>no device is a peer yet<br/>then 2345 is closed" .-> peer
+    internet -. "UDP 51821–51824 forwarded (2026-12-04)<br/>the owner's devices since 2026-12-05<br/>then 2345 is closed" .-> peer
 
     lanhost -- "SSH, LAN subnet only" --> nodessh["node1 :2222<br/>node2 :22 · node3 :22<br/>keys only · Fail2Ban"]
     lanhost -- "HTTP" --> caddy["node1 Caddy<br/>:80 (no TLS yet)<br/>no router forward yet"]
@@ -129,7 +129,9 @@ flowchart LR
 Docker's port publishing bypasses ufw, so the bind address alone did not keep overlay
 services off the LAN: on 2026-11-21 a LAN machine with one extra route reached **14 of
 14** of them. The overlay guard drops that traffic before Docker's NAT sees it. The same
-test afterwards: **14 of 14 blocked**. Details and the remaining gaps:
+test afterwards: **14 of 14 blocked**. On 2026-12-06, with the owner's devices admitted to
+every service, a protocol-level probe got **0 of 15** answers that way and **15 of 15** over
+`wg1`. Details and the remaining gaps:
 [docs/security/posture.md](docs/security/posture.md).
 
 ## How data is protected

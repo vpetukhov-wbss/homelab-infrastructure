@@ -430,6 +430,16 @@ The owner could not open a tmux window either: from an SSH client on another lap
 `Ctrl-b c` did nothing. Claude opened it with `tmux new-window`, which switches the
 attached client to it.
 
+### atmoz/sftp reads its keys once per container
+
+On 2026-12-06 a second authorised key for SFTP reached the host file, and a `docker restart
+sftp` left the container's `authorized_keys` with the old single key. The image copies
+`~/.ssh/keys/*` only when it sets up its users, which a restart skips. Only a new container
+reads them. The same image also makes new host keys in every new container, so each
+recreate would have changed SFTP's identity; the host keys now live on node1. The edge
+role recreates the container when the keys change, and `grep -c ssh-` inside it shows
+what it really accepts.
+
 ### A server that asks for a client certificate can lock out a browser
 
 On 2026-12-06 the Vault UI failed on the owner's Windows laptop with "This site can't

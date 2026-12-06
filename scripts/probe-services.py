@@ -1,0 +1,104 @@
+#!/usr/bin/env python3
+"""Probe every overlay service by its own protocol, from wherever this runs.
+
+Usage: python3 scripts/probe-services.py [--help]
+
+A port that accepts a connection proves little: PostgreSQL accepts the TCP connection and
+only then checks pg_hba. So each probe speaks the protocol far enough to see the service
+answer as itself, without credentials:
+
+- PostgreSQL: a StartupMessage; an authentication request ('R') means pg_hba admits this
+  address, an error ('E') means it does not.
+- Redis and Sentinel: PING; "-NOAUTH" means reachable and password-protected.
+- RabbitMQ: the AMQP 0-9-1 header; the broker answers with Connection.Start.
+- SSH-based (SFTP, Gitea SSH): the server's banner.
+- HTTP(S): the status line. Vault's certificate is self-signed, so this probe does not
+  verify it; it only checks that Vault answers.
+
+Prints one line per service and exits non-zero if any probe fails. The Windows twin for
+the owner's laptop is scripts/probe-services.ps1; keep the two lists the same.
+"""
+import socket
+import ssl
+import struct
+import sys
+
+SERVICES = [
+    ("PostgreSQL primary", "10.44.0.2", 5432, "postgres"),
+    ("PostgreSQL standby", "10.44.0.3", 5432, "postgres"),
+    ("Redis node2", "10.44.0.2", 6379, "redis"),
+    ("Redis node3", "10.44.0.3", 6379, "redis"),
+    ("Sentinel node1", "10.44.0.1", 26379, "redis"),
+    ("Sentinel node2", "10.44.0.2", 26379, "redis"),
+    ("Sentinel node3", "10.44.0.3", 26379, "redis"),
+    ("RabbitMQ AMQP", "10.44.0.1", 5672, "amqp"),
+    ("RabbitMQ UI", "10.44.0.1", 15672, "http"),
+    ("SFTP", "10.44.0.1", 2022, "ssh"),
+    ("Vault", "10.44.0.1", 8200, "https"),
+    ("Edge (Caddy)", "10.44.0.1", 80, "http"),
+    ("Gitea web", "10.44.0.3", 3000, "http"),
+    ("Gitea SSH", "10.44.0.3", 2223, "ssh"),
+    ("App host", "10.44.0.3", 8080, "http"),
+]
+TIMEOUT = 4
+
+
+def recv(sock, n=512):
+    try:
+        return sock.recv(n)
+    except socket.timeout:
+        return b""
+
+
+def probe(host, port, kind):
+    with socket.create_connection((host, port), timeout=TIMEOUT) as sock:
+        sock.settimeout(TIMEOUT)
+        if kind == "postgres":
+            body = struct.pack("!I", 196608) + b"user\0postgres\0database\0postgres\0\0"
+            sock.sendall(struct.pack("!I", len(body) + 4) + body)
+            data = recv(sock)
+            if data[:1] == b"R":
+                return True, "asks for a password (pg_hba admits this address)"
+            return False, data[5:120].replace(b"\0", b" ").decode(errors="replace").strip() or "no answer"
+        if kind == "redis":
+            sock.sendall(b"PING\r\n")
+            data = recv(sock).decode(errors="replace").strip()
+            return data.startswith("-NOAUTH") or data == "+PONG", data[:60] or "no answer"
+        if kind == "amqp":
+            sock.sendall(b"AMQP\x00\x00\x09\x01")
+            data = recv(sock)
+            return data[:1] == b"\x01", "Connection.Start" if data[:1] == b"\x01" else repr(data[:20])
+        if kind == "ssh":
+            data = recv(sock).decode(errors="replace").strip()
+            return data.startswith("SSH-"), data[:40] or "no banner"
+        if kind in ("http", "https"):
+            if kind == "https":
+                ctx = ssl.create_default_context()
+                ctx.check_hostname = False
+                ctx.verify_mode = ssl.CERT_NONE  # self-signed; reachability only
+                sock = ctx.wrap_socket(sock, server_hostname=host)
+            path = "/v1/sys/health" if port == 8200 else "/"
+            sock.sendall(f"GET {path} HTTP/1.0\r\nHost: {host}\r\n\r\n".encode())
+            line = recv(sock).split(b"\r\n", 1)[0].decode(errors="replace")
+            return line.startswith("HTTP/"), line or "no answer"
+    return False, "unknown kind"
+
+
+def main():
+    if len(sys.argv) > 1 and sys.argv[1] in ("-h", "--help"):
+        print(__doc__)
+        return 0
+    failed = 0
+    for name, host, port, kind in SERVICES:
+        try:
+            ok, detail = probe(host, port, kind)
+        except OSError as exc:
+            ok, detail = False, str(exc)
+        failed += not ok
+        print(f"{'OK  ' if ok else 'FAIL'} {name:<20} {host}:{port:<6} {detail}")
+    print(f"{len(SERVICES) - failed} of {len(SERVICES)} answer")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
