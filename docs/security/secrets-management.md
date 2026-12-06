@@ -1,7 +1,8 @@
 # Secrets management
 
-> As deployed on **2026-11-29**. HashiCorp Vault is initialised but **holds no secrets
-> yet**, so today the source of truth for secrets is **ansible-vault** on the controller.
+> As deployed on **2026-12-06**. HashiCorp Vault is initialised and set up, but **holds no
+> secrets yet**, so today the source of truth for secrets is **ansible-vault** on the
+> controller.
 
 ## Where every secret lives
 
@@ -19,7 +20,10 @@
 | Backup passphrase and credentials on node1 | `/etc/homelab/` | root only | Ansible, from ansible-vault |
 | SFTP-mirror sync key | node1 `/etc/lsyncd/id_sftp_mirror` | root only | regenerated and re-authorised by `sftp_mirror` |
 | Gitea secrets (`app.ini`) and the runner token | Gitea's data volume on node3 | container volume | the nightly `gitea dump` |
-| Vault unseal key (one share) and initial root token | **on paper with the owner**, two copies in two places — never on a node, in the repository or in a chat. Since 2026-12-05 the key alone can make a new root token (`generate-root`), so it stays the way back in once the root token is revoked | offline | nothing: a lost unseal key loses everything Vault holds ([`runbooks/vault-init.md`](../runbooks/vault-init.md)) |
+| Vault unseal key (one share), from the 2026-12-06 init | **on paper and in Bitwarden with the owner** — never on a node, in the repository or in a chat. `vault-init.sh` checked the paper copy, and the owner's unseal with it proved it against Vault. The key alone can make a new root token (`generate-root`), so it is the way back in | offline | nothing: a lost unseal key loses everything Vault holds ([`runbooks/vault-init.md`](../runbooks/vault-init.md)) |
+| Vault root token | **nowhere**: `vault-init.sh` handed it to the setup, which revoked it in the same run; it was never shown | — | a new one from the paper key, only when needed (runbook, "Break glass") |
+| The owner's Vault login (`vpetukhov`, policy `admin`) | the owner (password manager) | Vault | a new root token from the paper key, then a new password |
+| Vault AppRole `backup` (role ID and secret ID; snapshot only, from inside the Vault container only) | `inventory/group_vars/homelab/vault_approle.yml` (2026-12-06) | ansible-vault (homelab password) | a bundle made after 2026-12-06, or a new secret ID: the owner's `admin` login can write `auth/approle/role/backup/secret-id`, and a `vault-bootstrap.sh` re-run (root token from the paper key) replaces it |
 
 Variable names, without values, are listed in
 [`inventory/secrets.example.yml`](../../inventory/secrets.example.yml).

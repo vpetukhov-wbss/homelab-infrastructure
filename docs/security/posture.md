@@ -154,19 +154,21 @@ runner daemon itself holds the socket, which it needs to start job containers.
 
 ### Vault
 
-Initialised on 2026-11-21 with **one unseal key** (single owner). The key and the initial
-root token are on paper with the owner — never on a node, in the repository or in a chat.
-Only after init was it moved from `127.0.0.1` to the overlay (`10.44.0.1:8200`): node2
-and node3 reach it over `wg1`, and the LAN-route test is blocked for 8200 as for every
-other overlay port. Vault re-seals on every restart and is unsealed by hand. It was sealed
+Initialised with **one unseal key** (single owner), the current one on 2026-12-06. The key
+is on paper and in the owner's password manager, never on a node, in the repository or in
+a chat. The root token was used by the setup script and revoked in the same run, without
+being shown; the owner logs in as `vpetukhov` (policy `admin`). Only after init was it
+moved from `127.0.0.1` to the overlay (`10.44.0.1:8200`): it answers over `wg1`, and the
+LAN-route test from node4 is blocked for 8200 and 8201 (2026-12-06), as for every other
+overlay port. Vault re-seals on every restart and is unsealed by hand. It was sealed
 by node1's restart on 2026-11-26, and the upgrade to 2.2.2 on 2026-12-05 restarted it
 sealed. Since that day its config is a directory mount: a setting Vault can reload changes
 by SIGHUP without re-sealing it. Since 2026-11-29 its TLS key is mode 0640:
 its owner and the group Vault runs in can read it (the role checks that).
 
-The first init's output was pasted into a chat transcript. Vault was still empty, so it
-was reset (data directory replaced) and initialised again; the leaked key opens nothing.
-See `docs/runbooks/vault-init.md`.
+The first init's output was pasted into a chat transcript, and the second init's key never
+reached paper. Vault was still empty each time, so it was reset (data directory replaced)
+and initialised again; the old keys open nothing. See `docs/runbooks/vault-init.md`.
 
 ### Secrets
 
@@ -238,7 +240,7 @@ Gitea snapshots, pulled into the next archive).
 | Gap | Risk | Fix |
 |---|---|---|
 | **No outside heartbeat** | Since 2026-12-04 every node sends alerts through ntfy, and a dead node is reported by the others. A power or Internet cut of the whole house sends nothing. Whoever learns the ntfy topic can read the alerts | An outside heartbeat (plan R2.1, owner's decision); later HomeLab Pulse |
-| **Vault holds nothing yet; the root token is live** | Secrets still sit in ansible-vault files; the initial root token can do anything. Since 2026-12-05 the paper unseal key alone can make a new root token: anyone on the overlay can start or cancel a `generate-root` attempt, and only the key finishes it | Admin policy + identity, then revoke the root token; raft snapshot in the backup (roadmap M7) |
+| **Vault holds nothing yet, and is not backed up** | Secrets still sit in ansible-vault files. Since 2026-12-05 the paper unseal key alone can make a new root token: anyone on the overlay can start or cancel a `generate-root` attempt, and only the key finishes it | Raft snapshot in the nightly backup and its restore drill, then the first consumers (roadmap M7) |
 | **No TLS at the edge** | Caddy serves plain HTTP. Nothing is public yet: the router forwards neither 80 nor 443. Since 2026-12-05 Gitea answers only the overlay, where WireGuard encrypts it | The owner's domain (decided 2026-12-05), a Let's Encrypt certificate and HSTS, then the router forward (roadmap M6) |
 | **Backup key next to the archives** | Whoever takes node1's disk can decrypt its archives | Encrypt to an `age` public key; keep the identity offline |
 | **No off-site backup** | Both copies are in the same building | Weekly copy off site |

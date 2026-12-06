@@ -231,8 +231,8 @@ flowcharts: [apps/homelab-pulse/README.md](apps/homelab-pulse/README.md).
 - the WireGuard mesh and its overlay guard;
 - PostgreSQL 16 primary plus standby, and Redis 7.4 with three Sentinels;
 - the Caddy edge, SFTP with its mirror, RabbitMQ, and the nginx/SQLite app host;
-- Vault (initialised, on the overlay only, no secrets in it yet; unsealed by hand after
-  every restart);
+- Vault (initialised, with the owner's login and the root token revoked; on the overlay
+  only; no secrets in it yet; unsealed by hand after every restart);
 - Gitea with its Actions runner (registered, no pipelines yet);
 - nightly encrypted backups with an off-node copy and a monthly restore drill;
 - key-only SSH, Fail2Ban, SMART monitoring and watchdogs on every server;

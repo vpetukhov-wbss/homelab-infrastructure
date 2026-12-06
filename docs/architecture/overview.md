@@ -92,7 +92,7 @@ reachable only over WireGuard.
 | Service | Node | Version | Listens on | State lives in | Backed up | Failover / runbook |
 |---|---|---|---|---|---|---|
 | Caddy (edge) | node1 | 2.11.9 | `0.0.0.0:80` (LAN only — no router forward); `:443` published, nothing behind it | `caddy_data` volume | config in this repo | — |
-| Vault | node1 | 2.2.2 | overlay `:8200` (initialised; re-seals on restart; sealed since the 2026-12-05 upgrade, until the owner unseals it) | Raft data dir | not yet — raft snapshot planned (M7) | [vault-init](../runbooks/vault-init.md) |
+| Vault | node1 | 2.2.2 | overlay `:8200` (initialised and set up 2026-12-06; re-seals on restart, the owner unseals it) | Raft data dir | not yet — raft snapshot planned (M7) | [vault-init](../runbooks/vault-init.md) |
 | SFTP | node1 | atmoz/sftp (digest-pinned) | overlay `:2022` | `~/stacks/edge/sftp_data` | nightly tree + live mirror on node3 | promote the mirror (`chown 1001:1001`) |
 | RabbitMQ | node1 | 3.13.7 | overlay `:5672`, `:15672` (UI) | volume | definitions nightly (not messages) | — |
 | PostgreSQL primary | node2 | 16.16 | overlay `:5432` | volume | nightly `pg_dump` of every database + globals | manual — [postgres-promotion](../runbooks/postgres-promotion.md) |
@@ -265,8 +265,8 @@ containers are configured without the Docker socket, and no job has run yet.
 
 ## Planned, not deployed
 
-- **Vault in use.** Initialised, but it holds no secrets yet: an admin policy and
-  identity (then revoking the root token), raft snapshots in the backup, and the first
+- **Vault in use.** Initialised, with the owner's admin login and the root token revoked
+  (2026-12-06), but it holds no secrets yet: raft snapshots in the backup and the first
   consumers are roadmap M7.
 - **node4.** Reinstalled headless on 2026-11-22 (installer in `installer/`) and the
   controller again, with the firewall, overlay guard and Fail2Ban since 2026-11-24;
