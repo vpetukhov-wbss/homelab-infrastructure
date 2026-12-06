@@ -95,6 +95,15 @@ Vault itself. The old data directory is owned by uid 100: remove it with `sudo r
 once it is clear that the old key is gone for good. Done 2026-12-06, with the owner's
 go-ahead, together with the 1.18.5 tar copy of the same Vault.
 
+## The web UI
+
+`https://10.44.0.1:8200/ui`, over WireGuard; method Username, user `vpetukhov`. Type the
+`https://`: plain `http://` gets no page. The certificate is self-signed, so the browser
+warns once ("Advanced", then continue). Vault no longer asks the browser for a client
+certificate (`tls_disable_client_certs`): on 2026-12-06 the owner's Windows browser
+offered one that Vault could not parse (negative serial number), and the page failed
+with "This site can't provide a secure connection".
+
 ## Unseal
 
 From node4, in a tmux window of its own (Ctrl-b c), never the one that runs Claude Code:
@@ -127,7 +136,9 @@ Vault **re-seals on every restart**, including node1 reboots: after each, unseal
 - The config is a directory mount, `~/stacks/edge/vault-config/`. The edge role's
   `Reload vault` handler sends SIGHUP, which applies what Vault can reload (log level, the
   TLS files, `enable_unauthenticated_access`) without re-sealing it. A change to storage,
-  the listener addresses or `api_addr` still needs a restart, and then the owner's unseal.
+  the listener addresses, `tls_disable_client_certs` or `api_addr` still needs a restart,
+  and then the owner's unseal. For `tls_disable_client_certs` the edge role checks the
+  running listener and fails until that restart.
   A single-file mount, as before, kept the old file inside the container.
 - An upgrade changes the data store one way. Stop the container and copy `vault-data`
   first. The 1.18.5 copy (`/root/vault-data-1.18.5-20261205.tar`) was of the Vault
