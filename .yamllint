@@ -11,6 +11,13 @@ rules:
   comments-indentation: false
   line-length:
     max: 160
+    # One shell line in the installer's late-commands cannot be split.
+    ignore: |
+      /installer/autoinstall/
+  document-start:
+    # The installer template starts with its comment header.
+    ignore: |
+      /installer/autoinstall/
   octal-values:
     forbid-implicit-octal: true
     forbid-explicit-octal: true
@@ -19,3 +26,7 @@ ignore: |
   /apps/
   /.claude/
   /installer/build/
+  # The real inventory: git-ignored, mostly ansible-vault ciphertext.
+  /inventory/hosts.yml
+  /inventory/group_vars/homelab/
+  /inventory/host_vars/node4-laptop/

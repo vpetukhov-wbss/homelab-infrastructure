@@ -1,6 +1,6 @@
 ---
 name: code-reviewer
-description: "Use for independent read-only diff review of C#, EF, Blazor, MAUI and deployment changes."
+description: "Use for independent read-only diff review of C#, EF Core and deployment changes."
 tools: Read, Grep, Glob, Bash
 ---
 

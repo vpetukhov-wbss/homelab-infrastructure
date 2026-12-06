@@ -5,7 +5,7 @@ description: "Review or improve async/await, cancellation, bounded concurrency, 
 
 # Async and concurrency review
 
-1. Inspect target framework, app model (ASP.NET Core, Blazor, MAUI, library, worker), code and callers. Read `knowledge/ASYNC_AWAIT_CONCURRENCY.md` and path-scoped async rules.
+1. Inspect target framework, app model (ASP.NET Core, library, worker), code and callers. Read `knowledge/ASYNC_AWAIT_CONCURRENCY.md` and path-scoped async rules.
 2. Classify every changed operation: dependent vs independent; I/O vs CPU; request vs background; UI-context vs context-independent; idempotent vs irreversible.
 3. Search for sync-over-async, forgotten `await`, `async void`, `Task.Run` misuse, unbounded `Task.WhenAll`, non-propagated cancellation, shared `DbContext` fan-out, blocking locks, swallowed task faults and unowned fire-and-forget work.
 4. Cite concrete file:line, failure mode and smallest viable repair. Explain any concurrency/timeout tradeoff. Do not treat all loop awaits as bugs or `ConfigureAwait(false)` as mandatory.

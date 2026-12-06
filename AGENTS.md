@@ -1,5 +1,10 @@
 # Repository instructions
 
-## Engineering workflow
+Every agent reads [`CLAUDE.md`](CLAUDE.md) first. Its safety rules, workflow and quality
+gates apply to any tool, not only Claude Code. Then read the files in `.claude/rules/`
+that match the change.
 
-Read [`CLAUDE.md`](CLAUDE.md) and the applicable files in `.claude/rules/` before editing. For .NET changes, start with [the C# rules](.claude/rules/dotnet-csharp.md) and [the async rules](.claude/rules/dotnet-async-concurrency.md). Apply the relevant procedures in `.claude/skills/` and the review criteria in `.claude/agents/`. For substantive .NET changes, use the feature and code-review procedures. Review method and constructor signatures before handing off the change, and report the checks actually run.
+For the .NET code of HomeLab Pulse (`apps/homelab-pulse/backend`), start with
+[the C# rules](.claude/rules/dotnet-csharp.md) and
+[the async rules](.claude/rules/dotnet-async-concurrency.md). Report the checks you
+actually ran.

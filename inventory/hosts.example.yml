@@ -12,6 +12,7 @@
 #
 # Group names say which role was INSTALLED on a host. Failover moves the live roles,
 # so roles discover the current PostgreSQL primary / Redis master at run time.
+---
 all:
   vars:
     ansible_user: admin                 # the user created at the installer's identity screen
