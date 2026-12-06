@@ -93,7 +93,8 @@ drill_archive() {
     | openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass stdin -in "$ARCHIVE" \
     | tar -xz --numeric-owner -C "$A" || fail "does not decrypt or unpack"
   for f in postgres-globals.sql postgres/databases.txt redis.rdb rabbitmq-definitions.json \
-           sftp-tree.tar etc-wireguard.tar node3-exports/EXPORTED_AT node3-exports/gitea-dump.zip; do
+           sftp-tree.tar etc-wireguard.tar node3-exports/EXPORTED_AT node3-exports/gitea-dump.zip \
+           {{ 'vault.snap' if restore_drill_vault | bool else '' }}; do
     [ -s "$A/$f" ] || fail "missing or empty: $f"
   done
   while IFS= read -r f; do
@@ -101,7 +102,7 @@ drill_archive() {
   done < "$A/postgres/databases.txt"
   # A new kind of backup must get a step here, not be silently skipped.
   unknown="$(cd "$A" && find . -type f ! -path './node3-exports/sqlite/*' -printf '%P\n' \
-    | grep -vxE 'postgres-globals\.sql|postgres/(databases\.txt|[A-Za-z0-9_-]+\.dump)|redis\.rdb|rabbitmq-definitions\.json|sftp-tree\.tar|etc-wireguard\.tar|node3-exports/(EXPORTED_AT|gitea-dump\.zip)' || true)"
+    | grep -vxE 'postgres-globals\.sql|postgres/(databases\.txt|[A-Za-z0-9_-]+\.dump)|redis\.rdb|rabbitmq-definitions\.json|sftp-tree\.tar|etc-wireguard\.tar|node3-exports/(EXPORTED_AT|gitea-dump\.zip){{ '|vault\\.snap' if restore_drill_vault | bool else '' }}' || true)"
   [ -z "$unknown" ] || fail "no drill step for: $(echo "$unknown" | tr '\n' ' ')"
   echo "$(basename "$ARCHIVE"), ${age}h old; node3 exported at $(cat "$EXPORTS/EXPORTED_AT")"
 }
@@ -296,10 +297,25 @@ drill_wireguard() {
   echo "the archived wg1 key is node1's live identity"
 }
 
+{% if restore_drill_vault | bool %}
+# Vault's data stays sealed by its barrier: only the owner's paper key opens it, so the
+# monthly drill checks what it can without the key, Vault's own checksums and the Raft
+# index. The full restore, unsealed with the paper key, is in docs/runbooks/vault-init.md.
+drill_vault() {
+  local info index
+  info="$(docker run --rm --label homelab.drill --network none --log-driver none -u 0 \
+    -v "$A/vault.snap:/vault.snap:ro" --entrypoint vault {{ image_vault }} \
+    operator raft snapshot inspect /vault.snap)" || fail "Vault does not accept the snapshot"
+  index="$(awk '$1 == "Index" {print $2}' <<< "$info")"
+  [ -n "$index" ] && [ "$index" -gt 0 ] || fail "the snapshot has no Raft index"
+  echo "checksums verified, Raft index $index, $(du -h "$A/vault.snap" | cut -f1)"
+}
+
+{% endif %}
 START="$SECONDS"
 step archive
 if [ "$FAILED" -eq 0 ]; then
-  for s in postgres redis rabbitmq sqlite gitea sftp wireguard; do step "$s"; done
+  for s in postgres redis rabbitmq sqlite gitea sftp wireguard{{ ' vault' if restore_drill_vault | bool else '' }}; do step "$s"; done
 fi
 if [ "$FAILED" -eq 0 ]; then
   echo "RESULT: everything restored in $((SECONDS - START))s"

@@ -175,11 +175,40 @@ fi
 rm -f "$MONGO_CONF" "$TMP/mongo.log"
 
 {% endif %}
+{% if backup_vault_enabled | bool %}
+# --- 4f. Vault: a Raft snapshot -----------------------------------------------
+# The AppRole `backup` may take snapshots and nothing else, and logs in only from the
+# Vault container's own loopback, so the snapshot is taken in there. The secret ID goes
+# in on stdin; the role ID, which is not secret on its own, through a bare -e. The
+# snapshot is still sealed by Vault's barrier: a restore needs the owner's paper key.
+# A sealed Vault (after every restart of node1) takes no snapshot, and says so here.
+if printf '%s\n' "$VAULT_BACKUP_SECRET_ID" \
+     | VAULT_ROLE_ID="$VAULT_BACKUP_ROLE_ID" docker exec -i -e VAULT_ROLE_ID \
+         -e VAULT_ADDR=https://127.0.0.1:8200 -e VAULT_CACERT=/vault/tls/vault.crt \
+         {{ backup_vault_container }} sh -c '
+       set -eu
+       snap=/tmp/homelab-backup.snap
+       VAULT_TOKEN=$(vault write -field=token auth/approle/login role_id="$VAULT_ROLE_ID" secret_id=-)
+       export VAULT_TOKEN
+       trap "rm -f $snap; vault token revoke -self >/dev/null 2>&1 || true" EXIT
+       vault operator raft snapshot save "$snap" >/dev/null
+       vault operator raft snapshot inspect "$snap" >/dev/null
+       cat "$snap"' >"$TMP/vault.snap" 2>"$TMP/vault.log" \
+   && [ -s "$TMP/vault.snap" ]; then
+  log "Vault snapshot: $(du -h "$TMP/vault.snap" | cut -f1)"
+else
+  missing "Vault: no snapshot (sealed? see docs/runbooks/vault-init.md): $(tail -n 2 "$TMP/vault.log" | tr '\n' ' ')"
+  rm -f "$TMP/vault.snap"
+fi
+rm -f "$TMP/vault.log"
+
+{% endif %}
 # --- 4e. nothing missing without a word ---------------------------------------
 # The restore drill's list of parts. What is absent here would fail the next drill.
 for part in postgres/databases.txt postgres-globals.sql redis.rdb rabbitmq-definitions.json \
             sftp-tree.tar etc-wireguard.tar node3-exports/EXPORTED_AT node3-exports/gitea-dump.zip \
-            {{ 'mongodb.archive.gz' if backup_mongodb_enabled else '' }}; do
+            {{ 'mongodb.archive.gz' if backup_mongodb_enabled else '' }} \
+            {{ 'vault.snap' if backup_vault_enabled | bool else '' }}; do
   [ -s "$TMP/$part" ] || missing "the archive lacks $part"
 done
 if [ -s "$TMP/postgres/databases.txt" ]; then

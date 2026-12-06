@@ -55,6 +55,7 @@ it with `-pass stdin` rather than putting it on a command line.
 | `mongodb.archive.gz` | Once MongoDB is deployed; see [below](#mongodb) |
 | `sftp-tree.tar` | Into node1's `~/stacks/edge/sftp_data/` (owner 1001:1001) |
 | `etc-wireguard.tar` | node1's `/etc/wireguard` (private keys) — only when rebuilding node1 |
+| `vault.snap` | Vault's Raft snapshot (since 2026-12-06), taken by the AppRole `backup` from inside the Vault container. Still sealed by Vault's barrier: it opens only with the owner's paper unseal key. Restore: [vault-init.md](vault-init.md#restore-from-a-snapshot). No snapshot while Vault is sealed, so after a restart of node1 the night's run is incomplete until the owner unseals |
 
 Run every restore into the **current primary/master** — discover them first
 (`redis-failover-and-reboots.md`), never assume node2.
@@ -102,6 +103,7 @@ and `RESULT: everything restored`; any other result fails the play.
 | `gitea` | starts from the SQL dump and is healthy; users and repositories as in the dump; `git fsck` of every repository |
 | `sftp` | unpacks, owned by 1001:1001 |
 | `wireguard` | the archived private key belongs to the peer node1 uses now |
+| `vault` | Vault's own check of the snapshot (`raft snapshot inspect`: checksums, Raft index), offline. Opening it needs the paper key, so the full restore is a separate drill with the owner ([vault-init.md](vault-init.md#restore-drill-with-the-paper-key)) |
 
 A user timer on node4 runs the drill on the 25th of every month
 (`systemctl --user list-timers homelab-restore-drill.timer`); the result stays in
@@ -124,6 +126,12 @@ SQLite and Gitea data, and a foreign WireGuard key: each one failed on the right
 run killed halfway cleaned up after itself; after `kill -9` the mount stays until
 `umount /run/homelab-restore-drill`, and the next run refuses to start.
 
-Not covered: Vault (no raft snapshot in the backup yet), MongoDB (not deployed; its dump
-will fail the drill until it gets a step), and rebuilding a machine. A database whose
+**2026-12-06**, archive of 10:47 UTC, the first with `vault.snap`: every step `ok`, `vault`
+included (Raft index 160), in 23 s. The backup's Vault part and the drill's step were
+tested first on throwaway Vaults: a sealed Vault and a wrong secret ID are reported as a
+missing part, the AppRole token is revoked and no snapshot is left in the container, a
+truncated snapshot fails the step, and a restored snapshot opens only with the original key.
+
+Not covered: MongoDB (not deployed; its dump will fail the drill until it gets a step),
+and rebuilding a machine. A database whose
 name has other characters than letters, digits, `_` and `-` fails the backup.

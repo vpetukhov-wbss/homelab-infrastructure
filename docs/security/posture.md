@@ -240,7 +240,7 @@ Gitea snapshots, pulled into the next archive).
 | Gap | Risk | Fix |
 |---|---|---|
 | **No outside heartbeat** | Since 2026-12-04 every node sends alerts through ntfy, and a dead node is reported by the others. A power or Internet cut of the whole house sends nothing. Whoever learns the ntfy topic can read the alerts | An outside heartbeat (plan R2.1, owner's decision); later HomeLab Pulse |
-| **Vault holds nothing yet, and is not backed up** | Secrets still sit in ansible-vault files. Since 2026-12-05 the paper unseal key alone can make a new root token: anyone on the overlay can start or cancel a `generate-root` attempt, and only the key finishes it | Raft snapshot in the nightly backup and its restore drill, then the first consumers (roadmap M7) |
+| **Vault holds nothing yet** | Secrets still sit in ansible-vault files. Since 2026-12-05 the paper unseal key alone can make a new root token: anyone on the overlay can start or cancel a `generate-root` attempt, and only the key finishes it | The restore drill with the paper key, then the first consumers (roadmap M7). The nightly Raft snapshot runs since 2026-12-06 |
 | **No TLS at the edge** | Caddy serves plain HTTP. Nothing is public yet: the router forwards neither 80 nor 443. Since 2026-12-05 Gitea answers only the overlay, where WireGuard encrypts it | The owner's domain (decided 2026-12-05), a Let's Encrypt certificate and HSTS, then the router forward (roadmap M6) |
 | **Backup key next to the archives** | Whoever takes node1's disk can decrypt its archives | Encrypt to an `age` public key; keep the identity offline |
 | **No off-site backup** | Both copies are in the same building | Weekly copy off site |

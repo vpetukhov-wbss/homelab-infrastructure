@@ -40,6 +40,10 @@
       {% if backup_mongodb_enabled %}
       MONGO_BACKUP_PASSWORD='{{ vault_mongodb_backup_password }}'
       {% endif %}
+      {% if backup_vault_enabled | bool %}
+      VAULT_BACKUP_ROLE_ID='{{ vault_backup_role_id }}'
+      VAULT_BACKUP_SECRET_ID='{{ vault_backup_secret_id }}'
+      {% endif %}
     dest: "{{ backup_secrets_dir }}/backup.env"
     owner: root
     group: root
@@ -65,7 +69,7 @@
     - homelab-backup.service
     - homelab-backup.timer
   become: true
-  notify: reload systemd
+  notify: Reload systemd
 
 - name: Enable the backup timer
   ansible.builtin.systemd:
