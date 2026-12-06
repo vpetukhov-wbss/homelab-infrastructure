@@ -11,6 +11,8 @@ ansible/inventory/local*
 **/vault.yml
 **/db_secrets.yml
 **/vault_approle.yml
+# Every ansible-vault file of the homelab group, whatever its name (cloudflare.yml, ...).
+inventory/group_vars/homelab/
 **/*.vault
 *vault-pass*
 .homelab_vault_pass
