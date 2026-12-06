@@ -3,8 +3,11 @@
 # that bind address and the overlay guard (raw table: overlay-bound packets must arrive
 # on wg1) are what keep it off the LAN. Never change it to 0.0.0.0.
 #
-# No Docker socket is mounted. It would let LocalStack run Lambda functions, and it would
-# also give the container root on node4, where every key of the homelab lives.
+# This stack runs on a rootless Docker daemon of its own, as the unprivileged user
+# {{ localstack_user }}; its port is published by rootlesskit, a host process, so ufw's
+# INPUT chain sees it too. The socket mounted below is that daemon's, so LocalStack can
+# start Lambda containers with no more rights than {{ localstack_user }} has. Never mount
+# /var/run/docker.sock of the root daemon here: it would be root on the controller.
 name: {{ localstack_container }}
 services:
   localstack:
@@ -22,8 +25,10 @@ services:
       PERSISTENCE: "0"
       DISABLE_EVENTS: "1"           # no usage analytics sent to LocalStack
       SKIP_SSL_CERT_DOWNLOAD: "1"   # plain HTTP inside the tunnel; no certificate fetched
+      LAMBDA_DOCKER_NETWORK: localstack   # Lambda containers join this network to reach it
     volumes:
       - cache:/var/lib/localstack
+      - /run/user/{{ localstack_uid }}/docker.sock:/var/run/docker.sock
     mem_limit: {{ localstack_memory_limit }}
     pids_limit: 1024
     security_opt: [no-new-privileges:true]
@@ -36,3 +41,7 @@ services:
 
 volumes:
   cache:
+
+networks:
+  default:
+    name: localstack

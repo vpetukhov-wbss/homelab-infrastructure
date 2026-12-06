@@ -4,8 +4,17 @@
 # inventory/group_vars/all/images.yml). State lives in memory: a restart empties it, by
 # design, so there is nothing to back up.
 localstack_container: localstack
-localstack_stack_dir: /opt/homelab/localstack   # root-owned, like the other node4 stacks
+localstack_stack_dir: /opt/homelab/localstack
 localstack_port: 4566
-# Idle it takes about 300 MB; each AWS service it starts adds to that.
+# Idle it takes about 100 MB; each AWS service it starts adds to that. Lambda functions
+# run in containers of their own, outside this limit.
 localstack_memory_limit: 1536m
 localstack_image: "localstack/localstack:4.14.0"   # overridden by the pin in images.yml
+
+# Lambda needs a Docker socket inside LocalStack. It gets a rootless Docker daemon of its
+# own, run by this unprivileged account: the root daemon's socket would be root on the
+# controller, where every key of the homelab lives.
+localstack_user: localstack
+localstack_home: /var/lib/localstack-rootless
+# Its subordinate uid/gid range: 65536 ids right after the owner's 100000-165535.
+localstack_subid_start: 165536

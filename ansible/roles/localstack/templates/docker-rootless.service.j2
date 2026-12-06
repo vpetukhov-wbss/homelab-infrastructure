@@ -1,0 +1,27 @@
+# Managed by Ansible (homelab): the rootless Docker daemon that runs LocalStack, as the
+# unprivileged user {{ localstack_user }}. Started at boot by the user's lingering manager.
+[Unit]
+Description=Docker, rootless, for LocalStack
+StartLimitBurst=3
+StartLimitIntervalSec=60s
+
+[Service]
+Environment=PATH=/usr/bin:/sbin:/usr/sbin:/bin
+# The published port binds the overlay address, which exists only once wg1 is up.
+ExecStartPre=/bin/sh -c 'for i in $$(seq 90); do ip -4 -o addr show | grep -q " {{ wg_overlay_ip }}/" && exit 0; sleep 2; done; exit 1'
+ExecStart=/usr/bin/dockerd-rootless.sh
+ExecReload=/bin/kill -s HUP $MAINPID
+TimeoutSec=0
+RestartSec=5
+Restart=always
+LimitNOFILE=infinity
+LimitNPROC=infinity
+LimitCORE=infinity
+TasksMax=infinity
+Delegate=yes
+Type=notify
+NotifyAccess=all
+KillMode=mixed
+
+[Install]
+WantedBy=default.target

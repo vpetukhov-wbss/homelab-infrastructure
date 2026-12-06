@@ -1,29 +1,146 @@
 ---
-- name: Create the stack directory
-  ansible.builtin.file:
-    path: "{{ item }}"
-    state: directory
-    owner: root
-    group: root
-    mode: "{{ '0755' if item == '/opt/homelab' else '0700' }}"
-  loop:
-    - /opt/homelab
-    - "{{ localstack_stack_dir }}"
+# --- The rootless Docker daemon that LocalStack runs on ----------------------------
+- name: Install what rootless Docker needs
+  ansible.builtin.apt:
+    name: [uidmap, slirp4netns, dbus-user-session]
+    state: present
 
-- name: Template the Compose file
-  ansible.builtin.template:
-    src: docker-compose.yml.j2
-    dest: "{{ localstack_stack_dir }}/docker-compose.yml"
-    mode: "0600"
+- name: Create the unprivileged account that runs LocalStack
+  ansible.builtin.user:
+    name: "{{ localstack_user }}"
+    system: true
+    home: "{{ localstack_home }}"
+    create_home: true
+    shell: /usr/sbin/nologin
+  register: localstack_account
 
-- name: Deploy LocalStack
-  ansible.builtin.command:
-    cmd: docker compose up -d
-    chdir: "{{ localstack_stack_dir }}"
-  register: localstack_up
-  changed_when: "'Started' in localstack_up.stderr or 'Created' in localstack_up.stderr"
-  # On a first check-mode run the directory does not exist yet.
-  when: not ansible_check_mode
+- name: Note its uid
+  ansible.builtin.set_fact:
+    localstack_uid: "{{ localstack_account.uid | default('') }}"
+
+- name: Give it subordinate user and group ids
+  ansible.builtin.lineinfile:
+    path: "/etc/{{ item }}"
+    regexp: "^{{ localstack_user }}:"
+    line: "{{ localstack_user }}:{{ localstack_subid_start }}:65536"
+    create: true
+    mode: "0644"
+  loop: [subuid, subgid]
+  notify: Restart rootless docker
+
+# Its user manager, and so its Docker daemon, then starts at boot with nobody logged in.
+- name: Let its user manager run without a login
+  ansible.builtin.command: loginctl enable-linger {{ localstack_user }}
+  args:
+    creates: /var/lib/systemd/linger/{{ localstack_user }}
+
+# On a first check-mode run the account does not exist yet: the rest needs its uid.
+- name: Set up the daemon and LocalStack
+  when: localstack_uid | string | length > 0
+  block:
+    - name: Wait for its user manager
+      ansible.builtin.wait_for:
+        path: /run/user/{{ localstack_uid }}/bus
+        timeout: 60
+      when: not ansible_check_mode
+
+    - name: Create its config directories
+      ansible.builtin.file:
+        path: "{{ localstack_home }}/{{ item }}"
+        state: directory
+        owner: "{{ localstack_user }}"
+        group: "{{ localstack_user }}"
+        mode: "0700"
+      loop: [.config, .config/systemd, .config/systemd/user, .config/docker]
+
+    - name: Template the daemon's user unit and its config
+      ansible.builtin.template:
+        src: "{{ item.src }}"
+        dest: "{{ localstack_home }}/{{ item.dest }}"
+        owner: "{{ localstack_user }}"
+        group: "{{ localstack_user }}"
+        mode: "0600"
+      loop:
+        - {src: docker-rootless.service.j2, dest: .config/systemd/user/docker.service}
+        - {src: daemon.json.j2, dest: .config/docker/daemon.json}
+      notify: Restart rootless docker
+
+    - name: Enable and start the rootless daemon
+      ansible.builtin.command:
+        argv: [runuser, -u, "{{ localstack_user }}", --, env, "XDG_RUNTIME_DIR=/run/user/{{ localstack_uid }}", sh, -c,
+               "c=0; systemctl --user is-enabled --quiet docker || { systemctl --user daemon-reload &&
+                systemctl --user enable docker; c=1; }; systemctl --user is-active --quiet docker ||
+                { systemctl --user start docker; c=1; }; echo changed=$c"]
+      register: localstack_dockerd
+      changed_when: "'changed=1' in localstack_dockerd.stdout"
+      when: not ansible_check_mode
+
+    - name: Apply a pending restart of the daemon
+      ansible.builtin.meta: flush_handlers
+
+    - name: Wait for the rootless daemon's socket
+      ansible.builtin.wait_for:
+        path: /run/user/{{ localstack_uid }}/docker.sock
+        timeout: 120
+      when: not ansible_check_mode
+
+    # --- Moving off the root daemon (LocalStack ran there on its first day) -------
+    - name: Remove LocalStack from the root daemon
+      ansible.builtin.shell:
+        cmd: |
+          set -o pipefail
+          c=0
+          if docker ps -aq --filter name='^{{ localstack_container }}$' | grep -q .; then
+            docker rm -f {{ localstack_container }} >/dev/null; c=1
+          fi
+          if docker volume ls -q | grep -qx localstack_cache; then docker volume rm localstack_cache >/dev/null; c=1; fi
+          if docker image inspect '{{ localstack_image }}' >/dev/null 2>&1; then docker image rm '{{ localstack_image }}' >/dev/null; c=1; fi
+          echo changed=$c
+        executable: /bin/bash
+      register: localstack_root_cleanup
+      changed_when: "'changed=1' in localstack_root_cleanup.stdout"
+
+    # --- LocalStack itself ---------------------------------------------------------
+    - name: Create the stack directory
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: "{{ item.owner }}"
+        group: "{{ item.owner }}"
+        mode: "{{ item.mode }}"
+      loop:
+        - {path: /opt/homelab, owner: root, mode: "0755"}
+        - {path: "{{ localstack_stack_dir }}", owner: "{{ localstack_user }}", mode: "0700"}
+
+    - name: Template the Compose file
+      ansible.builtin.template:
+        src: docker-compose.yml.j2
+        dest: "{{ localstack_stack_dir }}/docker-compose.yml"
+        owner: "{{ localstack_user }}"
+        group: "{{ localstack_user }}"
+        mode: "0600"
+
+    - name: Deploy LocalStack on the rootless daemon
+      ansible.builtin.command:
+        argv: [runuser, -u, "{{ localstack_user }}", --, env, "DOCKER_HOST=unix:///run/user/{{ localstack_uid }}/docker.sock",
+               docker, compose, up, -d]
+        chdir: "{{ localstack_stack_dir }}"
+      register: localstack_up
+      changed_when: "'Started' in localstack_up.stderr or 'Created' in localstack_up.stderr"
+      when: not ansible_check_mode
+
+# rootlesskit's listener is a host socket, so ufw decides it. The servers' range is
+# accepted on wg1 already; the owner's devices get this port as well.
+- name: Admit the owner's devices to LocalStack
+  community.general.ufw:
+    rule: allow
+    direction: in
+    interface: wg1
+    from_ip: "{{ wg_remote_cidr | default('10.44.1.0/24') }}"
+    to_ip: "{{ wg_overlay_ip }}"
+    to_port: "{{ localstack_port | string }}"
+    proto: tcp
+    comment: LocalStack for the owner devices   # no apostrophe: the module passes it to a shell-like parser
 
 - name: Wait until LocalStack answers on the overlay address
   ansible.builtin.uri:
@@ -35,15 +152,15 @@
   delay: 5
   when: not ansible_check_mode
 
-- name: Assert that it runs the pinned community release with S3 and SQS
+- name: Assert that it runs the pinned community release with S3, SQS, EventBridge and Lambda
   ansible.builtin.assert:
     that:
       - localstack_health.json.edition == 'community'
       - localstack_health.json.version is search('^' ~ (localstack_image | regex_replace('^[^:]*:([^@]*).*$', '\\1') | regex_escape))
-      - localstack_health.json.services.s3 in ['available', 'running']
-      - localstack_health.json.services.sqs in ['available', 'running']
-    fail_msg: "LocalStack answered, but not as the pinned community release with S3 and SQS: {{ localstack_health.json }}"
+      - localstack_health.json.services[item] in ['available', 'running']
+    fail_msg: "LocalStack answered, but not as the pinned community release with {{ item }}: {{ localstack_health.json }}"
     quiet: true
+  loop: [s3, sqs, events, lambda]
   when: not ansible_check_mode
 
 # The single worst misconfiguration: the emulator reachable off the overlay.
@@ -57,3 +174,9 @@
   register: localstack_bind
   changed_when: false
   failed_when: localstack_bind.rc != 0
+
+- name: Assert that LocalStack is not on the root daemon
+  ansible.builtin.command: docker ps -aq --filter name=^{{ localstack_container }}$
+  register: localstack_on_root
+  changed_when: false
+  failed_when: localstack_on_root.stdout | length > 0
