@@ -131,7 +131,7 @@ services off the LAN: on 2026-11-21 a LAN machine with one extra route reached *
 14** of them. The overlay guard drops that traffic before Docker's NAT sees it. The same
 test afterwards: **14 of 14 blocked**. On 2026-12-06, with the owner's devices admitted to
 every service, a protocol-level probe got **0 of 15** answers that way and **15 of 15** over
-`wg1`. Details and the remaining gaps:
+`wg1`, both from the nodes and from the owner's devices' range. Details and the remaining gaps:
 [docs/security/posture.md](docs/security/posture.md).
 
 ## How data is protected
