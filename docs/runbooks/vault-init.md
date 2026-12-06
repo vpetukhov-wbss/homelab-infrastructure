@@ -92,7 +92,8 @@ After the owner's init, run `playbooks/edge.yml` without the override, which pub
 Vault on the overlay again. That recreates the container, so Vault seals, and the owner
 unseals it once more with `scripts/vault-unseal.sh`, which tests the paper copy against
 Vault itself. The old data directory is owned by uid 100: remove it with `sudo rm -rf`
-once it is clear that the old key is gone for good.
+once it is clear that the old key is gone for good. Done 2026-12-06, with the owner's
+go-ahead, together with the 1.18.5 tar copy of the same Vault.
 
 ## Unseal
 
@@ -129,7 +130,8 @@ Vault **re-seals on every restart**, including node1 reboots: after each, unseal
   the listener addresses or `api_addr` still needs a restart, and then the owner's unseal.
   A single-file mount, as before, kept the old file inside the container.
 - An upgrade changes the data store one way. Stop the container and copy `vault-data`
-  first; the 1.18.5 copy is `/root/vault-data-1.18.5-20261205.tar` on node1.
+  first. The 1.18.5 copy (`/root/vault-data-1.18.5-20261205.tar`) was of the Vault
+  whose key was lost; it was deleted on 2026-12-06.
 
 ## Then
 
