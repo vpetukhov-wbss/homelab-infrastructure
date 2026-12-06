@@ -249,7 +249,21 @@ ansible edge -b -m script -a "../scripts/vault/restore-drill-prepare.sh --check"
 Step 1 also checks that the throwaway key no longer opens the restored Vault. The same
 sequence (restore, the own key refused, the original key accepted, the cluster ID kept)
 passed on throwaway Vaults on 2026-12-06. Step 1 then ran against the archive of
-2026-12-06 10:47 UTC; steps 2 and 3 wait for the owner.
+2026-12-06 10:47 UTC.
+
+**First run, 2026-12-06: not passed.** The drill Vault refused the owner's key four times,
+while the key typed in the same window a minute later unsealed the live Vault. The drill
+was removed at the owner's request. What was checked afterwards:
+
+- the same steps with a test key, on two throwaway Vaults with the drill's exact
+  configuration: the restored copy opened with the original key and kept its cluster ID;
+- the backup's AppRole, written at 10:04, still logs in to the live Vault, so the 10:47
+  snapshot came from the current Vault and not from an earlier one.
+
+So the key typed for the drill most likely differed from the one that opened the live
+Vault, for example one misread character on the paper copy. Before the next run, find out
+which copy each key came from (paper or Bitwarden) and compare the paper with Bitwarden.
+The first run also showed that `--check` removed a still-sealed drill; it now keeps it.
 
 ## Rollback
 
