@@ -71,7 +71,8 @@ node4 also runs the owner's own `wbss` stack (four containers and a PostgreSQL, 
 `~/wbss/deploy`, since 2026-12-04). It is not managed by this repository, holds node4's
 LAN ports 80 and 443, and comes out of node4's RAM budget above.
 
-**Progress.** Stage 1: Vault restarted on 2026-12-06, the drill waits for the owner's key.
+**Progress.** Stage 1: Vault restarted on 2026-12-06 and the browser fix proven; the
+paper-key drill did not pass on its first run and stays open (M7).
 Stage 2: node3 done on 2026-12-06; node2 waits for its USB stick to come out, node4 for
 the owner at home.
 
@@ -329,7 +330,8 @@ nothing administrative answers from the Internet.
   inspect`. The first archive with it passed the drill the same day.
 - [ ] Restore drill with the paper key: the snapshot restored into a throwaway Vault on
   node1 and unsealed by the owner ([runbook](runbooks/vault-init.md#restore-drill-with-the-paper-key)).
-  Prepared on 2026-12-06; the owner's unseal is next.
+  First run 2026-12-06 not passed: the drill refused the key that opened the live Vault
+  (most likely a mistyped character; the mechanism passed with a test key). Open.
 - [ ] Move the first consumers from ansible-vault to Vault.
 - [ ] One sudo password per server, kept in Vault (plan R8.7).
 
