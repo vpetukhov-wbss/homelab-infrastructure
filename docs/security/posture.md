@@ -81,7 +81,9 @@ range), and SFTP for the owner's laptop key. WireGuard pins each of those addres
 device key. Re-tested along the attacker's path the same day with
 `scripts/probe-services.py`, which speaks each protocol instead of only connecting:
 **0 of 15** answered over the LAN routes, **15 of 15** over `wg1` from each of the four
-machines. SFTP's host keys now live on node1 (`~/stacks/edge/sftp_hostkeys`, root only),
+machines, and 15 of 15 from the devices' range itself: `scripts/probe-as-device.sh` peers a
+throwaway key at `10.44.1.250` with every node for the minute of the probe, then removes it
+and checks that it is gone. SFTP's host keys now live on node1 (`~/stacks/edge/sftp_hostkeys`, root only),
 so a recreated container keeps its identity.
 
 The same unit installs `unreachable 10.44.0.0/24 metric 4000`. The overlay range also

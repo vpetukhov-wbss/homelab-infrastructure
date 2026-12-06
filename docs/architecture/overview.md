@@ -72,7 +72,8 @@ and the iPhone `.13` since 2026-12-05, the Mac `.12` not yet. ufw grants that ra
 Docker-published services never pass ufw's INPUT chain, and since 2026-12-06 they all admit
 it by the owner's decision: PostgreSQL's `pg_hba` lists `10.44.1.0/24`, SFTP accepts the
 owner's laptop key. Every service answers by its own protocol from all four nodes
-(`scripts/probe-services.py`, 15 of 15), and none along the LAN route. The owner's
+and from the devices' range (`scripts/probe-services.py` and `scripts/probe-as-device.sh`,
+15 of 15), and none along the LAN route. The owner's
 connection sheet: [`../connect.md`](../connect.md). The servers'
 range stays theirs.
 

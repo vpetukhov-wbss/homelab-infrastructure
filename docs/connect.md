@@ -57,15 +57,11 @@ Redis:       Sentinel 10.44.0.1:26379,10.44.0.2:26379,10.44.0.3:26379, master ho
 SFTP:        sftp -P 2022 homelab@10.44.0.1
 ~~~
 
-## Проверка от лаптопа
+## Проверка
 
-Скриптът проверява всяка услуга по нейния протокол, без пароли, и пише `OK` или `НЕ`.
-В PowerShell, с включен WireGuard:
-
-~~~powershell
-scp -P 2345 vpetukhov@10.44.0.4:probe-services.ps1 .
-powershell -ExecutionPolicy Bypass -File .\probe-services.ps1
-~~~
+Не е нужно ти да пускаш нищо. Claude проверява всяка услуга по нейния протокол от адрес
+в диапазона на твоите устройства (`scripts/probe-as-device.sh`), по същия WireGuard път
+като лаптопа ти. Последно: **2026-12-06, 15 от 15**.
 
 ## Още не са пуснати
 

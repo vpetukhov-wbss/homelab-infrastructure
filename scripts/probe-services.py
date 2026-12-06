@@ -15,8 +15,8 @@ answer as itself, without credentials:
 - HTTP(S): the status line. Vault's certificate is self-signed, so this probe does not
   verify it; it only checks that Vault answers.
 
-Prints one line per service and exits non-zero if any probe fails. The Windows twin for
-the owner's laptop is scripts/probe-services.ps1; keep the two lists the same.
+Prints one line per service and exits non-zero if any probe fails. To run it from the
+owner's devices' range instead of a node's, use scripts/probe-as-device.sh.
 """
 import socket
 import ssl

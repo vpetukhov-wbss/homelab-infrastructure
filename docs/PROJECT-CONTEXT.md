@@ -452,6 +452,13 @@ leaves the listener as it was, so the edge role now checks the running listener.
 restarted with the owner's go-ahead the same day; the probe (`openssl s_client -msg`, no
 `CertificateRequest`) then came back clean.
 
+### The `wg` tool reads keys only under /etc/wireguard
+
+On 2026-12-06 `wg set … private-key /run/…/key` failed as root with `fopen: Permission
+denied`, while `cat` read the same file. Ubuntu ships an AppArmor profile for `wg` that
+allows keys under `/etc/wireguard` only; the kernel log names it (`apparmor="DENIED" …
+profile="wg"`). Keep keys there rather than loosening the profile.
+
 ### A config that disagrees with the running daemon waits for the next restart
 
 On 2026-11-21 `host_hardening` wrote `"storage-driver": "overlay2"` into node2's and

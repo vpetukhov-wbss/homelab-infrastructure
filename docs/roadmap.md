@@ -74,9 +74,10 @@ LAN ports 80 and 443, and comes out of node4's RAM budget above.
 **Progress.** Stage 1: Vault restarted on 2026-12-06 and the browser fix proven; the
 paper-key drill did not pass on its first run and stays open (M7).
 Stage 2: node3 done on 2026-12-06; node2 waits for its USB stick to come out, node4 for
-the owner at home. Stage 3: done on the servers' side on 2026-12-06 (PostgreSQL admits the
-devices' range, SFTP the owner's laptop key with stable host keys; 15 of 15 services answer
-from every node, 0 of 15 along the LAN route); the run from the owner's laptop is next.
+the owner at home. Stage 3: done on 2026-12-06. PostgreSQL admits the devices' range, SFTP the
+owner's laptop key with stable host keys. 15 of 15 services answer from every node and from
+the devices' range itself (`scripts/probe-as-device.sh`), 0 of 15 along the LAN route. The
+owner's laptop, iPhone and all four nodes had fresh handshakes at the time.
 The connection sheet: [connect.md](connect.md).
 
 ## Done
