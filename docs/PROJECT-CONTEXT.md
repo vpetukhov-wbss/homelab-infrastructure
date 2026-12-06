@@ -430,6 +430,16 @@ The owner could not open a tmux window either: from an SSH client on another lap
 `Ctrl-b c` did nothing. Claude opened it with `tmux new-window`, which switches the
 attached client to it.
 
+### A server that asks for a client certificate can lock out a browser
+
+On 2026-12-06 the Vault UI failed on the owner's Windows laptop with "This site can't
+provide a secure connection", while `curl` from node4 worked. Vault asks every client
+for a certificate by default. The browser offered one from the Windows store, Go
+refused to parse it (`x509: negative serial number`) and dropped the handshake. Vault's
+own log named it (`docker logs vault | grep 'TLS handshake error'`), with the client's
+overlay address. `tls_disable_client_certs` ends it, but only after a restart: a SIGHUP
+leaves the listener as it was, so the edge role now checks the running listener.
+
 ### A config that disagrees with the running daemon waits for the next restart
 
 On 2026-11-21 `host_hardening` wrote `"storage-driver": "overlay2"` into node2's and
