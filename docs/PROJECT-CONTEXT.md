@@ -413,6 +413,23 @@ the owner's habit is to paste the whole terminal as the "done" signal. Vault was
 empty, so it was reset and initialised again. For any step that prints a secret: write
 it down, run `clear`, and reply with "done" only.
 
+Inside tmux, `clear` is not enough: with `scroll-on-clear` (on by default in 3.6) the
+cleared screen goes into the pane's history. Run `tmux clear-history` as well, or close
+the window.
+
+### A secret shown once is lost unless someone checks the copy
+
+The second init's key never reached paper. Two weeks later, when Vault had to be
+unsealed, nobody had it. Nothing was lost only because Vault was still empty, so it was
+reset on 2026-12-05. `scripts/vault-init.sh` now asks for the key back from paper before
+it goes on, and names the group that differs. It never shows the root token: the token is
+used and revoked in the same run. Any future "write this down" step needs the same
+read-back.
+
+The owner could not open a tmux window either: from an SSH client on another laptop,
+`Ctrl-b c` did nothing. Claude opened it with `tmux new-window`, which switches the
+attached client to it.
+
 ### A config that disagrees with the running daemon waits for the next restart
 
 On 2026-11-21 `host_hardening` wrote `"storage-driver": "overlay2"` into node2's and
@@ -620,6 +637,23 @@ itself is the evidence.
 
 ---
 
+### 2026-12-05: node1 restarted again, the first time with an alert
+
+At 23:35:51 UTC node1's journal stops on routine ufw lines, and the next boot starts at
+23:37:23. node2, node3 and node4 kept running. This time the owner's phone got "node1-gateway
+booted" at 23:40, from `homelab-check`. Netconsole caught nothing before the stop: node3's
+journal has node1's first kernel line only at 23:38, after the boot. The watchdog's
+`bootstatus` is 0 again. A hang that prints nothing, or a power cut at node1's plug, still
+both fit. That makes six silent stops on node1 (2026-11-05, 11-14, 11-15, 11-26, 11-30,
+12-05). memtest86+ and the power supply (plan R2.6) are still open.
+
+Vault was empty and not yet initialised again (reset that afternoon), so the restart cost
+nothing. An uninitialised Vault also reports itself sealed, so the "Vault is sealed"
+alert the owner saw dates from before the init. Its "recovered" came at 10:05 on
+2026-12-06, a minute after the owner's init had unsealed Vault.
+
+---
+
 ## 9. Current state
 
 ### Deployed and verified (against the running systems; last on 2026-11-29)
@@ -632,10 +666,12 @@ itself is the evidence.
 - Redis 7.4.12 master (node3) + replica (node2); roles persisted on disk; three
   Sentinels with authentication, quorum OK, state persisted (`myid`, peers, epoch 7).
 - Edge: Caddy proxying to Gitea and the app host, with security headers.
-- Vault 2.2.2 (1.18.5 until 2026-12-05) initialised (one unseal key, on paper with the owner), on the overlay only
-  (`10.44.0.1:8200`, LAN-route test blocked). Holds no secrets yet; re-seals on restart,
-  and has been sealed since node1's restart on 2026-11-26. Its TLS key is readable only by
-  its owner and the group Vault runs in (2026-11-29).
+- Vault 2.2.2 (1.18.5 until 2026-12-05), initialised again on 2026-12-06 (one unseal key,
+  on paper and in Bitwarden with the owner; the paper copy unsealed it). The owner's login
+  `vpetukhov` and the AppRole `backup` exist; the root token is revoked. On the overlay
+  only (`10.44.0.1:8200`; the LAN-route test from node4 is blocked for 8200 and 8201).
+  Holds no secrets yet; re-seals on restart. Its TLS key is readable only by its owner and
+  the group Vault runs in (2026-11-29).
 - RabbitMQ 3.13.7. nginx app host + SQLite on node3.
 - Gitea 1.22.6 + act_runner 0.6.1: runner declared to Gitea, stable (0 restarts), jobs
   without the Docker socket and resource-capped. No job has been run as a test yet.
@@ -711,7 +747,7 @@ itself is the evidence.
 | Item | Why it is not done |
 |---|---|
 | **Audit findings** | The open ones are in [`audit-remediation-plan.md`](audit-remediation-plan.md). |
-| **Vault** | Sealed since 2026-11-26: the owner unseals it. Then: admin policy + identity, revoke the root token, raft snapshot in the backup, first consumers (roadmap M7). |
+| **Vault** | Set up and unsealed since 2026-12-06. Still to do: the raft snapshot in the nightly backup and its restore drill, then the first consumers (roadmap M7). |
 | **node3 reboot (kernel -181 → -204, libc)** | Needs a controlled Redis failover first; failovers need the user's go-ahead. Runbook ready. |
 | **node2 reboot (kernel -149 → -151, since 11-25)** | The Windows USB stick comes out first. Its address is static now, so the reboot also proves that it persists. |
 | **100 Mb/s links, BIOS power-on-after-AC-loss** | Physical/BIOS. |

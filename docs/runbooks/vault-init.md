@@ -28,16 +28,71 @@ people. With a single owner they only multiply what must be kept safe, so this l
 uses one key, written down twice and kept in two places. With several operators, use
 the defaults instead (`-key-shares=5 -key-threshold=3`, then unseal with three keys).
 
+The key is produced exactly once. On 2026-11-21 the owner ran `vault operator init` by
+hand, and the key never reached paper: by 2026-12-05 nobody had it. Vault was still empty,
+so it was reset (below) and initialised again with a script that does not let the
+owner continue until the key is written down correctly. The owner ran it on 2026-12-06:
+the read-back passed and the setup finished with the root token revoked. After Vault was
+published on the overlay, which re-sealed it, the paper key unsealed it.
+
+From node4, in a tmux window of its own (Ctrl-b c), never the one that runs Claude Code:
+
 ~~~bash
-docker exec -it vault vault operator init -key-shares=1 -key-threshold=1 \
-  -address=https://127.0.0.1:8200 -ca-cert=/vault/tls/vault.crt
+bash ~/Projects/homelab-infrastructure/scripts/vault-init.sh
 ~~~
 
-The output contains **the unseal key and the initial root token**. Do not copy it
-anywhere — not into a chat with an assistant either: write it down, then run `clear`. Store both offline
-right now, in a password manager *and* on paper. Never put them in the repository, a
-chat, a ticket, or a file on node1. Losing the unseal key means losing everything Vault
-will ever hold.
+`scripts/vault-init.sh` stops unless Vault answers and is not initialised yet, so anyone
+else's init is noticed. Then it:
+1. initialises with one key, and shows only the key, in 11 groups of four, until the
+   owner has it on paper and in the password manager;
+2. clears it from the screen and from the tmux history (tmux keeps a cleared screen
+   there, `scroll-on-clear`);
+3. asks for it back from paper at a hidden prompt, and names the first group that
+   differs, so a bad copy shows now and not at the next restart;
+4. unseals with it through `sys/unseal` on standard input. `vault operator unseal` reads
+   only from a terminal, and an argument would show in node1's process list;
+5. runs `scripts/vault-bootstrap.sh` with the root token in its environment, and retries
+   it on a typo in the new password. The bootstrap revokes the token, so it is never
+   shown and nobody has to keep it.
+
+Never put the key in the repository, a chat, a ticket or a file on a node. Losing it means
+losing everything Vault holds.
+
+If `Ctrl-b c` does not reach tmux (some SSH clients take `Ctrl-b`), Claude opens the
+window for the owner with `tmux new-window -n vault-init '<command>'`. The client switches
+to it, and the window closes when the command ends. Claude never reads that window.
+
+Tested before the owner ran it: 14 checks against a throwaway Vault 2.2.2 on node1, with
+no network, run inside a separate tmux server the way the owner runs it. They covered:
+- the key shown in 11 groups, and absent from the tmux history after Enter and after
+  `show`;
+- the root token never on screen;
+- a wrong character in group 5 reported as group 5;
+- the right key accepted with its spaces, and Vault unsealed;
+- differing passwords offering a retry;
+- the full setup: checks, revocation and the AppRole saved in ansible-vault;
+- a second run refusing, because Vault is already initialised.
+
+### Reset an empty Vault (as on 2026-12-05)
+
+Only while Vault holds nothing. The owner's go-ahead is needed, in their own words.
+
+~~~bash
+# on node1: stop it and keep the old data, in case the old key turns up
+cd ~/stacks/edge && docker compose stop vault
+mv vault-data vault-data.lost-key-$(date +%Y%m%d)
+# on node4: a fresh data dir, Vault back on loopback until init
+cd ~/Projects/homelab-infrastructure/ansible
+~/homelab/.venv/bin/ansible-playbook playbooks/edge.yml -e vault_publish_ip=127.0.0.1
+# Expect on node1: Initialized false; ss -tln shows 127.0.0.1:8200 only;
+# from node4, https://10.44.0.1:8200 does not answer
+~~~
+
+After the owner's init, run `playbooks/edge.yml` without the override, which publishes
+Vault on the overlay again. That recreates the container, so Vault seals, and the owner
+unseals it once more with `scripts/vault-unseal.sh`, which tests the paper copy against
+Vault itself. The old data directory is owned by uid 100: remove it with `sudo rm -rf`
+once it is clear that the old key is gone for good.
 
 ## Unseal
 
@@ -78,16 +133,22 @@ Vault **re-seals on every restart**, including node1 reboots: after each, unseal
 
 ## Then
 
-1. Publish it to the overlay: in the inventory set `vault_publish_ip: "{{ wg_overlay_ip }}"`
-   for `node1-gateway`, run `playbooks/edge.yml`, and confirm with
-   `ss -tln | grep 8200` → `10.44.0.1:8200`.
-2. Set it up for use: the next section.
+1. Publish it to the overlay: `vault_publish_ip: "{{ wg_overlay_ip }}"` for
+   `node1-gateway` (already in `inventory/host_vars`), run `playbooks/edge.yml`, and
+   confirm with `ss -tln | grep 8200` → `10.44.0.1:8200`. The recreated container is
+   sealed: the owner unseals it. Then test the attacker's path from node4 (as root): with
+   `ip route add 10.44.0.1/32 via 192.168.0.101`, ports 8200 and 8201 must not answer;
+   delete the route afterwards. Done 2026-12-06: both blocked.
+2. The set-up is already done by `vault-init.sh` (next section).
 3. Add a raft snapshot to the backup job (`vault operator raft snapshot save`), with the
    AppRole that the setup creates.
 
 ## Set up for use (once, after the first unseal)
 
-**Who:** the owner, in a tmux window of their own on node4, with the root token from paper.
+`vault-init.sh` runs this step itself, with the root token it has just received. Run it
+alone only to repeat it, for example after a rebuild of node1. **Who:** the owner, in a
+tmux window of their own on node4, with a root token made with the paper key (Break
+glass, below).
 
 ~~~bash
 bash ~/Projects/homelab-infrastructure/scripts/vault-bootstrap.sh

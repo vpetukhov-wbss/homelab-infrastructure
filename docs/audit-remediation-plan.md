@@ -408,7 +408,8 @@ Each of these restarts a service. Each gets its own go-ahead and a fresh backup 
   `vault status` is the health check (sealed counts as answering; the alert covers the
   seal); `IPC_LOCK` is gone because `disable_mlock` is set. The upgrade changes the data
   store one way, so the data directory was copied first, to
-  `/root/vault-data-1.18.5-20261205.tar` on node1. The owner's unseal is still to come.
+  `/root/vault-data-1.18.5-20261205.tar` on node1. That Vault's key was lost, so it was
+  reset and initialised again on 2026-12-06; the owner unsealed it the same day.
 - [ ] R6.4 nginx 1.27 is a closed line. Move the pin to the current stable line.
 - [ ] R6.5 Docker Engine runs four versions (29.4.2 to 29.10.0) and nothing updates it.
   Run the `docker` role on all four with one pinned version. First repair the apt
@@ -500,8 +501,6 @@ least now.
 
 From anywhere:
 
-- unseal Vault in your own terminal ([`vault-init.md`](runbooks/vault-init.md)). It has
-  been sealed since 2026-11-26, and this also proves the paper key;
 - the decisions below;
 - keep two copies of the new bundle off node4 (R0.3);
 - for R3.4: put the backup role's password into ansible-vault;

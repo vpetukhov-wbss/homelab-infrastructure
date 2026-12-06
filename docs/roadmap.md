@@ -272,11 +272,13 @@ nothing administrative answers from the Internet.
 
 ## M7 — Secrets in Vault
 
-- [x] The owner ran `vault operator init` on 2026-11-21 with one key share, and keeps the
-  key and the root token on paper ([runbook](runbooks/vault-init.md)). The first init's
-  output was pasted into a chat, so the empty Vault was reset and initialised again.
-- [x] Vault published on the overlay (`10.44.0.1:8200`). Reachable from node2 and
-  node3; the LAN-route test is blocked.
+- [x] Initialised with one key share ([runbook](runbooks/vault-init.md)). The first init
+  (2026-11-21) was pasted into a chat; the second's key never reached paper. Both times
+  Vault was empty, so it was reset. The third, on 2026-12-06, ran through
+  `scripts/vault-init.sh`, which checks the owner's paper copy before going on; the
+  owner's later unseal with it proved the copy against Vault itself.
+- [x] Vault published on the overlay (`10.44.0.1:8200`). Reachable from node4; the
+  LAN-route test from node4 is blocked for 8200 and 8201 (2026-12-06).
 - [x] Upgrade Vault while it is empty (plan R6.3): 2.2.2 since 2026-12-05, pinned by digest,
   with a health check, running as its unprivileged user without `IPC_LOCK`. The restart
   re-sealed it; the owner unseals it with `scripts/vault-unseal.sh`.
@@ -284,9 +286,10 @@ nothing administrative answers from the Internet.
   2026-12-05: the paper unseal key alone is enough (`enable_unauthenticated_access =
   ["generate-root"]`, applied by reload, not a restart); `rekey` still needs a token. Vault's
   config is a directory mount since that day, so such changes no longer re-seal it.
-- [ ] An admin policy and identity, then revoke the initial root token. The script is ready
-  and tested on throwaway Vaults (`scripts/vault-bootstrap.sh`); the owner runs it once
-  Vault is unsealed.
+- [x] An admin policy and identity, then revoke the initial root token. Done 2026-12-06
+  by `vault-init.sh` through `scripts/vault-bootstrap.sh`: the owner's login `vpetukhov`
+  (policy `admin`), the AppRole `backup` (snapshot only, credentials in ansible-vault),
+  and the root token revoked, which the script checked. The root token was never shown.
 - [ ] Back up Vault (Raft snapshot) and test the restore.
 - [ ] Move the first consumers from ansible-vault to Vault.
 - [ ] One sudo password per server, kept in Vault (plan R8.7).

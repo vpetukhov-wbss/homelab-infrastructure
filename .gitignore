@@ -10,6 +10,7 @@ inventory/local.yml
 ansible/inventory/local*
 **/vault.yml
 **/db_secrets.yml
+**/vault_approle.yml
 **/*.vault
 *vault-pass*
 .homelab_vault_pass

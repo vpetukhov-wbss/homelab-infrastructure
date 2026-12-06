@@ -7,36 +7,33 @@
 #   snapshot, and that generate-root answers without a token (the paper key's way in);
 # - stores the AppRole's credentials in ansible-vault, then revokes the root token.
 #
-# Run it on node4 in a tmux window of its own (Ctrl-b c), never in Claude Code's. It asks
-# for the root token from paper and a new password, at hidden prompts, and prints nothing
-# secret. A re-run needs a root token made with the paper key (docs/runbooks/vault-init.md).
+# scripts/vault-init.sh runs it right after init and hands it the root token, which is
+# never shown. Run alone, on node4 in a tmux window of its own (Ctrl-b c), never in Claude
+# Code's, it asks for a root token made with the paper key (docs/runbooks/vault-init.md,
+# "Break glass"). It asks for a new password at hidden prompts and prints nothing secret.
 #   bash scripts/vault-bootstrap.sh
 set -Eeuo pipefail
-case ${1:-} in -h | --help) sed -n '2,13p' "$0"; exit 0 ;; esac
+case ${1:-} in -h | --help) sed -n '2,14p' "$0"; exit 0 ;; esac
+
+# Handed over by vault-init.sh; taken out of the environment before any other program
+# starts, so that ssh and ansible-vault never inherit it.
+token=${HL_VAULT_ROOT_TOKEN:-}
+unset HL_VAULT_ROOT_TOKEN
 
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(dirname "$here")
-# The defaults are node1's Vault; the overrides exist for a test against a throwaway one.
-container=${HL_VAULT_CONTAINER:-vault}
-addr=${HL_VAULT_ADDR:-https://127.0.0.1:8200}
-cacert=${HL_VAULT_CACERT-/vault/tls/vault.crt}
+# shellcheck source=SCRIPTDIR/vault/common.sh
+. "$here/vault/common.sh"
 vars=${HL_VAULT_APPROLE_VARS:-$repo/inventory/group_vars/homelab/vault_approle.yml}
 vault_pass=${ANSIBLE_VAULT_PASSWORD_FILE:-$HOME/.homelab_vault_pass}
 ansible_vault=${HL_ANSIBLE_VAULT:-$HOME/homelab/.venv/bin/ansible-vault}
 
-fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 for f in "$here/vault/admin.hcl" "$here/vault/backup-snapshot.hcl" \
   "$here/vault/bootstrap-in-container.sh" "$vault_pass" "$ansible_vault"; do
   [ -r "$f" ] || fail "missing: $f"
 done
 [ -d "$(dirname "$vars")" ] || fail "missing directory: $(dirname "$vars")"
 
-env_args="-e VAULT_ADDR=$addr"
-[ -n "$cacert" ] && env_args="$env_args -e VAULT_CACERT=$cacert"
-node1() {
-  ssh -i "$HOME/.ssh/homelab-controller" -o HostKeyAlias=node1-gateway -o BatchMode=yes \
-    -p 2222 "$(id -un)@192.168.0.101" "$@"
-}
 # Secrets travel on standard input only, never on a command line: the first two lines are
 # read into T and P, and the rest is the program.
 in_vault() {
@@ -52,7 +49,9 @@ case $rc in
   *) fail "Vault on node1 does not answer (vault status exited $rc)." ;;
 esac
 
-read -rsp "Root token, from paper (hidden): " token || fail "no input"; echo
+if [ -z "$token" ]; then
+  read -rsp "Root token, made with the paper key (hidden): " token || fail "no input"; echo
+fi
 [ -n "$token" ] || fail "no token given"
 read -rsp "New Vault password for vpetukhov (hidden, 12 characters or more): " pw1 || fail "no input"; echo
 read -rsp "The same password again (hidden): " pw2 || fail "no input"; echo
