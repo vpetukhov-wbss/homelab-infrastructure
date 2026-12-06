@@ -1,0 +1,11 @@
+---
+# LocalStack: an AWS emulator for development, on node4 (the owner's decision of
+# 2026-12-06: the last free community release, pinned and frozen; the image is in
+# inventory/group_vars/all/images.yml). State lives in memory: a restart empties it, by
+# design, so there is nothing to back up.
+localstack_container: localstack
+localstack_stack_dir: /opt/homelab/localstack   # root-owned, like the other node4 stacks
+localstack_port: 4566
+# Idle it takes about 300 MB; each AWS service it starts adds to that.
+localstack_memory_limit: 1536m
+localstack_image: "localstack/localstack:4.14.0"   # overridden by the pin in images.yml

@@ -44,3 +44,5 @@
   ansible.builtin.import_playbook: backup.yml
 - name: Controller environment
   ansible.builtin.import_playbook: controller.yml
+- name: LocalStack on node4
+  ansible.builtin.import_playbook: localstack.yml

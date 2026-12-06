@@ -19,7 +19,7 @@ What each machine listens on, and from where it can be reached.
 | node1-gateway | 2222 SSH (LAN subnet only), 80 Caddy; 443 is published but nothing listens behind it; 51821/udp WireGuard (router: 51821) | 2022 SFTP, 8200 Vault, 26379 Sentinel, 5672 + 15672 RabbitMQ | — |
 | node2-data-replica | 22 SSH (LAN subnet only); 51821/udp WireGuard (router: 51822) | 5432 PostgreSQL, 6379 Redis, 26379 Sentinel | — |
 | node3-data | 22 SSH (LAN subnet only); 51821/udp WireGuard (router: 51823); 6666 + 6667/udp netconsole, each from one sender's address (node1, node2) | 5432 PostgreSQL, 6379 Redis, 26379 Sentinel, 8080 nginx, 3000 + 2223 Gitea | — |
-| node4 (laptop) | 2345 SSH from any source, including the router forward (the tracked exception), 51821/udp WireGuard (router: 51824) | — (no service published yet) | — |
+| node4 (laptop) | 2345 SSH from any source, including the router forward (the tracked exception), 51821/udp WireGuard (router: 51824) | 4566 LocalStack (since 2026-12-06; no authentication: WireGuard is its only gate) | — |
 
 node4 was reinstalled on 2026-11-22. Since 2026-11-24 it has `ufw` (default deny),
 Fail2Ban, the overlay guard with its unreachable route, and the same sshd hardening as
@@ -44,12 +44,18 @@ the building. The router cannot reserve DHCP addresses:
 the servers set their own, and its pool (.110–.254) holds none of them, so a forward
 cannot land on another machine.
 
+**LocalStack on node4** (2026-12-06) has no login of its own, so the overlay binding and
+the guard are all that stand in front of it. Tested the same day: from node1 along a LAN
+route to `10.44.0.4`, and on node4's LAN address, `:4566` timed out; over `wg1` it answered
+node1, node3 and the devices' range. No Docker socket is mounted: it would give LocalStack
+root on the controller, where every key of the homelab lives.
+
 **The owner's devices** (the Windows laptop and the iPhone since 2026-12-05; the Mac's key is
 in, its tunnel not yet) come in on `wg1` from their own range,
 `10.44.1.0/24`. On the hosts, ufw lets them reach SSH and nothing else. The
 Docker-published overlay ports bypass ufw, so a device reaches them as a server would,
-and only each service's login stops it. PostgreSQL refuses a device: `pg_hba` admits only
-`10.44.0.0/24`. A lost device must be removed at once
+and only each service's login stops it. Since 2026-12-06 that includes PostgreSQL, whose
+`pg_hba` admits `10.44.1.0/24` too (below). A lost device must be removed at once
 ([runbook](../runbooks/remote-access.md)). The Mac's and the iPhone's private keys were made
 on the Windows laptop and reached the devices through the owner's own e-mail; that e-mail
 and the laptop's `homelab-wg` folder are to be deleted once both devices work.

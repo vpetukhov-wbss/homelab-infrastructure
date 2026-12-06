@@ -111,9 +111,10 @@ reachable only over WireGuard.
 | SFTP mirror | node1 → node3 | lsyncd → rrsync | SSH over `wg1` | `/srv/homelab-sync/data/sftp-mirror` | — (it is a mirror) | — |
 | Health check + alerts | all four | — | outbound HTTPS to ntfy.sh only | `/var/lib/homelab-check` | — | [alerts](../runbooks/alerts.md) |
 | netconsole receiver | node3, from node1 and node2 | kernel netconsole | LAN `192.168.0.103:6666`/`:6667` UDP, each from its sender only | node3's journal (`journalctl -t netconsole-<host>`) | — | — |
+| LocalStack | node4 | 4.14.0 (community, digest-pinned, frozen) | overlay `:4566` | memory; a restart empties it | — (disposable by design) | redeploy: `localstack.yml` |
 | Backup job | node1 (+ copy on node3) | — | — | `~/backups` (21 complete), node3 30 days and always the newest 14 | monthly restore drill from node4 | [backup-restore](../runbooks/backup-restore.md) |
 
-Planned on node4 (not deployed): MongoDB 8, Vaultwarden, LocalStack, HomeLab Pulse —
+Planned on node4 (not deployed): MongoDB 8, Vaultwarden, HomeLab Pulse —
 see the [roadmap](../roadmap.md).
 
 ## Data resiliency
@@ -276,8 +277,8 @@ containers are configured without the Docker socket, and no job has run yet.
   consumers are roadmap M7.
 - **node4.** Reinstalled headless on 2026-11-22 (installer in `installer/`) and the
   controller again, with the firewall, overlay guard and Fail2Ban since 2026-11-24;
-  Docker, smartd and the watchdog since the same day (roadmap M3). Then it hosts MongoDB 8 (the only AVX machine), LocalStack, Vaultwarden
-  and monitoring (M5). On `wg1` since 2026-11-24.
+  Docker, smartd and the watchdog since the same day (roadmap M3). LocalStack since 2026-12-06; then MongoDB 8 (the only AVX
+  machine), Vaultwarden and monitoring (M5). On `wg1` since 2026-11-24.
 - **Remote access over WireGuard, the rest.** The Windows laptop and the iPhone are peers
   since 2026-12-05; the Mac is not yet. SSH to node4 through a router forward (port 2345)
   is still open, a tracked gap that closes once the owner agrees.

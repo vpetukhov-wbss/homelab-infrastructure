@@ -41,7 +41,7 @@ the password manager never shares a host with CI jobs.
 | Service | RAM |
 |---|---|
 | MongoDB (WiredTiger cache capped at 1 GB) | ~1.5 GB |
-| LocalStack | ~1 GB |
+| LocalStack (capped at 1.5 GB; 96 MB idle on 2026-12-06) | ~1 GB |
 | HomeLab Pulse receiver and dashboard (budget; idle with one agent it took 0.09 GB on 2026-11-24) | ~0.7 GB |
 | Vaultwarden | ~0.1 GB |
 | OS, Docker, Claude Code, Ansible | ~1.5 GB |
@@ -78,6 +78,8 @@ the owner at home. Stage 3: done on 2026-12-06. PostgreSQL admits the devices' r
 owner's laptop key with stable host keys. 15 of 15 services answer from every node and from
 the devices' range itself (`scripts/probe-as-device.sh`), 0 of 15 along the LAN route. The
 owner's laptop, iPhone and all four nodes had fresh handshakes at the time.
+Stage 4: done on 2026-12-06 (M5, LocalStack). That it comes back after a reboot is proven
+with node4's reboot in stage 2.
 The connection sheet: [connect.md](connect.md).
 
 ## Done
@@ -263,8 +265,12 @@ Each service goes through `/service-onboard`, which produces:
   No HA is claimed. WiredTiger cache capped; `mongodump` in the nightly backup. Order: the
   reboot, both passwords into the vault, `mongodb.yml`, `backup.yml`, then a drill step.
   With the backup password but no MongoDB, every nightly backup fails.
-- [ ] **LocalStack**: decided 2026-12-06: the last community image, pinned by digest and
-  frozen (no auth token, no updates). Its state is disposable and not backed up.
+- [x] **LocalStack**: decided 2026-12-06: the last community image, pinned by digest and
+  frozen (no auth token, no updates). Its state is disposable and not backed up. Deployed
+  the same day: 4.14.0 (2026-02-26; `community-archive` is a later dev build), overlay
+  `:4566`, no Docker socket (so no Lambda execution). S3 and SQS round trips from node1
+  and node3 (`scripts/localstack-smoke.py`), it answers the devices' range, and nothing
+  answers along the LAN route or on node4's LAN address.
 - [ ] **Monitoring**: HomeLab Pulse (decided 2026-11-24, instead of Prometheus and
   Grafana): the agent on all four machines, the receiver and dashboard on node4. It is
   written and tested, its Compose stack has run on node4 as a test, and it is deployed

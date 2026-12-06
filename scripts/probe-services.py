@@ -39,7 +39,10 @@ SERVICES = [
     ("Gitea web", "10.44.0.3", 3000, "http"),
     ("Gitea SSH", "10.44.0.3", 2223, "ssh"),
     ("App host", "10.44.0.3", 8080, "http"),
+    ("LocalStack", "10.44.0.4", 4566, "http"),
 ]
+# Health endpoints, where "/" says little or nothing.
+PATHS = {8200: "/v1/sys/health", 4566: "/_localstack/health"}
 TIMEOUT = 4
 
 
@@ -77,7 +80,7 @@ def probe(host, port, kind):
                 ctx.check_hostname = False
                 ctx.verify_mode = ssl.CERT_NONE  # self-signed; reachability only
                 sock = ctx.wrap_socket(sock, server_hostname=host)
-            path = "/v1/sys/health" if port == 8200 else "/"
+            path = PATHS.get(port, "/")
             sock.sendall(f"GET {path} HTTP/1.0\r\nHost: {host}\r\n\r\n".encode())
             line = recv(sock).split(b"\r\n", 1)[0].decode(errors="replace")
             return line.startswith("HTTP/"), line or "no answer"
