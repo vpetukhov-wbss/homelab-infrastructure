@@ -12,7 +12,10 @@
 
 ## Паролите
 
-Тук няма пароли. Чети ги **в твой терминал на node4**, не в чата:
+Тук няма пароли: repo-то е публично. Пазят се криптирани в ansible-vault на node4 и в
+recovery bundle-а. Запиши ги в Bitwarden. Ако ти трябват пак, кажи на Claude „покажи
+паролите“: той ти отваря прозорец, в който ги виждаш, и прозорецът се затваря с Enter.
+Сам ги виждаш в терминал на node4 така:
 
 ~~~bash
 cd ~/Projects/homelab-infrastructure/ansible
@@ -21,18 +24,19 @@ cd ~/Projects/homelab-infrastructure/ansible
 
 `ИМЕ` е името от колоната „Парола“ по-долу, например `vault_pg_password`.
 
-## Услугите
+## Работят сега
 
 | Услуга | Адрес | Потребител | Парола |
 |---|---|---|---|
 | PostgreSQL 16, основна (запис) | `10.44.0.2:5432`, база `homelab` | `postgres` | `vault_pg_password` |
 | PostgreSQL, резервна (само четене) | `10.44.0.3:5432` | `postgres` | `vault_pg_password` |
 | Redis 7 (през Sentinel) | Sentinel: `10.44.0.1`, `10.44.0.2`, `10.44.0.3`, порт `26379`; име `homelab-redis` | — | `vault_redis_password` (и за Sentinel) |
-| RabbitMQ | `10.44.0.1:5672`, vhost `/homelab` | `homelab` | `vault_rabbitmq_password` |
+| RabbitMQ | `10.44.0.1:5672`, vhost `/homelab` | `homelab` (администратор) | `vault_rabbitmq_password` |
 | RabbitMQ, уеб | `http://10.44.0.1:15672` | `homelab` | `vault_rabbitmq_password` |
 | SFTP | `10.44.0.1`, порт `2022`, папка `upload` | `homelab` | без парола: с ключа на лаптопа ти (`vpetu@Legion`) |
-| Vault | `https://10.44.0.1:8200/ui` | `vpetukhov` | твоята (не е на node4) |
-| Gitea | `http://10.44.0.1/git/`, SSH `10.44.0.3:2223` | акаунтът идва (точка 4 в [чеклиста](owner-checklist.md)) | — |
+| Vault | `https://10.44.0.1:8200/ui`, метод „Username“ | `vpetukhov` | твоята, от инициализацията на 2026-12-06 (не е записана на node4) |
+| Caddy (входът за сайтовете) | `http://10.44.0.1/` | — | няма вход: само препраща към приложенията |
+| Gitea | `http://10.44.0.1/git/`, SSH `10.44.0.3:2223` | още няма акаунт (етап 10) | — |
 | Хостинг за приложения | `http://10.44.0.1/` | — | — |
 
 **Redis:** свързвай се през Sentinel, не директно. Основният Redis се мести при авария
@@ -42,11 +46,25 @@ cd ~/Projects/homelab-infrastructure/ansible
 ([runbook](runbooks/postgres-promotion.md)). Записвай в основната.
 
 **Vault:** браузърът ще предупреди веднъж за сертификата (той е самоподписан):
-Advanced, после Continue.
+Advanced, после Continue. Ако си забравил паролата, Claude я сменя с ключа от хартията.
 
 **SFTP:** при първото свързване програмата пита дали вярваш на сървъра. Отпечатъкът
 трябва да е `SHA256:tLoIX665jE3r1rfZTeInmn82IzpJk3lD1fbNI1Y3AM4` (ED25519). Ако някога е
 друг, не продължавай и пиши на Claude.
+
+## Предстоят
+
+Адресите са планът. Тук се отбелязват като работещи, когато са пуснати и проверени.
+
+| Услуга | Етап | Адрес | Вход |
+|---|---|---|---|
+| LocalStack (AWS на node4) | 4 | `http://10.44.0.4:4566` | без парола; ключове `test` / `test`, регион `eu-central-1` |
+| Pulse (табло) | 6 | `https://pulse.homelab.<домейна>`, публично | таблото е само за четене |
+| Vaultwarden | 7 | `https://vaultwarden.homelab.<домейна>`, само през WireGuard | правиш си акаунт |
+| MongoDB | 8 | `10.44.0.4:27017` | нова парола в ansible-vault |
+| Gitea, твоят акаунт | 10 | както горе | правиш си акаунт |
+
+`<домейна>` е домейнът на фирмата. Имената работят след етап 5 (DNS в Cloudflare).
 
 ## Примери
 
@@ -62,7 +80,3 @@ SFTP:        sftp -P 2022 homelab@10.44.0.1
 Не е нужно ти да пускаш нищо. Claude проверява всяка услуга по нейния протокол от адрес
 в диапазона на твоите устройства (`scripts/probe-as-device.sh`), по същия WireGuard път
 като лаптопа ти. Последно: **2026-12-06, 15 от 15**.
-
-## Още не са пуснати
-
-MongoDB, LocalStack, Vaultwarden и Pulse (на node4): ще се появят тук, когато работят.
