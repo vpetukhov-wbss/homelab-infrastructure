@@ -1,6 +1,6 @@
 # Roadmap
 
-> Last updated **2026-11-29**. A box is ticked only when the result was verified on the
+> Last updated **2026-12-06**. A box is ticked only when the result was verified on the
 > running systems, not when the code exists. Evidence for the ticked items is in
 > [`PROJECT-CONTEXT.md` §9](PROJECT-CONTEXT.md#9-current-state).
 
@@ -46,6 +46,30 @@ the password manager never shares a host with CI jobs.
 | Vaultwarden | ~0.1 GB |
 | OS, Docker, Claude Code, Ansible | ~1.5 GB |
 | **Headroom** | **~2.5 GB** |
+
+## Order agreed with the owner (2026-12-06)
+
+The owner asked for the rest of the setup in stages, one at a time, each verified before
+the next. A stage that waits on the owner does not hold up a later one that does not.
+Their requirement for every service: reachable from their devices over WireGuard, and
+from every machine; nothing from the LAN or the Internet unless named public below.
+
+| # | Stage | Needs from the owner | Done when |
+|---|---|---|---|
+| 1 | Vault: restart for the browser fix (done 13:34 UTC), paper-key restore drill (M7) | the paper key, typed twice in their own window | the drill Vault shows the live cluster ID and is removed |
+| 2 | Kernel reboots: node3 (the Redis master moves to node2 first), node2, then node4 last | go-ahead given 2026-12-06 („рестартирай машините ти“); the Windows stick out of node2; at home for node4 | each node on its new kernel; replication, quorum, firewall, guard and WireGuard up after boot |
+| 3 | Every service from the owner's devices and between the machines (PostgreSQL's `pg_hba` admits only `10.44.0.0/24` today); a connection sheet in Bulgarian | runs one test script on the Windows laptop | every port answers from `10.44.1.11` and from each node; none along the LAN route |
+| 4 | LocalStack on node4: the last community image, pinned by digest and frozen, overlay only | — | an S3 and an SQS round trip from another node |
+| 5 | Domain: public names (Pulse, apps) by HTTP-01 on the home address, kept current by an updater; private names on overlay addresses, certificates by DNS-01 (M6) | the domain and its DNS host; an API token typed into ansible-vault in their own window; router TCP 80/443 to node1 | from mobile data: public names HTTPS-only, private names do not answer |
+| 6 | HomeLab Pulse: agents on all four, receiver on node4, dashboard public through Caddy (M5) | — | the dashboard loads from mobile data; disk, backup age, replication, quorum and SMART alerts reach the phone |
+| 7 | Vaultwarden on node4, on a private name with HTTPS (M5) | creates their account | login over WireGuard; backup and restore drill |
+| 8 | MongoDB 8 on node4, after its reboot (M5) | — | backup and restore drill |
+| 9 | Backups onto a USB stick in every machine (M8) | buys the sticks, plugs them in, types `/usb-backup` | each stick holds recent archives with bounded retention; a restore from one tested |
+| 10 | The rest of the audit plan: Gitea upgrade and the owner's account, CI off the databases, first secrets in Vault, one sudo password per server, port 2345 closed, an off-site copy, a full rebuild test | „да“ for the Gitea upgrade; WireGuard on the Mac | as in the [audit plan](audit-remediation-plan.md) |
+
+node4 also runs the owner's own `wbss` stack (four containers and a PostgreSQL, from
+`~/wbss/deploy`, since 2026-12-04). It is not managed by this repository, holds node4's
+LAN ports 80 and 443, and comes out of node4's RAM budget above.
 
 ## Done
 
@@ -229,7 +253,8 @@ Each service goes through `/service-onboard`, which produces:
   No HA is claimed. WiredTiger cache capped; `mongodump` in the nightly backup. Order: the
   reboot, both passwords into the vault, `mongodb.yml`, `backup.yml`, then a drill step.
   With the backup password but no MongoDB, every nightly backup fails.
-- [ ] **LocalStack**: licensing decision first (see below).
+- [ ] **LocalStack**: decided 2026-12-06: the last community image, pinned by digest and
+  frozen (no auth token, no updates). Its state is disposable and not backed up.
 - [ ] **Monitoring**: HomeLab Pulse (decided 2026-11-24, instead of Prometheus and
   Grafana): the agent on all four machines, the receiver and dashboard on node4. It is
   written and tested, its Compose stack has run on node4 as a test, and it is deployed
@@ -351,9 +376,9 @@ The audit added more, with recommendations, in
 | Decision | Options | Blocks |
 |---|---|---|
 | ~~A domain for TLS~~ | decided 2026-12-05: one of the owner's existing domains, with Let's Encrypt over HTTP-01. Still open: how a WireGuard-only service such as Vaultwarden gets its certificate | Vaultwarden |
-| LocalStack | free Hobby tier with an auth token (non-commercial use only); the last community image, pinned and frozen; or Moto, an open-source AWS mock | M5 LocalStack |
-| Off-site backups | where they go (a cloud bucket or a second location) and who holds the key | M8 |
-| Who sees the Pulse dashboard | WireGuard only, as the goal says (recommended until M6); or public behind Caddy with TLS, which its anonymous read endpoints are written for | M5 monitoring |
+| ~~LocalStack~~ | decided 2026-12-06: the last community image, pinned and frozen | — |
+| Off-site backups | where they go (a cloud bucket or a second location) and who holds the key. On 2026-12-06 the owner answered: onto a USB stick in every machine. Those stay in the house, so this stays open | M8 |
+| ~~Who sees the Pulse dashboard~~ | decided 2026-12-06: public behind Caddy with TLS (its anonymous read endpoints are written for it), so after M6 | — |
 
 ## Not doing
 

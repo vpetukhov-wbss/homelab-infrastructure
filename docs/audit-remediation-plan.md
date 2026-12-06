@@ -540,7 +540,7 @@ At home:
 | Sticks for the three servers | build and test one per server, or narrow the goal to node4 | open | R8.8 |
 | node4's secrets | disk encryption at the next reinstall; the vault password typed per session; accept and record | after M4 | R8.9 |
 | Addresses of the owner's devices | inside `10.44.0.0/24`, or their own range with rules per port | their own range (`10.44.1.0/24`, applied 2026-12-04) | M4 |
-| Still open from the roadmap | LocalStack; off-site backups and who holds the key; who sees Pulse. The domain was decided on 2026-12-05 | Pulse: WireGuard only | M5, M8 |
+| Still open from the roadmap | off-site backups and who holds the key: on 2026-12-06 the owner chose a USB stick in every machine, which stays in the house. Decided on 2026-12-06: LocalStack, the last community image, frozen; Pulse public behind TLS. The domain was decided on 2026-12-05 | an off-site copy as well | M5, M8 |
 
 ## What changes in the roadmap
 
