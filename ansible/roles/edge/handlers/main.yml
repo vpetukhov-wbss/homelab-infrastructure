@@ -14,3 +14,12 @@
   ansible.builtin.command:
     cmd: docker kill --signal=HUP vault
   changed_when: true
+
+# atmoz/sftp copies /home/<user>/.ssh/keys/* into authorized_keys only when it sets up its
+# users, once per container: a restart keeps the old list (seen 2026-12-06). A new key
+# takes effect only in a new container.
+- name: Recreate sftp
+  ansible.builtin.command:
+    cmd: docker compose -p edge up -d --force-recreate --no-deps sftp
+    chdir: "{{ stack_dir }}"
+  changed_when: true

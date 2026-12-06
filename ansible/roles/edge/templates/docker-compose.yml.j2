@@ -44,6 +44,8 @@ services:
     command: ["homelab::1001"]
     volumes:
       - {{ stack_dir }}/sftp_keys/homelab.pub:/home/homelab/.ssh/keys/homelab.pub:ro
+      - {{ stack_dir }}/sftp_hostkeys/ssh_host_ed25519_key:/etc/ssh/ssh_host_ed25519_key:ro
+      - {{ stack_dir }}/sftp_hostkeys/ssh_host_rsa_key:/etc/ssh/ssh_host_rsa_key:ro
       - {{ sftp_data_dir }}:/home/homelab/upload
     ports:
       - "{{ wg_overlay_ip }}:2022:22"

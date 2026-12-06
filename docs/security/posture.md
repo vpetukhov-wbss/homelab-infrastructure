@@ -75,6 +75,15 @@ any NAT, that drops every packet for `10.44.0.0/24` unless it arrived on `wg1`, 
 or a Docker bridge. Re-tested the same way afterwards: **14 of 14 blocked**, and
 PostgreSQL replication, Redis replication, Sentinel and Caddy's proxying all unaffected.
 
+On 2026-12-06 the owner's devices (`10.44.1.0/24`, over `wg1`) were admitted to every
+service: PostgreSQL's `pg_hba` on both servers (scram-sha-256, as for the servers'
+range), and SFTP for the owner's laptop key. WireGuard pins each of those addresses to one
+device key. Re-tested along the attacker's path the same day with
+`scripts/probe-services.py`, which speaks each protocol instead of only connecting:
+**0 of 15** answered over the LAN routes, **15 of 15** over `wg1` from each of the four
+machines. SFTP's host keys now live on node1 (`~/stacks/edge/sftp_hostkeys`, root only),
+so a recreated container keeps its identity.
+
 The same unit installs `unreachable 10.44.0.0/24 metric 4000`. The overlay range also
 exists inside the ISP's network (`10.44.0.1` answers from about six hops away), so
 without that route a node whose `wg1` is down would send overlay traffic — including

@@ -68,7 +68,12 @@ Each peer carries a single `/32` `AllowedIPs`. Every database, Vault and SFTP so
 binds to the overlay address only.
 
 The owner's devices use a range of their own, `10.44.1.0/24`: the Windows laptop `.11`
-and the iPhone `.13` since 2026-12-05, the Mac `.12` not yet. On every node ufw grants that range SSH alone. The servers'
+and the iPhone `.13` since 2026-12-05, the Mac `.12` not yet. ufw grants that range SSH on every node; the
+Docker-published services never pass ufw's INPUT chain, and since 2026-12-06 they all admit
+it by the owner's decision: PostgreSQL's `pg_hba` lists `10.44.1.0/24`, SFTP accepts the
+owner's laptop key. Every service answers by its own protocol from all four nodes
+(`scripts/probe-services.py`, 15 of 15), and none along the LAN route. The owner's
+connection sheet: [`../connect.md`](../connect.md). The servers'
 range stays theirs.
 
 node4 joined `wg1` as `10.44.0.4` on 2026-11-24; Ansible still reaches the fleet over the

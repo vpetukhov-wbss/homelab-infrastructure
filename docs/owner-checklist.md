@@ -89,6 +89,22 @@ sha256sum -c *.sha256        # на Mac: shasum -a 256 -c *.sha256
 В репото: Settings → Rules → Rulesets (или Branches), правило за `main`: забрани force
 push и триене. На node4 стои deploy ключ с право за запис.
 
+### 3б. Проба на услугите от лаптопа
+
+- [ ] Направено
+
+Всички услуги вече пускат твоите устройства през WireGuard. Адресите и откъде се четат
+паролите: [connect.md](connect.md). Пробата проверява всяка услуга, без пароли.
+
+1. Включи WireGuard на лаптопа.
+2. Отвори PowerShell и пусни двата реда (при първото свързване може да пита
+   `Are you sure you want to continue connecting`: напиши `yes`):
+   ~~~powershell
+   scp -P 2345 vpetukhov@10.44.0.4:probe-services.ps1 .
+   powershell -ExecutionPolicy Bypass -File .\probe-services.ps1
+   ~~~
+3. Накрая пише колко работят. Пиши на Claude „готово“ или кои са с `НЕ`.
+
 ### 4. Акаунт в Gitea
 
 - [ ] Направено

@@ -55,11 +55,48 @@
     path: "{{ stack_dir }}/vault-tls/vault.crt"
     mode: "0644"
 
-- name: Install SFTP authorized key (homelab-controller pubkey)
+# The controller's key, and the owner's devices' (owner_ssh_public_keys in the inventory):
+# the owner wanted every service usable from their devices over WireGuard (2026-12-06).
+- name: Install the SFTP authorized keys
   ansible.builtin.copy:
-    src: "{{ lookup('env', 'HOME') }}/.ssh/homelab-controller.pub"
+    content: |
+      {{ lookup('file', lookup('env', 'HOME') ~ '/.ssh/homelab-controller.pub') }}
+      {% for key in owner_ssh_public_keys | default([]) %}
+      {{ key }}
+      {% endfor %}
     dest: "{{ stack_dir }}/sftp_keys/homelab.pub"
     mode: "0644"
+  notify: Recreate sftp
+
+# atmoz/sftp makes new host keys in every new container, so each recreate would change the
+# server's identity and every client would warn about it. The keys live on the host
+# instead, readable by root only, and never leave node1.
+- name: Create the SFTP host key directory
+  ansible.builtin.file:
+    path: "{{ stack_dir }}/sftp_hostkeys"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  become: true
+  register: sftp_hostkey_dir
+
+- name: Generate the SFTP host keys once
+  community.crypto.openssh_keypair:
+    path: "{{ stack_dir }}/sftp_hostkeys/ssh_host_{{ item.type }}_key"
+    type: "{{ item.type }}"
+    size: "{{ item.size | default(omit) }}"
+    comment: sftp-node1
+    owner: root
+    group: root
+    mode: "0600"
+    regenerate: never
+  loop:
+    - {type: ed25519}
+    - {type: rsa, size: 3072}
+  become: true
+  # In check mode the directory above is not made yet.
+  when: not (ansible_check_mode and sftp_hostkey_dir.changed)
 
 # Templated separately from the others so a Caddyfile change can trigger the restart
 # that is the only way to apply it — see handlers/main.yml.
