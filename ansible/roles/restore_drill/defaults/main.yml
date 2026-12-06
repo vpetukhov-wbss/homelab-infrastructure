@@ -10,3 +10,5 @@ restore_drill_mount_size: 1g
 restore_drill_gitea_uid: "1000"
 restore_drill_sftp_uid: "1001"
 restore_drill_wg_peer: "{{ hostvars['node1-gateway'].wg_overlay_ip }}"
+# The Vault step runs once the backup takes snapshots (backup_vault_enabled).
+restore_drill_vault: "{{ vault_backup_secret_id is defined }}"

@@ -290,7 +290,12 @@ nothing administrative answers from the Internet.
   by `vault-init.sh` through `scripts/vault-bootstrap.sh`: the owner's login `vpetukhov`
   (policy `admin`), the AppRole `backup` (snapshot only, credentials in ansible-vault),
   and the root token revoked, which the script checked. The root token was never shown.
-- [ ] Back up Vault (Raft snapshot) and test the restore.
+- [x] Back up Vault: a Raft snapshot (`vault.snap`) in the nightly archive since
+  2026-12-06, taken by the AppRole `backup`; the monthly drill checks it with `raft snapshot
+  inspect`. The first archive with it passed the drill the same day.
+- [ ] Restore drill with the paper key: the snapshot restored into a throwaway Vault on
+  node1 and unsealed by the owner ([runbook](runbooks/vault-init.md#restore-drill-with-the-paper-key)).
+  Prepared on 2026-12-06; the owner's unseal is next.
 - [ ] Move the first consumers from ansible-vault to Vault.
 - [ ] One sudo password per server, kept in Vault (plan R8.7).
 

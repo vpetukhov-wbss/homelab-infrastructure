@@ -747,7 +747,7 @@ alert the owner saw dates from before the init. Its "recovered" came at 10:05 on
 | Item | Why it is not done |
 |---|---|
 | **Audit findings** | The open ones are in [`audit-remediation-plan.md`](audit-remediation-plan.md). |
-| **Vault** | Set up and unsealed since 2026-12-06. Still to do: the raft snapshot in the nightly backup and its restore drill, then the first consumers (roadmap M7). |
+| **Vault** | Set up and unsealed since 2026-12-06; its Raft snapshot is in the nightly backup and passes the monthly drill. Still to do: the restore drill with the paper key (the owner's unseal), then the first consumers (roadmap M7). |
 | **node3 reboot (kernel -181 → -204, libc)** | Needs a controlled Redis failover first; failovers need the user's go-ahead. Runbook ready. |
 | **node2 reboot (kernel -149 → -151, since 11-25)** | The Windows USB stick comes out first. Its address is static now, so the reboot also proves that it persists. |
 | **100 Mb/s links, BIOS power-on-after-AC-loss** | Physical/BIOS. |

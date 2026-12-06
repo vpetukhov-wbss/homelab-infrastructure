@@ -6,8 +6,12 @@
 # Claude Code. It asks for the unseal key at a hidden prompt; the status it prints
 # afterwards should say "Sealed  false". It prints nothing secret.
 #   sh scripts/vault-unseal.sh
+# For the restore drill, name the throwaway container (docs/runbooks/vault-init.md):
+#   sh scripts/vault-unseal.sh vault-drill
 set -eu
-case ${1:-} in -h | --help) sed -n '2,8p' "$0"; exit 0 ;; esac
+case ${1:-} in -h | --help) sed -n '2,10p' "$0"; exit 0 ;; esac
+container=${1:-vault}
+case $container in vault | vault-drill) ;; *) echo "ERROR: unknown container: $container" >&2; exit 1 ;; esac
 tls="-address=https://127.0.0.1:8200 -ca-cert=/vault/tls/vault.crt"
 ssh -t -i "$HOME/.ssh/homelab-controller" -o HostKeyAlias=node1-gateway -p 2222 \
-  "$(id -un)@192.168.0.101" "docker exec -it vault vault operator unseal $tls"
+  "$(id -un)@192.168.0.101" "docker exec -it $container vault operator unseal $tls"

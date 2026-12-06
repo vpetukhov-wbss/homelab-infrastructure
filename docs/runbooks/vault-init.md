@@ -142,8 +142,8 @@ Vault **re-seals on every restart**, including node1 reboots: after each, unseal
    `ip route add 10.44.0.1/32 via 192.168.0.101`, ports 8200 and 8201 must not answer;
    delete the route afterwards. Done 2026-12-06: both blocked.
 2. The set-up is already done by `vault-init.sh` (next section).
-3. Add a raft snapshot to the backup job (`vault operator raft snapshot save`), with the
-   AppRole that the setup creates.
+3. The raft snapshot is in the nightly backup since 2026-12-06 (`vault.snap`, taken with
+   the AppRole that the setup creates; [backup-restore.md](backup-restore.md)).
 
 ## Set up for use (once, after the first unseal)
 
@@ -200,11 +200,44 @@ on a throwaway Vault, with no token present.
 unsealed, even a freshly initialised one, replaces all of its data. That Vault seals
 itself, and it then unseals with the **original** paper key, not its own. The owner's
 login and the secrets from the snapshot work again. Tested on 2026-12-05 on throwaway
-Vaults: a secret written before the snapshot read back after the restore. The nightly job
-does not take snapshots yet (step 3 above).
+Vaults: a secret written before the snapshot read back after the restore.
+
+The nightly archive holds `vault.snap` (since 2026-12-06). On node1, as root:
+
+~~~bash
+openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass file:/etc/homelab/backup.pass \
+  -in /home/vpetukhov/backups/<archive> | tar -xzOf - ./vault.snap > /root/vault.snap
+~~~
+
+Into a rebuilt node1: start an empty Vault, initialise it with a throwaway key, unseal it,
+then `docker cp /root/vault.snap vault:/tmp/` and, with the throwaway root token,
+`vault operator raft snapshot restore -force /tmp/vault.snap`. Vault seals; the owner
+unseals it with the paper key. Delete both copies of the snapshot afterwards. Keep the
+node ID (`node1`) and `cluster_addr` of the old node, so that the restored Raft
+configuration names this node as its only voter.
+
+### Restore drill with the paper key
+
+The monthly drill checks the snapshot only as far as it can without the key
+(`raft snapshot inspect`). The whole way back, with the owner:
+
+~~~bash
+# 1. Claude, from ansible/ on node4: a throwaway Vault `vault-drill` on node1, without a
+#    network and with its data in RAM, holding the newest archive's snapshot, sealed
+ansible edge -b -m script -a ../scripts/vault/restore-drill-prepare.sh
+# 2. The owner, in a tmux window of their own on node4: the paper key, at a hidden prompt
+sh ~/Projects/homelab-infrastructure/scripts/vault-unseal.sh vault-drill
+# 3. Claude: the drill Vault's cluster ID must be the live one's; then it is removed
+ansible edge -b -m script -a "../scripts/vault/restore-drill-prepare.sh --check"
+~~~
+
+Step 1 also checks that the throwaway key no longer opens the restored Vault. The same
+sequence (restore, the own key refused, the original key accepted, the cluster ID kept)
+passed on throwaway Vaults on 2026-12-06. Step 1 then ran against the archive of
+2026-12-06 10:47 UTC; steps 2 and 3 wait for the owner.
 
 ## Rollback
 
 Before any secret is stored, a bad init is undone by stopping the container, removing
 `vault-data` and initialising again. After secrets are stored there is no rollback —
-only the raft snapshot in the backups.
+only the raft snapshot in the backups (above).

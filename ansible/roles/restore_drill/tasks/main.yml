@@ -59,7 +59,9 @@
 
 - name: Pull the images, so that the timings below are only the restore
   ansible.builtin.command: docker pull -q {{ item }}
-  loop: ["{{ image_postgres }}", "{{ image_redis }}", "{{ rabbitmq_image }}", "{{ gitea_image }}"]
+  loop: >-
+    {{ [image_postgres, image_redis, rabbitmq_image, gitea_image]
+       + ([image_vault] if restore_drill_vault | bool else []) }}
   register: restore_drill_pull
   changed_when: false
 
