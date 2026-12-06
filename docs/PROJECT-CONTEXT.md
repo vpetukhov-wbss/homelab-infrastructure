@@ -438,7 +438,9 @@ for a certificate by default. The browser offered one from the Windows store, Go
 refused to parse it (`x509: negative serial number`) and dropped the handshake. Vault's
 own log named it (`docker logs vault | grep 'TLS handshake error'`), with the client's
 overlay address. `tls_disable_client_certs` ends it, but only after a restart: a SIGHUP
-leaves the listener as it was, so the edge role now checks the running listener.
+leaves the listener as it was, so the edge role now checks the running listener. Vault was
+restarted with the owner's go-ahead the same day; the probe (`openssl s_client -msg`, no
+`CertificateRequest`) then came back clean.
 
 ### A config that disagrees with the running daemon waits for the next restart
 
