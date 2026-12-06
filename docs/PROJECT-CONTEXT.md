@@ -677,6 +677,8 @@ alert the owner saw dates from before the init. Its "recovered" came at 10:05 on
   20 GB (`wal_status = reserved`), standby has its own `pg_hba`.
 - Redis 7.4.12 master (node3) + replica (node2); roles persisted on disk; three
   Sentinels with authentication, quorum OK, state persisted (`myid`, peers, epoch 7).
+  Since 2026-12-06 the master is node2: a controlled failover before node3's reboot
+  (epoch 8).
 - Edge: Caddy proxying to Gitea and the app host, with security headers.
 - Vault 2.2.2 (1.18.5 until 2026-12-05), initialised again on 2026-12-06 (one unseal key,
   on paper and in Bitwarden with the owner; the paper copy unsealed it). The owner's login

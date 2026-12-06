@@ -71,6 +71,10 @@ node4 also runs the owner's own `wbss` stack (four containers and a PostgreSQL, 
 `~/wbss/deploy`, since 2026-12-04). It is not managed by this repository, holds node4's
 LAN ports 80 and 443, and comes out of node4's RAM budget above.
 
+**Progress.** Stage 1: Vault restarted on 2026-12-06, the drill waits for the owner's key.
+Stage 2: node3 done on 2026-12-06; node2 waits for its USB stick to come out, node4 for
+the owner at home.
+
 ## Done
 
 - [x] Hardware recorded; roles placed to fit it.
@@ -284,7 +288,12 @@ Each service goes through `/service-onboard`, which produces:
   stay on WireGuard.
 - [x] Gitea off the LAN (plan R4.5, 2026-12-05). It keeps `http://10.44.0.1/git/` after
   TLS: WireGuard already encrypts that path, and Gitea gets no public name.
-- [ ] The owner names the domain and where its DNS is hosted.
+- [x] The owner named the domain (2026-12-06): the company's domain; the name is kept in
+  the inventory. Its DNS moves from the web host's servers, which have no API, to
+  Cloudflare (free); the mail provider's MX and SPF records move first. Services get
+  names under `homelab.`; the apex and `www` stay for the company's site. The private
+  names share one wildcard certificate over DNS-01, which keeps them out of Certificate
+  Transparency logs.
 - [ ] A DNS record for each public name, kept on the home address by an updater on node1
   (the address may change; its API token goes into ansible-vault).
 - [ ] Caddy: certificates for the public names over HTTP-01, redirection from HTTP to
@@ -343,7 +352,7 @@ been drilled.
 - [x] node1's key can no longer delete or overwrite node3's copies (2026-12-04, plan R3.5):
   they leave a drop box for a store outside its reach.
 - [ ] The reboots of node3 and node2 (plan R5) and the `pg_read_all_data` role for the
-  dump (plan R3.4).
+  dump (plan R3.4). node3 rebooted on 2026-12-06; node2 waits for its USB stick to come out.
 - [ ] A copy on a USB stick in every machine, with bounded retention (decided 2026-12-05).
   The owner plugs the sticks in and types `/usb-backup`. They stay in the house, so the
   off-site item above stays open.
