@@ -1,0 +1,59 @@
+---
+- name: Create the stack directory
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "{{ '0755' if item == '/opt/homelab' else '0700' }}"
+  loop:
+    - /opt/homelab
+    - "{{ localstack_stack_dir }}"
+
+- name: Template the Compose file
+  ansible.builtin.template:
+    src: docker-compose.yml.j2
+    dest: "{{ localstack_stack_dir }}/docker-compose.yml"
+    mode: "0600"
+
+- name: Deploy LocalStack
+  ansible.builtin.command:
+    cmd: docker compose up -d
+    chdir: "{{ localstack_stack_dir }}"
+  register: localstack_up
+  changed_when: "'Started' in localstack_up.stderr or 'Created' in localstack_up.stderr"
+  # On a first check-mode run the directory does not exist yet.
+  when: not ansible_check_mode
+
+- name: Wait until LocalStack answers on the overlay address
+  ansible.builtin.uri:
+    url: "http://{{ wg_overlay_ip }}:{{ localstack_port }}/_localstack/health"
+    return_content: true
+  register: localstack_health
+  until: localstack_health.status == 200
+  retries: 30
+  delay: 5
+  when: not ansible_check_mode
+
+- name: Assert that it runs the pinned community release with S3 and SQS
+  ansible.builtin.assert:
+    that:
+      - localstack_health.json.edition == 'community'
+      - localstack_health.json.version is search('^' ~ (localstack_image | regex_replace('^[^:]*:([^@]*).*$', '\\1') | regex_escape))
+      - localstack_health.json.services.s3 in ['available', 'running']
+      - localstack_health.json.services.sqs in ['available', 'running']
+    fail_msg: "LocalStack answered, but not as the pinned community release with S3 and SQS: {{ localstack_health.json }}"
+    quiet: true
+  when: not ansible_check_mode
+
+# The single worst misconfiguration: the emulator reachable off the overlay.
+- name: Assert that LocalStack listens on the overlay address only
+  ansible.builtin.shell:
+    cmd: |
+      set -o pipefail
+      ss -ltn | awk 'NR > 1 {print $4}' | grep -E ':{{ localstack_port }}$' | grep -vx '{{ wg_overlay_ip }}:{{ localstack_port }}' && exit 1
+      exit 0
+    executable: /bin/bash
+  register: localstack_bind
+  changed_when: false
+  failed_when: localstack_bind.rc != 0

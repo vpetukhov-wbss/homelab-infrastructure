@@ -1,0 +1,9 @@
+---
+# LocalStack on node4 (overlay only). Root: the owner's account is not in the docker group
+# there.
+- name: LocalStack
+  hosts: controller
+  become: true
+  gather_facts: false
+  roles:
+    - localstack

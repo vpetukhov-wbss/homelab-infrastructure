@@ -1,0 +1,38 @@
+# Managed by Ansible (homelab) — LocalStack on {{ inventory_hostname }}
+# The port is published on the overlay address only. Docker's publishing bypasses ufw, so
+# that bind address and the overlay guard (raw table: overlay-bound packets must arrive
+# on wg1) are what keep it off the LAN. Never change it to 0.0.0.0.
+#
+# No Docker socket is mounted. It would let LocalStack run Lambda functions, and it would
+# also give the container root on node4, where every key of the homelab lives.
+name: {{ localstack_container }}
+services:
+  localstack:
+    image: {{ localstack_image }}
+    container_name: {{ localstack_container }}
+    restart: unless-stopped
+    ports:
+      - "{{ wg_overlay_ip }}:{{ localstack_port }}:4566"
+    environment:
+      # Addresses it hands out (SQS queue URLs, S3 locations) point at the overlay.
+      LOCALSTACK_HOST: "{{ wg_overlay_ip }}:{{ localstack_port }}"
+      # Queue URLs as http://10.44.0.4:4566/queue/<region>/<account>/<name>. The default
+      # puts the region in front of the host, which an IP address cannot have.
+      SQS_ENDPOINT_STRATEGY: path
+      PERSISTENCE: "0"
+      DISABLE_EVENTS: "1"           # no usage analytics sent to LocalStack
+      SKIP_SSL_CERT_DOWNLOAD: "1"   # plain HTTP inside the tunnel; no certificate fetched
+    volumes:
+      - cache:/var/lib/localstack
+    mem_limit: {{ localstack_memory_limit }}
+    pids_limit: 1024
+    security_opt: [no-new-privileges:true]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:4566/_localstack/health"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
+volumes:
+  cache:

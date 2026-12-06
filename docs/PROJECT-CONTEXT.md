@@ -108,7 +108,7 @@ addresses (narrowed from .10–.254 on 2026-12-04).
 | **node1** | Caddy (public 80/443), Vault, SFTP primary, Redis Sentinel, RabbitMQ, backup job | The security boundary. Its disk is the least busy, which is why the broker and backups live here. |
 | **node2** | PostgreSQL **primary**, Redis, Sentinel | Newest CPU of the three. (It does *not* have a second data disk — see §2.) |
 | **node3** | PostgreSQL standby, Redis, Sentinel, nginx app host, SQLite, Gitea + Actions runner, SFTP mirror | Twice the disk of the others (466 G) — repositories, application data and the mirror all need space. Read-mostly database load leaves headroom. |
-| **laptop → node4** | Ansible controller today. Planned: MongoDB 8 (single-node replica set, no HA), LocalStack, Vaultwarden, monitoring | Only AVX CPU, only SSD, most RAM (7.3 GB). CI stays on node3 so the password manager and MongoDB never share a host with CI. |
+| **laptop → node4** | Ansible controller, LocalStack (since 2026-12-06). Planned: MongoDB 8 (single-node replica set, no HA), Vaultwarden, monitoring | Only AVX CPU, only SSD, most RAM (7.3 GB). CI stays on node3 so the password manager and MongoDB never share a host with CI. |
 
 ### Placement decisions worth understanding
 
