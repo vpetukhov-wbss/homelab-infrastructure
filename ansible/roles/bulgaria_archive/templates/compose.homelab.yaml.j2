@@ -1,0 +1,11 @@
+# Managed by Ansible (homelab), role bulgaria_archive: the homelab's changes to the
+# project's staging mode, applied after compose.yaml and compose.staging.yaml.
+services:
+  api:
+    environment:
+      # node1's Caddy, then the project's own: the visitor is two hops away.
+      APP_TRUST_PROXY_HOPS: 2
+  edge:
+    # Plain HTTP on node4's overlay address only; node1's Caddy holds the certificate.
+    ports: !override
+      - "{{ wg_overlay_ip }}:{{ bulgaria_port }}:80"

@@ -28,6 +28,8 @@ all:
     # deploy_company_version: <the full commit the kit runs, from its deploy/.state/current>
     # company_backup_kit_dir: /srv/deploy/company/deploy
     deploy_homelab_repo: owner/homelab-infrastructure
+    # TheBulgariaWeLost, the community archive (role bulgaria_archive): its public repository.
+    bulgaria_github_repo: owner/TheBulgariaWeLost
     lan_cidr: "192.0.2.0/24"            # SSH is accepted from this subnet and from wg1 only
     lan_gateway: 192.0.2.1              # the router; used by the lan_address role
     controller_lan_ip: 192.0.2.35       # exempt from Fail2Ban; update if its lease moves

@@ -1,0 +1,8 @@
+---
+# TheBulgariaWeLost on node4, private behind node1's Caddy (docs/runbooks/bulgaria-archive.md).
+# Its name, bulgaria.<homelab_names>, is the edge role's: run edge.yml first.
+
+- name: TheBulgariaWeLost (staging mode)
+  hosts: controller
+  roles:
+    - bulgaria_archive
