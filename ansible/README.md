@@ -57,8 +57,11 @@ instead of trusting names.
 | `rabbitmq.yml` | node1 | `rabbitmq` | |
 | `gitea.yml` | node3 | `gitea` | Registers the runner and waits until it is declared |
 | `sftp-mirror.yml` | node3; node1 | `node_exports`; `sftp_mirror` | Sync account and exports first, then the mirror (needs `edge.yml`) |
+| `mongodb.yml` | node4 | `mongodb` | Single-node replica set, no HA. Before `backup.yml`, which dumps it once its backup password is in the vault |
 | `backup.yml` | node1 | `backup` | Runs after every service: it snapshots what they created |
-| `mongodb.yml` | node4 | `mongodb` | Written, not deployed and not in `site.yml` yet (roadmap M5) |
+| `company-backup.yml` | node4, node3 | `company_backup` | The company site's database to node3's drop box |
+| `bulgaria.yml` | node4 | `bulgaria_archive` | TheBulgariaWeLost; needs `edge.yml` and the company's mail settings ([runbook](../docs/runbooks/bulgaria-archive.md)) |
+| `bulgaria-backup.yml` | node4 | `bulgaria_backup` | Its nightly copy, through the same drop box; the run takes one copy |
 | `localstack.yml` | node4 | `localstack` | On a rootless Docker daemon of its own account; ends with an S3, SQS, Lambda and EventBridge smoke test |
 | `pulse.yml` | node1–4; node4 | `pulse_agent`; `pulse_server` | Run it whole: the first play reads each node's hardware for the second. Builds from the commit, refuses uncommitted changes ([runbook](../docs/runbooks/pulse.md)) |
 | `controller.yml` | node4 | `persistent_session`, `restore_drill_schedule` | User-level, needs no become password |

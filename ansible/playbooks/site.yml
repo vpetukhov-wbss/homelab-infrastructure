@@ -8,7 +8,10 @@
 #   sentinels after both (they monitor the live master);
 #   edge before sftp-mirror (the mirror watches the edge's SFTP tree);
 #   app-host and gitea before sftp-mirror (node3's exports snapshot their data);
+#   mongodb before backup (with its password in the vault, the backup dumps it);
 #   backup after every service (it pulls those exports and dumps them all);
+#   bulgaria after edge (it is checked through its name there) and company-backup (it
+#   reads the company site's mail settings and uses that backup's drop box on node3);
 #   controller is independent of the rest;
 #   pulse last (its agents need wg1 and the overlay guard; it watches the services above).
 - name: Base packages, host hardening, Docker
@@ -41,10 +44,16 @@
   ansible.builtin.import_playbook: gitea.yml
 - name: SFTP mirror and node3 exports
   ansible.builtin.import_playbook: sftp-mirror.yml
+- name: MongoDB on node4
+  ansible.builtin.import_playbook: mongodb.yml
 - name: Nightly backup
   ansible.builtin.import_playbook: backup.yml
 - name: Company site database backup
   ansible.builtin.import_playbook: company-backup.yml
+- name: TheBulgariaWeLost on node4
+  ansible.builtin.import_playbook: bulgaria.yml
+- name: TheBulgariaWeLost backup
+  ansible.builtin.import_playbook: bulgaria-backup.yml
 - name: Controller environment
   ansible.builtin.import_playbook: controller.yml
 - name: LocalStack on node4

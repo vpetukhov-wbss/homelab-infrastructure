@@ -20,7 +20,7 @@ including what went wrong.
 One owner, four machines, and:
 
 - **the services my applications need**: replicated PostgreSQL and Redis, RabbitMQ,
-  SQLite and SFTP today; **MongoDB** and an AWS emulator (**LocalStack**) next;
+  SQLite, SFTP, **MongoDB** and an AWS emulator (**LocalStack**);
 - **self-hosted Git with CI**, application hosting behind a single edge, and a password
   manager of my own (**Vaultwarden**);
 - **my own monitoring**, [HomeLab Pulse](apps/homelab-pulse/README.md): an agent on
@@ -39,7 +39,7 @@ One owner, four machines, and:
 | Hardware | Lenovo desktop, Pentium G620 | Lenovo desktop, Pentium G630 | Dell OptiPlex 755, Core 2 Duo | ThinkPad L470, i5-6200U |
 | RAM / disk | 3.7 GB / 250 GB HDD | 3.7 GB / 250 GB HDD | 3.7 GB / 500 GB HDD | 7.3 GB / 256 GB SSD |
 | Network | wired | wired | wired | Wi-Fi |
-| Runs | **Edge**: Caddy, Vault, SFTP, RabbitMQ, Sentinel, backups | PostgreSQL **primary**, Redis, Sentinel | PostgreSQL standby, Redis, Sentinel, app host, Gitea + CI runner, SFTP mirror, backup copy | **Controller** (Ansible, Claude Code), headless since 2026-11-22, on wg1 since 2026-11-24. LocalStack since 2026-12-06, HomeLab Pulse and the company's site (behind the edge) since 2026-12-07. Next: a reboot, WireGuard remote access, then MongoDB and Vaultwarden |
+| Runs | **Edge**: Caddy, Vault, SFTP, RabbitMQ, Sentinel, backups | PostgreSQL **primary**, Redis, Sentinel | PostgreSQL standby, Redis, Sentinel, app host, Gitea + CI runner, SFTP mirror, backup copy | **Controller** (Ansible, Claude Code), headless since 2026-11-22, on wg1 since 2026-11-24. LocalStack since 2026-12-06; HomeLab Pulse, the company's site (behind the edge), MongoDB and my community archive since 2026-12-07. Next: the rest of WireGuard remote access, then Vaultwarden |
 
 The CPUs have two cores and the disks spin. **Disk I/O is the ceiling**, and containers
 do not change that. Memory is not the limit yet. Measured on the live machines on
@@ -123,7 +123,7 @@ flowchart LR
     lanhost -- "HTTPS" --> caddy["node1 Caddy, public listener<br/>public names only<br/>Pulse · the company's site"]
     lanhost -- "adds a route<br/>to 10.44.0.x" --x guard{{"overlay guard<br/>raw table: drops overlay<br/>traffic not from wg1"}}
     peer --> guard
-    guard --> svc["overlay-only services<br/>PostgreSQL · Redis<br/>Sentinel · RabbitMQ<br/>Vault · SFTP<br/>Gitea · app host<br/>private names: Caddy's private listener"]
+    guard --> svc["overlay-only services<br/>PostgreSQL · Redis · MongoDB<br/>Sentinel · RabbitMQ<br/>Vault · SFTP<br/>Gitea · app host<br/>private names: Caddy's private listener"]
 ~~~
 
 Docker's port publishing bypasses ufw, so the bind address alone did not keep overlay
@@ -255,7 +255,12 @@ flowcharts: [apps/homelab-pulse/README.md](apps/homelab-pulse/README.md).
   2026-12-07): the site, `www` and the recipients' portal public, the administration on
   the overlay only; checked from inside the home through the router's forward, not yet
   from outside it; its database copied to node3 every night, encrypted, with the restore
-  drilled (since 2026-12-07).
+  drilled (since 2026-12-07);
+- MongoDB 8 on node4, a single node with no failover, in the nightly backup and the
+  restore drill (since 2026-12-07);
+- [TheBulgariaWeLost](docs/runbooks/bulgaria-archive.md), my community archive, on
+  node4 and private over WireGuard, copied to node3 every night with the restore drilled
+  (since 2026-12-07; no accounts yet).
 
 **node4** was reinstalled headless on 2026-11-22 and is the controller again. Since
 2026-11-24 it has the firewall, the overlay guard and Fail2Ban, and it is on wg1;
@@ -265,7 +270,7 @@ since 2026-12-07 TCP 443 and 80 to node1's edge.
 
 **Next:** the fixes that an audit found, in
 [docs/audit-remediation-plan.md](docs/audit-remediation-plan.md), including pending
-reboots. After that come WireGuard remote access, and then MongoDB and Vaultwarden on
+reboots. After that come the rest of WireGuard remote access, and then Vaultwarden on
 node4. Open security gaps are listed in
 [docs/security/posture.md](docs/security/posture.md).
 
@@ -282,7 +287,8 @@ cd ansible && ~/homelab/.venv/bin/ansible-playbook playbooks/site.yml
 [ansible/README.md](ansible/README.md) lists the playbooks, roles and run order.
 [docs/runbooks/](docs/runbooks/) holds the runbooks: Vault initialisation, Redis
 failover and rolling reboots, PostgreSQL promotion, restoring a backup, recovering
-the controller, operating HomeLab Pulse, and carrying the company's site behind the edge.
+the controller, operating HomeLab Pulse, carrying the company's site behind the edge, and
+running TheBulgariaWeLost.
 
 ## Repository layout
 

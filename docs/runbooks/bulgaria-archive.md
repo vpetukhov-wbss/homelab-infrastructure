@@ -1,0 +1,170 @@
+# TheBulgariaWeLost on node4
+
+> **Status: live since 2026-12-07, private.** It answers over WireGuard only, in the
+> project's own staging mode. Its copy goes to node3 every night and was restored into a
+> throwaway stack. Still open:
+>
+> - the first administrator with two-factor sign-in (the owner's step, below);
+> - a restore onto the live stack has not been run (the drill restores into a copy);
+> - nothing watches the 365-day control certificate between playbook runs (it was issued
+>   on 2026-12-07);
+> - HomeLab Pulse does not show its containers (see [Watching it](#watching-it)).
+
+The archive is the owner's own project in its own public repository; `bulgaria_github_repo`
+in the private inventory names it, and `bulgaria_release` (role `bulgaria_archive`) pins a
+commit whose CI passed. This runbook covers only how the homelab carries it.
+
+## How it is carried
+
+| Name | Where | Path |
+|---|---|---|
+| `bulgaria.<homelab_names>` | WireGuard only | node1's private listener (the homelab wildcard) → `10.44.0.4:8095` over the overlay → the project's Caddy → web, API, Media API |
+
+- Seven containers from the project's `compose.yaml` and `compose.staging.yaml` plus the
+  homelab's override: its Caddy, the web app, the API, the Media API, **its own** MongoDB
+  8, OpenSearch and an SFTP file store. It does not use the platform's MongoDB.
+- Only its Caddy is published, on node4's overlay address. The database (no password), the
+  search engine and the file store sit on internal Docker networks.
+- Its Caddy speaks plain HTTP (the overlay encrypts the hop), takes the visitor's address
+  from node1 only, and answers 404 to `/internal/*`.
+- Mail goes through the company site's Zoho account (the owner's choice, 2026-12-07). The
+  role reads those settings from the site's live `settings.env` at each run, so a changed
+  password reaches the archive with the next `bulgaria.yml`.
+
+## Secrets
+
+- `vault_bulgaria_secrets` in `inventory/group_vars/homelab/bulgaria.yml` (ansible-vault):
+  the application's signing keys, service tokens and `AUTH_MFA_ENCRYPTION_KEY`. Without
+  that last one, restored accounts cannot use their authenticator. It travels in the
+  controller's [recovery bundle](controller-recovery.md).
+- The SFTP keys and the private control certificate are generated once into
+  `/etc/bulgaria-archive` on node4. They are not backed up; a rebuild makes new ones.
+
+## Deploy
+
+From `ansible/` on node4:
+
+~~~bash
+~/homelab/.venv/bin/ansible-playbook playbooks/edge.yml             # the name and its certificate
+~/homelab/.venv/bin/ansible-playbook playbooks/bulgaria.yml         # builds and starts the stack
+~/homelab/.venv/bin/ansible-playbook playbooks/bulgaria-backup.yml  # needs company-backup.yml first
+~~~
+
+`bulgaria.yml` ends with the project's own staging check, run through node1 over WireGuard.
+It refuses a kernel on which MongoDB 8 does not start.
+
+On a rebuild, `edge.yml` fails its check of this name because nothing answers yet: run
+`bulgaria.yml`, then `edge.yml` again.
+
+**A new release.** Take a copy first (`sudo systemctl start bulgaria-backup.service`), set
+`bulgaria_release` to a commit whose CI passed, and run `bulgaria.yml`. The role refuses a
+commit that changes the project's Caddyfile or Compose files until the role's own files
+are compared with them and the hashes updated. To go back, set the previous commit and run
+it again; if the newer release changed the database, restore the copy.
+
+**The control certificate** (between its Caddy and the Media API): with under 30 days left
+the role stops. Move `/etc/bulgaria-archive/control-tls` aside and run `bulgaria.yml`.
+
+## The first administrator
+
+Once, in the owner's own terminal on node4:
+
+~~~bash
+sudo bulgaria-first-admin
+~~~
+
+It asks for an e-mail address and a password (12 to 128 characters, typed twice) and runs
+the project's one-time bootstrap command, which refuses once an administrator exists. Then
+sign in at `https://bulgaria.<homelab_names>/login`, open `/mfa`, type the shown secret
+into an authenticator app (there is no QR code), confirm with its code, and save the
+recovery codes, which are shown once.
+
+## Backup
+
+`bulgaria-backup.timer` on node4, 23:40 UTC (up to five minutes later), role
+`bulgaria_backup`:
+
+1. The API and the Media API are frozen (`docker pause`, under a second on 2026-12-07)
+   while the project's `scripts/staging-restore.sh snapshot` reads MongoDB and the files:
+   the project wants both from one moment. The health check runs just before, so that the
+   freeze does not raise an alert.
+2. The journal of deleted accounts is added; a restore replays it.
+3. The set is encrypted with the backup passphrase, checked to decrypt byte for byte, and
+   pushed to node3 into `/srv/company-backups` (root only), pruned after 14 days.
+4. The run is reported to the application, whose administration shows when a copy was
+   made, verified and restore-tested, and raises `backup_overdue` after 30 hours. A failed
+   run is also a failed unit, which the homelab's alerts send to the phone.
+
+Every copy is a full one: all stored files, times 14 nights, on node3 (421 GB free on
+2026-12-07). Revisit this when the files reach tens of gigabytes.
+
+## Restore drill
+
+~~~bash
+~/homelab/.venv/bin/ansible-playbook playbooks/restore-drill.yml --tags bulgaria
+~~~
+
+Takes the newest copy from node3 and restores it into a throwaway copy of the whole stack
+with the project's own script, waits for its health checks, compares the number of files
+and removes everything. It is part of the monthly drill. It needs about 1.5 GB of RAM more
+while it runs. Last run on 2026-12-07, as part of the whole drill: 40 collections, 27
+documents, 0 files, 78 s.
+
+## Restore for real
+
+Not yet run against the live stack; the drill performs the same restore into a copy. It
+replaces the database, so it is the owner's decision.
+
+1. From `ansible/` on node4, fetch the copy wanted (the names carry the UTC time):
+
+   ~~~bash
+   ~/homelab/.venv/bin/ansible node3-data -b -m fetch \
+     -a "src=/srv/company-backups/archive-bulgaria-<stamp>.tar.enc dest=/var/tmp/ flat=true"
+   ~~~
+
+2. As root (`sudo -i`):
+
+   ~~~bash
+   install -d -m 700 /root/restore
+   openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 \
+     -in /var/tmp/archive-bulgaria-<stamp>.tar.enc | tar -x -C /root/restore   # asks the backup passphrase
+   cd /srv/bulgaria/checkout
+   stack() { docker compose -p the-bulgaria-we-lost-staging -f compose.yaml -f compose.staging.yaml \
+     -f /etc/bulgaria-archive/compose.homelab.yaml --env-file /etc/bulgaria-archive/staging.env "$@"; }
+   # If the old data still runs, take the journal from it: it knows the later deletions.
+   stack exec -T api npm run --silent account-deletion-journal -- export > /root/restore/account-deletions.json
+   stack stop edge web api media
+   stack exec -T mongo mongorestore --drop --stopOnError --archive --gzip < /root/restore/mongo.gz
+   stack exec -T -u 0 sftp tar -C /home/media/archive -xpf - < /root/restore/sftp.tar
+   stack run --no-deps --rm -T api sh -c 'npm run migrate >&2 && npm run --silent account-deletion-journal -- replay' \
+     < /root/restore/account-deletions.json
+   stack up -d --no-build --wait
+   rm -rf /root/restore /var/tmp/archive-bulgaria-<stamp>.tar.enc
+   ~~~
+
+   On a rebuilt node4 there is no old data: run `bulgaria.yml` first and leave the
+   `export` line out, so that the journal from the copy is used.
+
+3. Rebuild the search index: sign in as an administrator with two-factor and follow
+   "Възстановяване" in the project's `docs/operations/archive-search.md`.
+
+## Cost on node4
+
+Measured idle on 2026-12-07: about 1.5 GB of RAM for the seven containers, two thirds of it
+OpenSearch. Their ceilings add up to 5 GB (MongoDB 1.5 GB with a 0.5 GB cache, OpenSearch
+1.5 GB, Media API 1 GB, API 768 MB, the rest 128 MB each), so that a runaway part cannot
+take the whole machine. Images take about 3 GB of disk.
+
+## Watching it
+
+The homelab's health check covers every container on node4: one that stops or turns
+unhealthy sends an alert. HomeLab Pulse does not show these seven: its agent takes at most
+eight containers per node, and node4 uses them for other services. Raising the limit is a
+change to HomeLab Pulse itself.
+
+## Remove
+
+`stack down` (the `stack` function above) stops it and keeps its data volumes.
+`sudo systemctl disable --now bulgaria-backup.timer` stops the copies. Taking it out of
+the platform also means removing its two lines in `playbooks/site.yml` and its name from
+the edge role's private sites.

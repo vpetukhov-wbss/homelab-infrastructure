@@ -1,0 +1,11 @@
+---
+# TheBulgariaWeLost's database and files, copied off node4 every night
+# (docs/runbooks/bulgaria-archive.md). The copy goes through the drop box that role
+# company_backup keeps on node3, under that role's passphrase and 14-day pruning.
+# UTC. After the company's copy at 23:20 and before node1's job at 00:00.
+bulgaria_backup_on_calendar: "*-*-* 23:40:00"
+bulgaria_backup_state: /var/lib/bulgaria-backup
+# The project's built-in storage location, the SFTP container on node4, whose files the
+# job copies. A location added later in the admin panel keeps its alarm until it gets a
+# backup of its own.
+bulgaria_backup_storage_location: 019a9451-2b60-7000-8000-000000000902

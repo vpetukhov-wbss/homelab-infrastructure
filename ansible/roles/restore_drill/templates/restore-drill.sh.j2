@@ -3,7 +3,8 @@
 #
 #   homelab-restore-drill <archive>
 #   stdin, one per line: archive passphrase, PostgreSQL password, RabbitMQ password,
-#   the database names of the live primary (separated by spaces)
+#   the database names of the live primary (separated by spaces), MongoDB root password
+#   (empty while MongoDB is not backed up)
 #
 # Decrypted data exists only in a RAM mount that cannot be swapped out, and every
 # container runs without a network, so a restored service can reach nothing. Only names
@@ -17,6 +18,8 @@ IFS= read -r ARCHIVE_PASS
 IFS= read -r PG_PASS
 IFS= read -r MQ_PASS
 IFS= read -r LIVE_DATABASES
+# shellcheck disable=SC2034  # used by the MongoDB step only
+IFS= read -r MONGO_PASS
 
 W="{{ restore_drill_mount }}"
 A="$W/archive"
@@ -94,7 +97,7 @@ drill_archive() {
     | tar -xz --numeric-owner -C "$A" || fail "does not decrypt or unpack"
   for f in postgres-globals.sql postgres/databases.txt redis.rdb rabbitmq-definitions.json \
            sftp-tree.tar etc-wireguard.tar node3-exports/EXPORTED_AT node3-exports/gitea-dump.zip \
-           {{ 'vault.snap' if restore_drill_vault | bool else '' }}; do
+           {{ 'vault.snap' if restore_drill_vault | bool else '' }} {{ 'mongodb.archive.gz' if restore_drill_mongodb | bool else '' }}; do
     [ -s "$A/$f" ] || fail "missing or empty: $f"
   done
   while IFS= read -r f; do
@@ -102,7 +105,7 @@ drill_archive() {
   done < "$A/postgres/databases.txt"
   # A new kind of backup must get a step here, not be silently skipped.
   unknown="$(cd "$A" && find . -type f ! -path './node3-exports/sqlite/*' -printf '%P\n' \
-    | grep -vxE 'postgres-globals\.sql|postgres/(databases\.txt|[A-Za-z0-9_-]+\.dump)|redis\.rdb|rabbitmq-definitions\.json|sftp-tree\.tar|etc-wireguard\.tar|node3-exports/(EXPORTED_AT|gitea-dump\.zip){{ '|vault\\.snap' if restore_drill_vault | bool else '' }}' || true)"
+    | grep -vxE 'postgres-globals\.sql|postgres/(databases\.txt|[A-Za-z0-9_-]+\.dump)|redis\.rdb|rabbitmq-definitions\.json|sftp-tree\.tar|etc-wireguard\.tar|node3-exports/(EXPORTED_AT|gitea-dump\.zip){{ '|vault\\.snap' if restore_drill_vault | bool else '' }}{{ '|mongodb\\.archive\\.gz' if restore_drill_mongodb | bool else '' }}' || true)"
   [ -z "$unknown" ] || fail "no drill step for: $(echo "$unknown" | tr '\n' ' ')"
   echo "$(basename "$ARCHIVE"), ${age}h old; node3 exported at $(cat "$EXPORTS/EXPORTED_AT")"
 }
@@ -312,10 +315,41 @@ drill_vault() {
 }
 
 {% endif %}
+{% if restore_drill_mongodb | bool %}
+drill_mongodb() {
+  local out users databases documents
+  mkdir "$W/mongodb"
+  # No access control while restoring: the users come back with the dump.
+  run mongodb -e HOME=/tmp -v "$W/mongodb:/data/db" -v "$A/mongodb.archive.gz:/restore.gz:ro" \
+    {{ mongodb_image }} mongod --bind_ip 127.0.0.1 --wiredTigerCacheSizeGB 0.25
+  wait_for 90 dexec drill-mongodb mongosh --quiet --norc --eval 'quit(db.adminCommand("ping").ok ? 0 : 1)' || fail "does not start"
+  out="$(dexec drill-mongodb mongorestore --gzip --archive=/restore.gz --oplogReplay 2>&1)" || fail "mongorestore failed"
+  grep -q ' 0 document(s) failed to restore' <<< "$out" || fail "documents failed to restore"
+  # The real password must work after the restore, and a wrong one must not.
+  P="$MONGO_PASS" dexec -e P drill-mongodb mongosh --quiet --norc \
+    --eval 'db.getSiblingDB("admin").auth("root", process.env.P)' >/dev/null || fail "the vault's password is refused"
+  if P=wrong dexec -e P drill-mongodb mongosh --quiet --norc \
+    --eval 'db.getSiblingDB("admin").auth("root", process.env.P)' >/dev/null; then fail "any password is accepted"; fi
+  read -r databases documents users <<< "$(dexec drill-mongodb mongosh --quiet --norc --eval '
+    let dbs = 0, docs = 0;
+    for (const { name } of db.adminCommand({ listDatabases: 1 }).databases) {
+      if (["admin", "config", "local"].includes(name)) continue;
+      dbs++;
+      for (const c of db.getSiblingDB(name).getCollectionNames()) docs += db.getSiblingDB(name).getCollection(c).countDocuments();
+    }
+    print(dbs + " " + docs + " " + db.getSiblingDB("admin").system.users.countDocuments());')"
+  [ "$users" -ge 2 ] || fail "the root and backup users did not come back"
+  # Its journal is large for a RAM mount: give the memory back for the next steps.
+  docker stop drill-mongodb >/dev/null
+  rm -rf "$W/mongodb"
+  echo "$databases database(s), $documents document(s), $users user(s) with their passwords$(empty "$documents")"
+}
+
+{% endif %}
 START="$SECONDS"
 step archive
 if [ "$FAILED" -eq 0 ]; then
-  for s in postgres redis rabbitmq sqlite gitea sftp wireguard{{ ' vault' if restore_drill_vault | bool else '' }}; do step "$s"; done
+  for s in postgres redis rabbitmq sqlite gitea sftp wireguard{{ ' mongodb' if restore_drill_mongodb | bool else '' }}{{ ' vault' if restore_drill_vault | bool else '' }}; do step "$s"; done
 fi
 if [ "$FAILED" -eq 0 ]; then
   echo "RESULT: everything restored in $((SECONDS - START))s"

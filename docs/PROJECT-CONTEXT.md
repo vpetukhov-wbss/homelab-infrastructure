@@ -108,7 +108,7 @@ addresses (narrowed from .10–.254 on 2026-12-04).
 | **node1** | Caddy (public 80/443), Vault, SFTP primary, Redis Sentinel, RabbitMQ, backup job | The security boundary. Its disk is the least busy, which is why the broker and backups live here. |
 | **node2** | PostgreSQL **primary**, Redis, Sentinel | Newest CPU of the three. (It does *not* have a second data disk — see §2.) |
 | **node3** | PostgreSQL standby, Redis, Sentinel, nginx app host, SQLite, Gitea + Actions runner, SFTP mirror | Twice the disk of the others (466 G) — repositories, application data and the mirror all need space. Read-mostly database load leaves headroom. |
-| **laptop → node4** | Ansible controller, LocalStack (since 2026-12-06), HomeLab Pulse receiver and dashboard (since 2026-12-07), the company's site (since 2026-12-07: its own deployment kit, a Caddy, three ASP.NET sites and PostgreSQL 18, on the overlay only behind node1's Caddy; about 330 MB of RAM, measured as the development server). Planned: MongoDB 8 (single-node replica set, no HA), Vaultwarden | Only AVX CPU, only SSD, most RAM (7.3 GB). CI stays on node3 so the password manager and MongoDB never share a host with CI. The company's site stayed where it already ran as a development server. |
+| **laptop → node4** | Ansible controller, LocalStack (since 2026-12-06), HomeLab Pulse receiver and dashboard (since 2026-12-07), the company's site (since 2026-12-07: its own deployment kit, a Caddy, three ASP.NET sites and PostgreSQL 18, on the overlay only behind node1's Caddy; about 330 MB of RAM, measured as the development server), MongoDB 8 (since 2026-12-07: single-node replica set, no HA, ~140 MB idle) and TheBulgariaWeLost (since 2026-12-07: the owner's community archive, private, ~1.5 GB idle; [runbook](runbooks/bulgaria-archive.md)). Planned: Vaultwarden | Only AVX CPU, only SSD, most RAM (7.3 GB). CI stays on node3 so the password manager and MongoDB never share a host with CI. The company's site stayed where it already ran as a development server. |
 
 ### Placement decisions worth understanding
 
@@ -190,7 +190,8 @@ WireGuard → node1 10.44.0.1:443 (private listener; overlay and devices only)
                       ├── vault.homelab.<domain>    → 10.44.0.1:8200 (Vault's own certificate checked)
                       ├── git.homelab.<domain>      → 10.44.0.3:3000 (Gitea)
                       ├── rabbitmq.homelab.<domain> → 10.44.0.1:15672
-                      └── admin.homelab.<domain>    → https://10.44.0.4:443 (the company's administration)
+                      ├── admin.homelab.<domain>    → https://10.44.0.4:443 (the company's administration)
+                      └── bulgaria.homelab.<domain> → 10.44.0.4:8095 (TheBulgariaWeLost's own Caddy)
 ```
 
 A private name has no route on the public listener, so a mistake in a matcher cannot
@@ -302,7 +303,7 @@ platform. Do not reintroduce them without revisiting the constraints in §2.
 
 | Cut | Reason |
 |---|---|
-| **MongoDB** | WiredTiger's memory appetite on a 3.7 GB node; the 4.4 series is end-of-life; and **none of the three servers has AVX**, which MongoDB 5.0+ requires. Planned to return on node4 only (§3). |
+| **MongoDB** | WiredTiger's memory appetite on a 3.7 GB node; the 4.4 series is end-of-life; and **none of the three servers has AVX**, which MongoDB 5.0+ requires. It returned on node4 only, on 2026-12-07 (§3). |
 | **Microsoft SQL Server** | Developer/Standard needs 2 GB minimum, realistically 4+. Express would fit on node1 (it self-caps at ~1.4 GB) — **this was offered on 2026-11-20 and the user explicitly declined. Do not re-propose it.** |
 | **Jenkins** | A JVM controller plus agents did not fit beside the data services. CI is Gitea Actions. |
 | **RabbitMQ** | Cut originally, then **reinstated** on 2026-11-20 once Mongo, SQL Server and Jenkins were gone and ~3 GB per node was free. |
@@ -582,7 +583,8 @@ booted without a watchdog. The role now asks which driver owns `watchdog0`.
 - **MongoDB 8.0 refuses to start on Linux 6.19.0 to 7.0.13** (SERVER-121912), and node4's
   7.0.0-30 is upstream 7.0.12 (`/proc/version_signature`; `uname -r` hides it). The reason
   is only in the container's log, so the role prints it. Kernel -44 carries 7.0.14, and
-  MongoDB 8.0.37+ exempts Ubuntu kernels from 7.0.14 on (SERVER-131779); not yet tried.
+  MongoDB 8.0.37+ exempts Ubuntu kernels from 7.0.14 on (SERVER-131779): 8.0.38 started on
+  7.0.0-44 on 2026-12-07.
 - **The `mongo` image runs any `mongo*` command as uid 999**, so a root container's
   `mongodump` could read neither its 0600 config nor the output directory. Use
   `--entrypoint mongodump`. `--quiet` hides the error as well.
@@ -922,6 +924,18 @@ alert the owner saw dates from before the init. Its "recovered" came at 10:05 on
   copy into a throwaway PostgreSQL 18 with no network and matched the live database:
   schemas 15/15, tables 26/26, migrations 31/31; a wrong passphrase and a cut-off copy each
   failed it. A second role run changes only its deliberate run.
+- **MongoDB 8 on node4, 2026-12-07** (role `mongodb`): 8.0.38, replica set `homelab`,
+  authentication enforced, loopback and `10.44.0.4:27017`; the owner's devices admitted.
+  `mongodump` with the oplog is in node1's nightly archive, and the drill's `mongodb` step
+  restored it into a throwaway server, with its users and their passwords. From node1 along
+  the LAN, 27017 got no answer; as one of the owner's devices it answered.
+- **TheBulgariaWeLost on node4, 2026-12-07** (roles `bulgaria_archive`, `bulgaria_backup`,
+  [runbook](runbooks/bulgaria-archive.md)): the project's staging mode at a pinned commit,
+  seven containers, only its Caddy published, on `10.44.0.4:8095`. Its staging check passed
+  through node1; the public listener does not serve its name; 8095 got no answer from the
+  LAN. A nightly encrypted copy goes to node3 (the API and Media API frozen for under a
+  second while it is taken) and the newest one was restored into a throwaway stack:
+  40 collections, healthy, 77 s. No account exists yet.
 
 ### Outstanding
 
@@ -932,9 +946,10 @@ alert the owner saw dates from before the init. Its "recovered" came at 10:05 on
 | **node3 reboot (kernel -181 → -204, libc)** | Needs a controlled Redis failover first; failovers need the user's go-ahead. Runbook ready. |
 | **node2 reboot (kernel -149 → -151, since 11-25)** | The Windows USB stick comes out first. Its address is static now, so the reboot also proves that it persists. |
 | **100 Mb/s links, BIOS power-on-after-AC-loss** | Physical/BIOS. |
-| **node4 converged (roadmap M3)** | Only the reboot onto kernel -44 is left, which also proves that the firewall comes back. Its SSH (2345, key-only) stays open to any source until M4. |
+| **node4's SSH on 2345** | node4 rebooted onto kernel -44 on 2026-12-07 and came back by itself. Its SSH (2345, key-only) stays open to any source until M4. |
 | **TLS at the edge** | Certificates and both Caddy listeners since 2026-12-07, and the router forward of TCP 443 and 80 to node1 the same day (the owner's step), checked through it from inside the home. Left: the check from a network outside the home (for example mobile data). |
 | **The company's site** | Live behind the edge since 2026-12-07, public through the router's forward the same day, the administration on the overlay only ([runbook](runbooks/company-site.md)). Left: the kit's check from outside the home; the kit's own "Before launch" gates; its secrets (`settings.env`) into ansible-vault or the recovery bundle; an alert on its backup's age; the owner's confirmation of the legal form and full address; the first administration account. |
+| **TheBulgariaWeLost** | Live and private since 2026-12-07 ([runbook](runbooks/bulgaria-archive.md)). Left: the first administrator (the owner's step); a restore onto the live stack has not been run; whether it goes public is the owner's decision. |
 | **Remote access over WireGuard** | Works for the Windows laptop and the iPhone (2026-12-05, tested from outside the house); the Mac's file is made, not imported ([runbook](runbooks/remote-access.md)). Port 2345 stays open until the owner decides to close it. |
 | **node1 stops on its own** | Five stops without a shutdown since 2026-11-05, the last on 11-30. netconsole records the next one (2026-12-04); memtest86+ and the power supply are the owner's (plan R2.6). |
 | **Backup key offline (`age`), off-site copy** | Design decision on where the key and the off-site copy live. |
@@ -990,8 +1005,11 @@ $V/ansible-playbook playbooks/app-host.yml      # node3
 $V/ansible-playbook playbooks/rabbitmq.yml      # node1
 $V/ansible-playbook playbooks/gitea.yml         # node3
 $V/ansible-playbook playbooks/sftp-mirror.yml   # node3 sync account + exports, then node1 mirror
+$V/ansible-playbook playbooks/mongodb.yml       # node4; before the backup, which then dumps it
 $V/ansible-playbook playbooks/backup.yml        # after every service: snapshots what they create
 $V/ansible-playbook playbooks/company-backup.yml # node4 → node3: the company site's database (needs the kit on node4)
+$V/ansible-playbook playbooks/bulgaria.yml      # node4: TheBulgariaWeLost (needs edge.yml and the company's mail settings)
+$V/ansible-playbook playbooks/bulgaria-backup.yml # node4 → node3: its database and files
 $V/ansible-playbook playbooks/controller.yml    # node4: persistent tmux session, monthly drill timer
 $V/ansible-playbook playbooks/pulse.yml         # Pulse agents on all four, then the receiver and dashboard on node4
 ```
@@ -1019,7 +1037,7 @@ under the inventory names.
 Runbooks: `docs/runbooks/` — Vault init, Redis failover and rolling reboots, PostgreSQL
 promotion, restoring a backup, controller recovery, a node that restarted on its own,
 node4's firewall with a rollback, remote access, HomeLab Pulse, the company's site behind
-the edge.
+the edge, TheBulgariaWeLost.
 
 Scripts: `scripts/set-homelab-password.sh` (re-key the vault to a password you choose),
 `scripts/make-recovery-bundle.sh` (encrypted controller bundle, run by the playbook),

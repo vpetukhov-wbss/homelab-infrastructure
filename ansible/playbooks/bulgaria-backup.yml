@@ -1,0 +1,8 @@
+---
+# TheBulgariaWeLost's database and files, copied off node4 every night
+# (roles/bulgaria_backup). Needs bulgaria.yml and company-backup.yml first.
+- name: TheBulgariaWeLost backup
+  hosts: controller
+  gather_facts: false
+  roles:
+    - bulgaria_backup

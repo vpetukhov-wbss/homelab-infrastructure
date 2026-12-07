@@ -74,5 +74,8 @@ pulse_nodes:
       company-portal: wbss-production-portal-1
       company-admin: wbss-production-admin-1
       company-db: wbss-production-postgres-1
+      # Eight containers is the agent's limit per node, so TheBulgariaWeLost's seven are
+      # not shown (docs/runbooks/bulgaria-archive.md).
+      mongodb: mongodb
     sqlite:
       pulse-db: /opt/homelab/pulse/data/pulse.db

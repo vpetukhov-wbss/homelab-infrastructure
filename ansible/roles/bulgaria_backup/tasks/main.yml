@@ -1,0 +1,167 @@
+---
+# Runs on node4 (the controller), after roles bulgaria_archive and company_backup.
+
+- name: Read the settings of the stack and of the drop box
+  ansible.builtin.include_vars:
+    file: "{{ role_path }}/../{{ item.role }}/defaults/main.yml"
+    name: "{{ item.name }}"
+  loop:
+    - {role: bulgaria_archive, name: bulgaria}
+    - {role: company_backup, name: bulgaria_drop}
+  loop_control:
+    label: "{{ item.role }}"
+
+- name: Look for the stack's settings and the drop box's key and passphrase
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - "{{ bulgaria.bulgaria_etc }}/staging.env"
+    - "{{ bulgaria_drop.company_backup_key }}"
+    - "{{ bulgaria_drop.company_backup_pass_file }}"
+  register: bulgaria_backup_needs
+  become: true
+
+- name: Ask node3 whether its intake takes the archive's copies
+  ansible.builtin.command: grep -c archive-bulgaria /usr/local/sbin/company-backup-intake
+  register: bulgaria_backup_intake
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  become: true
+  delegate_to: "{{ bulgaria_drop.company_backup_target_host }}"
+
+- name: Require bulgaria.yml and company-backup.yml first
+  ansible.builtin.assert:
+    that:
+      - bulgaria_backup_needs.results | map(attribute='stat.exists') | min
+      - bulgaria_backup_intake.rc == 0
+    fail_msg: Run playbooks/bulgaria.yml and playbooks/company-backup.yml first.
+    quiet: true
+
+- name: Create the state directory
+  ansible.builtin.file:
+    path: "{{ bulgaria_backup_state }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  become: true
+
+- name: Install the job and the report
+  ansible.builtin.template:
+    src: "{{ item }}.sh.j2"
+    dest: "/usr/local/sbin/{{ item }}"
+    owner: root
+    group: root
+    mode: "0700"
+  loop: [bulgaria-backup, bulgaria-backup-report]
+  become: true
+
+- name: Install the service and the timer
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/{{ item.name }}"
+    content: "{{ item.content }}"
+    mode: "0644"
+  loop:
+    - name: bulgaria-backup.service
+      content: |
+        # Managed by Ansible (homelab), role bulgaria_backup
+        [Unit]
+        Description=Snapshot TheBulgariaWeLost and copy it to node3, encrypted
+        After=docker.service network-online.target
+        Wants=network-online.target
+        [Service]
+        Type=oneshot
+        # The job freezes two containers, which the health check would report. Its
+        # timer counts from its last run, so running it now keeps the next one away.
+        ExecStartPre=-/usr/bin/systemctl start homelab-check.service
+        ExecStart=/usr/local/sbin/bulgaria-backup
+        # A hung job is stopped (which thaws the containers) and reported as failed.
+        TimeoutStartSec=30min
+        NoNewPrivileges=yes
+        PrivateTmp=yes
+    - name: bulgaria-backup.timer
+      content: |
+        # Managed by Ansible (homelab), role bulgaria_backup
+        [Unit]
+        Description=Nightly copy of TheBulgariaWeLost
+        [Timer]
+        OnCalendar={{ bulgaria_backup_on_calendar }}
+        Persistent=true
+        RandomizedDelaySec=5m
+        [Install]
+        WantedBy=timers.target
+  loop_control:
+    label: "{{ item.name }}"
+  become: true
+  register: bulgaria_backup_units
+
+- name: Enable the timer
+  ansible.builtin.systemd_service:
+    name: bulgaria-backup.timer
+    enabled: true
+    state: started
+    daemon_reload: "{{ bulgaria_backup_units.changed }}"
+  become: true
+  when: not ansible_check_mode
+
+# --- Effect ---------------------------------------------------------------------------
+- name: Run the job once
+  ansible.builtin.systemd_service:
+    name: bulgaria-backup.service
+    state: started
+  become: true
+  changed_when: true
+  when: not ansible_check_mode
+
+- name: Read what was sent
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      journalctl -u bulgaria-backup.service -n 20 --no-pager -o cat | grep -o 'sent archive-bulgaria-[^,]*, [0-9]* bytes' | tail -n 1
+    executable: /bin/bash
+  register: bulgaria_backup_sent
+  changed_when: false
+  become: true
+  when: not ansible_check_mode
+
+- name: Assert that the copy arrived whole in node3's store
+  ansible.builtin.command:
+    argv:
+      - stat
+      - -c
+      - "%s"
+      - "{{ bulgaria_drop.company_backup_store }}/{{ bulgaria_backup_sent.stdout.split()[1] | regex_replace(',$', '') }}"
+  register: bulgaria_backup_stored
+  until: bulgaria_backup_stored.rc == 0
+  retries: 10
+  delay: 2
+  changed_when: false
+  failed_when: bulgaria_backup_stored.rc != 0 or bulgaria_backup_stored.stdout != bulgaria_backup_sent.stdout.split()[2]
+  become: true
+  delegate_to: "{{ bulgaria_drop.company_backup_target_host }}"
+  when: not ansible_check_mode
+
+- name: Ask the application which alarms remain
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - "{{ bulgaria.bulgaria_project }}-api-1"
+      - node
+      - -e
+      - >-
+        fetch('http://127.0.0.1:3000/internal/operations/v1/alerts',
+        {headers: {Authorization: 'Bearer ' + process.env.OPERATIONS_BACKUP_REPORT_TOKEN}})
+        .then((r) => r.json()).then((j) => console.log(j.alerts.map((a) => a.code).join(' ')))
+  register: bulgaria_backup_alarms
+  changed_when: false
+  become: true
+  when: not ansible_check_mode
+
+- name: Assert that no backup alarm remains
+  ansible.builtin.assert:
+    that: "'backup_' not in bulgaria_backup_alarms.stdout"
+    fail_msg: "Alarms still raised: {{ bulgaria_backup_alarms.stdout }}"
+    quiet: true
+  when: not ansible_check_mode

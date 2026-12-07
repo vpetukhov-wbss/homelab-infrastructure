@@ -1,0 +1,83 @@
+#!/bin/bash
+# Managed by Ansible (homelab), role restore_drill: TheBulgariaWeLost's newest copy from
+# node3 into a throwaway copy of the whole stack, restored by the project's own
+# scripts/staging-restore.sh. It gets volumes and networks of its own, publishes nothing
+# but 127.0.0.1:8443 and is removed afterwards. Only counts are printed.
+#
+#   homelab-bulgaria-restore-drill <archive>      stdin: the archive passphrase
+set -Eeuo pipefail
+umask 077
+export LC_ALL=C
+ARCHIVE="${1:?usage: homelab-bulgaria-restore-drill <archive>}"
+IFS= read -r ARCHIVE_PASS
+CHECKOUT="{{ restore_drill_stack.bulgaria_dir }}"
+ENV_FILE="{{ restore_drill_stack.bulgaria_etc }}/staging.env"
+RUN="{{ restore_drill_job.bulgaria_backup_state }}/last-run.json"
+start=$SECONDS
+work="$(mktemp -d /var/tmp/homelab-bulgaria-drill.XXXXXX)"
+fail() { echo "FAILED: $*"; exit 1; }
+cleanup() {
+  local rc=$?
+  trap - EXIT
+  if ! (cd "$CHECKOUT" && scripts/staging-restore.sh cleanup "$ENV_FILE" "$work/set") > "$work/cleanup.log" 2>&1; then
+    tail -n 5 "$work/cleanup.log"
+    echo "FAILED: the throwaway stack was not removed (see: docker compose ls -a)"
+    rc=1
+  fi
+  rm -rf "$work"
+  exit "$rc"
+}
+trap cleanup EXIT
+mkdir "$work/set"
+
+printf '%s\n' "$ARCHIVE_PASS" \
+  | openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass stdin -in "$ARCHIVE" \
+  | tar -x -C "$work/set" || fail "does not decrypt or unpack"
+for f in mongo.gz sftp.tar account-deletions.json; do
+  [ -s "$work/set/$f" ] || fail "missing or empty: $f"
+done
+files="$(tar -tf "$work/set/sftp.tar" | grep -vc '/$' || true)"
+
+# What the project's script expects to find beside a snapshot it took itself.
+(cd "$work/set" && sha256sum mongo.gz sftp.tar) | sed "s|  |  $work/set/|" > "$work/set/SHA256SUMS"
+project="twl-restore-$(od -An -N 8 -tx1 /dev/urandom | tr -d ' \n')"
+printf '%s\n' "$project" > "$work/set/project"
+cat > "$work/set/compose.yaml" <<'YAML'
+services:
+{% for name, limit in restore_drill_stack.bulgaria_memory_limits.items() %}
+  {{ name }}:
+    mem_limit: {{ limit }}
+{% if name == 'mongo' %}
+    image: {{ mongodb_image }}
+    command: ["mongod", "--replSet", "rs0", "--bind_ip_all", "--wiredTigerCacheSizeGB", "0.25"]
+{% elif name == 'edge' %}
+    ports: !override ["127.0.0.1:8443:443"]
+{% endif %}
+{% endfor %}
+YAML
+
+# Restores, applies the migrations and the deletion journal, and waits for every health
+# check of the restored application.
+(cd "$CHECKOUT" && scripts/staging-restore.sh prepare "$ENV_FILE" "$work/set") > "$work/prepare.log" 2>&1 \
+  || { tail -n 15 "$work/prepare.log"; fail "the project's restore failed"; }
+
+read -r collections documents <<< "$(docker exec "$project-mongo-1" mongosh --quiet --norc bulgaria_archive_staging --eval '
+  const names = db.getCollectionNames(); let n = 0;
+  for (const c of names) n += db.getCollection(c).countDocuments();
+  print(names.length + " " + n);')"
+[ "$collections" -gt 0 ] || fail "the restored database is empty"
+restored="$(docker exec -u 0 "$project-sftp-1" find /home/media/archive -type f | wc -l)"
+[ "$restored" -eq "$files" ] || fail "$restored files restored, the copy holds $files"
+
+# Tell the application, when this is the copy it was last told about.
+if [ -f "$RUN" ] && grep -q "\"archive\":\"$(basename "$ARCHIVE")\"" "$RUN"; then
+  python3 -I -c 'import json, sys
+path, when = sys.argv[1:]
+with open(path) as f:
+    run = json.load(f)
+run["restoreTestedAtUtc"] = when
+with open(path, "w") as f:
+    json.dump(run, f, separators=(",", ":"))' "$RUN" "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  /usr/local/sbin/bulgaria-backup-report "$RUN"
+fi
+echo "restored and healthy in $((SECONDS - start))s: $collections collection(s), $documents document(s), $restored file(s)"

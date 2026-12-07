@@ -1,0 +1,269 @@
+---
+# Runs on node4 (the controller). docs/runbooks/bulgaria-archive.md
+
+- name: Require the project's secrets and its repository
+  ansible.builtin.assert:
+    that:
+      - vault_bulgaria_secrets is defined
+      - vault_bulgaria_secrets.AUTH_MFA_ENCRYPTION_KEY is match('^[0-9a-f]{64}$')
+      - bulgaria_github_repo is defined
+    fail_msg: Set bulgaria_github_repo in inventory/hosts.yml and generate group_vars/homelab/bulgaria.yml.
+    quiet: true
+
+# MongoDB 8 refuses to start on kernels 6.19 to 7.0.13 (its allocator breaks on their rseq
+# change: SERVER-121912). Ubuntu numbers its kernels 7.0.0-NN; the upstream base is in
+# /proc/version_signature, which is what counts (8.0.37+ read Ubuntu's patch level).
+- name: Read the running kernel's upstream base
+  ansible.builtin.slurp:
+    src: /proc/version_signature
+  register: bulgaria_kernel
+
+- name: Refuse a kernel MongoDB 8 cannot run on
+  vars:
+    base: "{{ (bulgaria_kernel.content | b64decode).split()[-1] }}"
+  ansible.builtin.assert:
+    that: base is version('6.19', '<') or base is version('7.0.14', '>=')
+    fail_msg: >-
+      The running kernel is based on {{ base }}, where MongoDB 8 does not start. Boot a
+      newer installed kernel first (reboot node4: the owner's go-ahead).
+    quiet: true
+
+- name: Create the directories (settings and keys root-only)
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: "{{ bulgaria_dir | dirname }}", mode: "0755"}
+    - {path: "{{ bulgaria_etc }}", mode: "0700"}
+    - {path: "{{ bulgaria_etc }}/sftp-keys", mode: "0700"}
+  loop_control:
+    label: "{{ item.path }}"
+  become: true
+
+- name: Check out the release
+  ansible.builtin.git:
+    repo: "{{ bulgaria_repo }}"
+    dest: "{{ bulgaria_dir }}"
+    version: "{{ bulgaria_release }}"
+    recursive: false
+    force: false
+  become: true
+  register: bulgaria_checkout
+
+- name: Hash the project's own edge files at this release
+  ansible.builtin.stat:
+    path: "{{ bulgaria_dir }}/{{ item }}"
+    checksum_algorithm: sha256
+  loop: "{{ bulgaria_upstream_sha256.keys() | list }}"
+  register: bulgaria_upstream
+  become: true
+
+- name: Refuse a release whose edge files changed until this role follows them
+  ansible.builtin.assert:
+    that: item.stat.checksum == bulgaria_upstream_sha256[item.item]
+    fail_msg: >-
+      {{ item.item }} changed at {{ bulgaria_release }}: compare it with this role's
+      Caddyfile and Compose override, then update bulgaria_upstream_sha256.
+    quiet: true
+  loop: "{{ bulgaria_upstream.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+# --- Keys and the private control certificate ----------------------------------------
+- name: Generate the Media API's SFTP key and the SFTP server's host key (once)
+  community.crypto.openssh_keypair:
+    path: "{{ bulgaria_etc }}/sftp-keys/{{ item }}"
+    type: ed25519
+    comment: "the-bulgaria-we-lost-staging {{ item }}"
+    mode: "0600"
+  loop: [media_ed25519, ssh_host_ed25519_key]
+  become: true
+
+- name: Read the host key's fingerprint, which the Media API pins
+  ansible.builtin.command:
+    argv: [ssh-keygen, -l, -E, sha256, -f, "{{ bulgaria_etc }}/sftp-keys/ssh_host_ed25519_key.pub"]
+  register: bulgaria_hostkey
+  changed_when: false
+  check_mode: false
+  become: true
+
+- name: Keep the fingerprint
+  ansible.builtin.set_fact:
+    bulgaria_sftp_fingerprint: "{{ bulgaria_hostkey.stdout.split()[1] }}"
+
+- name: Look for the control certificate
+  ansible.builtin.stat:
+    path: "{{ bulgaria_etc }}/control-tls/ca.pem"
+  register: bulgaria_control_tls
+  become: true
+
+# The project's own script: a private CA, and a certificate for "edge" signed by it.
+- name: Issue the control certificate (once)
+  ansible.builtin.command:
+    argv: [sh, scripts/staging-control-tls.sh, "{{ bulgaria_etc }}/control-tls"]
+    chdir: "{{ bulgaria_dir }}"
+  changed_when: true
+  become: true
+  when: not bulgaria_control_tls.stat.exists
+
+- name: Check how long the control certificate lasts
+  ansible.builtin.command:
+    argv: [openssl, x509, -noout, -checkend, "{{ bulgaria_control_tls_min_days * 86400 }}",
+           -in, "{{ bulgaria_etc }}/control-tls/edge.pem"]
+  register: bulgaria_control_tls_days
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  become: true
+
+- name: Refuse to go on with a control certificate about to expire
+  ansible.builtin.assert:
+    that: bulgaria_control_tls_days.rc == 0
+    fail_msg: >-
+      The control certificate expires within {{ bulgaria_control_tls_min_days }} days. Move
+      {{ bulgaria_etc }}/control-tls aside and run this playbook again (runbook).
+    quiet: true
+
+# --- Settings -------------------------------------------------------------------------
+- name: Read the company kit's mail settings
+  ansible.builtin.slurp:
+    src: "{{ bulgaria_mail_settings }}"
+  register: bulgaria_mail_file
+  become: true
+  no_log: true
+
+# The kit writes them in quotes; one layer of matching quotes comes off.
+- name: Keep only the mail settings
+  ansible.builtin.set_fact:
+    bulgaria_mail: >-
+      {{ bulgaria_mail | default({}) | combine({item.0: (item.1[1:-1]
+         if item.1[:1] in ['"', "'"] and item.1[-1:] == item.1[:1] and item.1 | length > 1
+         else item.1)}) }}
+  loop: >-
+    {{ (bulgaria_mail_file.content | b64decode).splitlines()
+       | select('match', '^EMAIL_(HOST|PORT|USER|PASSWORD|FROM)=') | map('split', '=', 1) | list }}
+  no_log: true
+
+# They go into the settings in single quotes, which Compose reads literally.
+- name: Require all five, none with a quote of its own
+  ansible.builtin.assert:
+    that:
+      - bulgaria_mail.keys() | list | length == 5
+      - bulgaria_mail.values() | select | list | length == 5
+      - bulgaria_mail.values() | select('search', "'") | list | length == 0
+    fail_msg: "{{ bulgaria_mail_settings }} lacks some of EMAIL_HOST, _PORT, _USER, _PASSWORD, _FROM, or one holds a quote."
+    quiet: true
+  no_log: true
+
+- name: Write the settings, the Compose override and the Caddyfile
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ bulgaria_etc }}/{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "0600"
+  loop:
+    - {src: staging.env.j2, dest: staging.env}
+    - {src: compose.homelab.yaml.j2, dest: compose.homelab.yaml}
+    - {src: Caddyfile.j2, dest: Caddyfile}
+  loop_control:
+    label: "{{ item.dest }}"
+  register: bulgaria_config
+  become: true
+  no_log: true
+  diff: false
+
+# --- Run --------------------------------------------------------------------------------
+# Builds the three images from the release (tagged with it) and waits for every health
+# check. Compose recreates only what changed. It prints "Built" even for a fully cached
+# build, so only containers, networks and volumes count as a change.
+- name: Build and start the stack
+  ansible.builtin.command:
+    argv: [docker, compose, -p, "{{ bulgaria_project }}", -f, compose.yaml, -f, compose.staging.yaml,
+           -f, "{{ bulgaria_etc }}/compose.homelab.yaml", --env-file, "{{ bulgaria_etc }}/staging.env",
+           up, -d, --build, --wait, --wait-timeout, "600"]
+    chdir: "{{ bulgaria_dir }}"
+  register: bulgaria_up
+  changed_when: bulgaria_up.stderr is search('(Started|Created|Recreated)')
+  become: true
+  timeout: 3600
+  when: not ansible_check_mode
+
+# --- Effect -----------------------------------------------------------------------------
+- name: Read what is published
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      docker ps --filter label=com.docker.compose.project={{ bulgaria_project }} \
+        --format '{{ "{{" }}.Names{{ "}}" }} {{ "{{" }}.Ports{{ "}}" }}' | sort
+    executable: /bin/bash
+  register: bulgaria_ports
+  changed_when: false
+  check_mode: false
+  become: true
+
+- name: Assert that only its Caddy is published, on the overlay address
+  ansible.builtin.assert:
+    that:
+      - bulgaria_ports.stdout_lines | length == 7
+      - bulgaria_ports.stdout is search(wg_overlay_ip ~ ':' ~ bulgaria_port ~ '->80/tcp')
+      - bulgaria_ports.stdout | regex_findall('[0-9.]+:[0-9]+->') | length == 1
+    fail_msg: "{{ bulgaria_ports.stdout_lines }}"
+    quiet: true
+  when: not ansible_check_mode
+
+- name: Ask its Caddy for the site, the API's health and a private path
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      for p in /healthz /api/v1/health /media/health/live /internal/operations/v1/alerts; do
+        printf '%s %s\n' "$p" "$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 \
+          -H 'Host: {{ bulgaria_name }}' http://{{ wg_overlay_ip }}:{{ bulgaria_port }}$p)"
+      done
+    executable: /bin/bash
+  register: bulgaria_answers
+  changed_when: false
+  check_mode: false
+  retries: 10
+  delay: 6
+  until: "'/api/v1/health 200' in bulgaria_answers.stdout_lines"
+
+- name: Assert the answers
+  ansible.builtin.assert:
+    that:
+      - "'/healthz 200' in bulgaria_answers.stdout_lines"
+      - "'/api/v1/health 200' in bulgaria_answers.stdout_lines"
+      - "'/media/health/live 200' in bulgaria_answers.stdout_lines"
+      - "'/internal/operations/v1/alerts 404' in bulgaria_answers.stdout_lines"
+    fail_msg: "{{ bulgaria_answers.stdout_lines }}"
+    quiet: true
+
+# The project's own check, through node1 over WireGuard (the owner's path): the site, the
+# API, search, the Media API, SFTP write/read/delete, the worker's heartbeat, 404 on the
+# private paths and 401 on the administration. Needs the name on the edge (edge.yml).
+- name: Run the project's staging check against https://bulgaria.<homelab_names>
+  ansible.builtin.command:
+    argv: [sh, scripts/staging-check.sh, "{{ bulgaria_etc }}/staging.env", "https://{{ bulgaria_name }}"]
+    chdir: "{{ bulgaria_dir }}"
+  register: bulgaria_check
+  changed_when: false
+  become: true
+  when: not ansible_check_mode
+
+- name: Show it
+  ansible.builtin.debug:
+    var: bulgaria_check.stdout_lines
+  when: not ansible_check_mode
+
+# The one step that is the owner's: their address and their password.
+- name: Install the owner's first-administrator command
+  ansible.builtin.template:
+    src: bulgaria-first-admin.sh.j2
+    dest: /usr/local/sbin/bulgaria-first-admin
+    owner: root
+    group: root
+    mode: "0755"
+  become: true

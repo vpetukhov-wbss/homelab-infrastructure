@@ -1,0 +1,26 @@
+#!/bin/bash
+# Managed by Ansible (homelab), role bulgaria_archive: creates TheBulgariaWeLost's first
+# administrator with the project's own one-time command. The owner types the password in
+# their own terminal; it reaches the container through the environment, never through
+# arguments, and is stored only as the application's hash.
+#
+#   sudo bulgaria-first-admin
+set -Eeuo pipefail
+usage() { echo "Употреба: sudo bulgaria-first-admin  (пита за имейл и парола и прави първия администратор; само веднъж)"; }
+case "${1:-}" in
+  "") ;;
+  -h|--help) usage; exit 0 ;;
+  *) usage >&2; exit 2 ;;
+esac
+[ "$(id -u)" -eq 0 ] || { echo "Пусни го така: sudo bulgaria-first-admin" >&2; exit 1; }
+
+read -rp 'Имейл на администратора: ' ADMIN_BOOTSTRAP_EMAIL
+IFS= read -rsp 'Нова парола (поне 12 знака, не се вижда): ' ADMIN_BOOTSTRAP_PASSWORD; echo
+IFS= read -rsp 'Същата парола още веднъж: ' again; echo
+[ "$ADMIN_BOOTSTRAP_PASSWORD" = "$again" ] || { echo "Двете пароли са различни. Пусни пак." >&2; exit 1; }
+export ADMIN_BOOTSTRAP_EMAIL ADMIN_BOOTSTRAP_PASSWORD
+export ADMIN_BOOTSTRAP_CONFIRM=CREATE_FIRST_ADMIN
+
+docker exec -e ADMIN_BOOTSTRAP_EMAIL -e ADMIN_BOOTSTRAP_PASSWORD -e ADMIN_BOOTSTRAP_CONFIRM \
+  "{{ bulgaria_project }}-api-1" npm run --silent bootstrap:admin
+echo "Готово. Влез на https://{{ bulgaria_name }}/login и включи двуфакторния вход на /mfa."

@@ -1,0 +1,39 @@
+---
+# TheBulgariaWeLost, the community archive (its own public repository, bulgaria_github_repo
+# in the inventory), in the project's own staging mode on node4. Private for now: only
+# node1's Caddy reaches it, under bulgaria.<homelab_names>, over WireGuard.
+# docs/runbooks/bulgaria-archive.md
+bulgaria_repo: "https://github.com/{{ bulgaria_github_repo }}.git"
+# A commit of main whose CI passed ("PR quality and API contract", 2026-12-05).
+bulgaria_release: ca9082c720f91da2f711737c0dd8acf2c4f3dc11
+bulgaria_project: the-bulgaria-we-lost-staging     # the project's own Compose name
+bulgaria_dir: /srv/bulgaria/checkout               # a clean checkout, root's
+bulgaria_etc: /etc/bulgaria-archive                # settings, keys, overrides (root 0700)
+bulgaria_name: "bulgaria.{{ homelab_names }}"
+bulgaria_port: 8095                                # its Caddy, on node4's overlay address
+bulgaria_edge_proxy: "{{ hostvars[groups['edge'][0]].wg_overlay_ip }}"
+# Mail through the company site's Zoho account (the owner's choice, 2026-12-07), read from
+# the company site's live settings at deploy time, so one password serves both.
+bulgaria_mail_settings: /var/lib/wbss/settings.env
+bulgaria_mail_name: "България, която изгубихме"
+# The project's private control certificate (edge <-> Media API) lasts 365 days.
+bulgaria_control_tls_min_days: 30
+# Ceilings, so that the archive cannot starve the rest of node4 (7 GB). Without a cap
+# MongoDB's cache alone would take half the machine. OpenSearch's heap is the project's
+# own 512 MB; the rest of its limit is for what the JVM takes outside the heap.
+bulgaria_mongo_cache_gb: "0.5"
+bulgaria_memory_limits:
+  mongo: 1536m
+  opensearch: 1536m
+  api: 768m
+  media: 1024m
+  web: 128m
+  sftp: 128m
+  edge: 128m
+# This role's Caddyfile and Compose override follow the project's at this release. A new
+# release that changes one of these files fails the run until they are compared and these
+# updated.
+bulgaria_upstream_sha256:
+  infra/staging/Caddyfile: 3211efca9e3bb690f44bf1a8b1dbc6463f3f24983be8d8a842e66cfaede5f6f7
+  compose.staging.yaml: d6e3212f06cf0c206fbefa7eba67b2338ddcab00f68fd6af07247d0915ae34c1
+  compose.yaml: 55a0207d516690c8dfec3d7140a66dc5c230e493fb56a3eea523d5fabc340425

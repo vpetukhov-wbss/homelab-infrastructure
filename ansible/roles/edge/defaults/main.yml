@@ -33,6 +33,8 @@ edge_homelab_private_sites:
   - {name: vault, upstream: "https://vault:8200", vault_tls: true}
   - {name: git, upstream: "http://{{ hostvars[edge_gitea_host].wg_overlay_ip }}:{{ edge_gitea_port }}"}
   - {name: rabbitmq, upstream: "http://{{ wg_overlay_ip }}:15672"}
+  # TheBulgariaWeLost on node4, its own Caddy in plain HTTP (role bulgaria_archive).
+  - {name: bulgaria, upstream: "http://{{ hostvars['node4-laptop'].wg_overlay_ip }}:8095"}
 
 # Public names: A records on the home address, kept current by homelab-ddns. A site
 # without an upstream answers 503 until its service is deployed.

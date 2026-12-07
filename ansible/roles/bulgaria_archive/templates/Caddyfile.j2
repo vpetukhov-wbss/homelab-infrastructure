@@ -1,0 +1,41 @@
+# Managed by Ansible (homelab), role bulgaria_archive. The project's own routes
+# (infra/staging/Caddyfile), served in plain HTTP behind node1's Caddy, which holds the
+# certificate and is the only proxy trusted for the visitor's address.
+{
+	auto_https off
+	servers {
+		trusted_proxies static {{ bulgaria_edge_proxy }}/32
+	}
+}
+
+http://{$STAGING_HOST} {
+	@private path /internal /internal/*
+	handle @private {
+		respond 404
+	}
+
+	handle /api/* {
+		reverse_proxy api:3000
+	}
+
+	handle /media/* {
+		request_body {
+			max_size 34MiB
+		}
+		reverse_proxy media:8080
+	}
+
+	handle {
+		reverse_proxy web:8080
+	}
+}
+
+https://edge:8443 {
+	tls /run/control-tls/edge.pem /run/control-tls/edge.key
+	handle /internal/media/* {
+		reverse_proxy api:3000
+	}
+	handle {
+		respond 404
+	}
+}

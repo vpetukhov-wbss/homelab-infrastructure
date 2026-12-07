@@ -1,0 +1,75 @@
+---
+# TheBulgariaWeLost (role bulgaria_backup): its copies live on node3, beside the
+# company's, under the same 14-day limit.
+- name: Read the settings of the archive and of its backup
+  ansible.builtin.include_vars:
+    file: "{{ role_path }}/../{{ item.role }}/defaults/main.yml"
+    name: "{{ item.name }}"
+  loop:
+    - {role: bulgaria_archive, name: restore_drill_stack}
+    - {role: bulgaria_backup, name: restore_drill_job}
+  loop_control:
+    label: "{{ item.role }}"
+
+- name: List the archive's copies on node3
+  ansible.builtin.find:
+    paths: "{{ restore_drill_company_store }}"
+    patterns: 'archive-bulgaria-*.tar.enc'
+  delegate_to: "{{ restore_drill_company_host }}"
+  register: restore_drill_bulgaria_found
+
+- name: Assert that a recent copy of the archive exists
+  ansible.builtin.assert:
+    that:
+      - restore_drill_bulgaria_found.files | length > 0
+      - (now(utc=true) - (restore_drill_bulgaria_latest | regex_replace('^archive-bulgaria-(\\d{8}T\\d{6}Z)\\.tar\\.enc$', '\\1')
+         | to_datetime('%Y%m%dT%H%M%SZ'))).total_seconds() < restore_drill_max_age_hours * 3600
+    fail_msg: "No copy of the archive on node3 younger than {{ restore_drill_max_age_hours }} h."
+    quiet: true
+  vars: &restore_drill_bulgaria_vars
+    restore_drill_bulgaria_latest: >-
+      {{ (restore_drill_bulgaria_found.files | map(attribute='path') | map('basename') | sort | last) | default('') }}
+
+- name: Install the archive's drill
+  ansible.builtin.template:
+    src: bulgaria-restore-drill.sh.j2
+    dest: /usr/local/sbin/homelab-bulgaria-restore-drill
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Restore the archive
+  vars: *restore_drill_bulgaria_vars
+  block:
+    - name: Copy the newest copy of the archive (still encrypted)
+      ansible.builtin.fetch:
+        src: "{{ restore_drill_company_store }}/{{ restore_drill_bulgaria_latest }}"
+        dest: "/var/tmp/{{ restore_drill_bulgaria_latest }}"
+        flat: true
+      delegate_to: "{{ restore_drill_company_host }}"
+      changed_when: false
+
+    - name: Run the archive's drill
+      ansible.builtin.command:
+        cmd: "timeout -k 30 900 /usr/local/sbin/homelab-bulgaria-restore-drill /var/tmp/{{ restore_drill_bulgaria_latest }}"
+        stdin: "{{ vault_backup_passphrase }}"
+      register: restore_drill_bulgaria_run
+      changed_when: false
+      failed_when: false
+      no_log: true
+  always:
+    - name: Remove the archive's copy
+      ansible.builtin.file:
+        path: "/var/tmp/{{ restore_drill_bulgaria_latest }}"
+        state: absent
+      changed_when: false
+
+- name: Report the archive's drill
+  ansible.builtin.debug:
+    msg: "{{ restore_drill_bulgaria_run.stdout_lines + restore_drill_bulgaria_run.stderr_lines }}"
+
+- name: Assert that the archive was restored
+  ansible.builtin.assert:
+    that: restore_drill_bulgaria_run.rc == 0
+    fail_msg: The archive's drill failed; see the report above.
+    quiet: true
