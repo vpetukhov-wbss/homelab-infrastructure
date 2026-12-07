@@ -9,7 +9,7 @@ Type=oneshot
 # CF_API_TOKEN. Read by the service manager, so the account below never reads the file.
 EnvironmentFile={{ stack_dir }}/cloudflare.env
 Environment=DDNS_ZONE={{ homelab_domain }}
-Environment="DDNS_NAMES={% for site in edge_public_sites %}{{ site.name }}.{{ homelab_names }} {% endfor %}"
+Environment="DDNS_NAMES={% for site in edge_public_sites %}{{ site.fqdn }} {% endfor %}"
 ExecStart=/usr/local/sbin/homelab-ddns
 DynamicUser=yes
 NoNewPrivileges=yes

@@ -19,6 +19,10 @@ services:
       - {{ stack_dir }}/Caddyfile:/etc/caddy/Caddyfile:ro
       # Vault's certificate (not its key), to check Vault's TLS when proxying to it.
       - {{ stack_dir }}/vault-tls/vault.crt:/etc/caddy/vault.crt:ro
+{% if edge_company_site %}
+      # The root of the company proxy's own authority, to check its certificates.
+      - {{ stack_dir }}/company-root.crt:/etc/caddy/company-root.crt:ro
+{% endif %}
       - caddy_data:/data
       - caddy_config:/config
 

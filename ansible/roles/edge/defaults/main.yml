@@ -26,7 +26,8 @@ edge_lan_ip: "{{ lan_address.split('/')[0] }}"
 # Private names: A records on the overlay address, one wildcard certificate (DNS-01), so
 # the names stay out of Certificate Transparency logs. Each answers the servers and the
 # owner's devices only.
-edge_private_sites:
+edge_private_sites: "{{ edge_homelab_private_sites + (edge_company_private_sites if edge_company_site else []) }}"
+edge_homelab_private_sites:
   # By service name on the stack's own network: through this node's overlay address the
   # packet would come back over the same bridge and ufw would drop it (the runner's trap).
   - {name: vault, upstream: "https://vault:8200", vault_tls: true}
@@ -35,10 +36,28 @@ edge_private_sites:
 
 # Public names: A records on the home address, kept current by homelab-ddns. A site
 # without an upstream answers 503 until its service is deployed.
-edge_public_sites:
+edge_public_sites: "{{ edge_homelab_public_sites + (edge_company_public_sites if edge_company_site else []) }}"
+edge_homelab_public_sites:
   # HomeLab Pulse's dashboard (nginx) on node4, over WireGuard. Its ingest port is not
   # behind any public name.
-  - {name: pulse, upstream: "http://{{ hostvars['node4-laptop'].wg_overlay_ip }}:8088"}
+  - {name: pulse, fqdn: "pulse.{{ homelab_names }}", upstream: "http://{{ hostvars['node4-laptop'].wg_overlay_ip }}:8088"}
+
+# The company's site: the wbss deployment kit on node4 in TLS_MODE=upstream, its own Caddy
+# on the overlay address. Off until its go-live (docs/runbooks/company-site.md): with it
+# off, nothing of it is published, resolved or trusted here.
+#   apex and portal  public, proxied to that Caddy over TLS checked against its own root
+#   www              public, a redirect to the apex
+#   admin            private, admin.<homelab_names>, the overlay only
+edge_company_site: false
+edge_company_host: node4-laptop
+edge_company_proxy_container: wbss-production-proxy-1
+edge_company_upstream: "https://{{ hostvars[edge_company_host].wg_overlay_ip }}:443"
+edge_company_public_sites:
+  - {name: company, fqdn: "{{ homelab_domain }}", company: true}
+  - {name: company-www, fqdn: "www.{{ homelab_domain }}", redirect: "{{ homelab_domain }}"}
+  - {name: company-portal, fqdn: "portal.{{ homelab_domain }}", company: true}
+edge_company_private_sites:
+  - {name: admin, company: true}
 
 # Only Let's Encrypt may issue for names under homelab_names (CAA).
 edge_caa_issuer: letsencrypt.org
