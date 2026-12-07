@@ -119,11 +119,10 @@ flowchart LR
     internet -. "UDP 51821–51824 forwarded (2026-12-04)<br/>the owner's devices since 2026-12-05<br/>then 2345 is closed" .-> peer
 
     lanhost -- "SSH, LAN subnet only" --> nodessh["node1 :2222<br/>node2 :22 · node3 :22<br/>keys only · Fail2Ban"]
-    lanhost -- "HTTP" --> caddy["node1 Caddy<br/>:80 (no TLS yet)<br/>no router forward yet"]
+    lanhost -- "HTTPS" --> caddy["node1 Caddy, public listener<br/>public names only, HSTS<br/>no router forward yet"]
     lanhost -- "adds a route<br/>to 10.44.0.x" --x guard{{"overlay guard<br/>raw table: drops overlay<br/>traffic not from wg1"}}
     peer --> guard
-    caddy -- "reverse proxy" --> guard
-    guard --> svc["overlay-only services<br/>PostgreSQL · Redis<br/>Sentinel · RabbitMQ<br/>Vault · SFTP<br/>Gitea · app host"]
+    guard --> svc["overlay-only services<br/>PostgreSQL · Redis<br/>Sentinel · RabbitMQ<br/>Vault · SFTP<br/>Gitea · app host<br/>private names: Caddy's private listener"]
 ~~~
 
 Docker's port publishing bypasses ufw, so the bind address alone did not keep overlay

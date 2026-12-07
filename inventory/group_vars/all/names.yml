@@ -1,0 +1,5 @@
+---
+# Every service name sits under this suffix: vault.<suffix>, git.<suffix>, pulse.<suffix>.
+# The domain itself is set in the git-ignored inventory (homelab_domain); its DNS is at
+# Cloudflare, and the apex and www stay for the company's own site.
+homelab_names: "homelab.{{ homelab_domain }}"

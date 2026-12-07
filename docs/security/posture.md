@@ -16,7 +16,7 @@ What each machine listens on, and from where it can be reached.
 
 | Host | Reachable from the LAN | Overlay only (`10.44.0.x`, via `wg1`) | Loopback only |
 |---|---|---|---|
-| node1-gateway | 2222 SSH (LAN subnet only), 80 Caddy; 443 is published but nothing listens behind it; 51821/udp WireGuard (router: 51821) | 2022 SFTP, 8200 Vault, 26379 Sentinel, 5672 + 15672 RabbitMQ | — |
+| node1-gateway | 2222 SSH (LAN subnet only); 443 + 80 Caddy's public listener on the LAN address only (public names; 80 only redirects them); 51821/udp WireGuard (router: 51821) | 443 + 80 Caddy's private listener (the private names), 2022 SFTP, 8200 Vault, 26379 Sentinel, 5672 + 15672 RabbitMQ | — |
 | node2-data-replica | 22 SSH (LAN subnet only); 51821/udp WireGuard (router: 51822) | 5432 PostgreSQL, 6379 Redis, 26379 Sentinel | — |
 | node3-data | 22 SSH (LAN subnet only); 51821/udp WireGuard (router: 51823); 6666 + 6667/udp netconsole, each from one sender's address (node1, node2) | 5432 PostgreSQL, 6379 Redis, 26379 Sentinel, 8080 nginx, 3000 + 2223 Gitea | — |
 | node4 (laptop) | 2345 SSH from any source, including the router forward (the tracked exception), 51821/udp WireGuard (router: 51824) | 4566 LocalStack (since 2026-12-06; no authentication: WireGuard is its only gate; rootless Docker, so ufw applies) | — |
@@ -150,7 +150,8 @@ to "allow routed"). Inbound:
   scoped to that range; before, `wg1` was trusted from any source.
 - on `wg1`, SSH only from the devices' range `10.44.1.0/24`.
 
-Beyond that, node1 opens 80/443. The legacy `wg0` port and its SSH rule were removed on
+Beyond that, node1 opens 80/443 through Docker's publishing (ufw does not decide them):
+the public listener on the LAN address, the private one on the overlay address. The legacy `wg0` port and its SSH rule were removed on
 2026-12-04.
 
 ### netconsole (node3)
@@ -265,7 +266,8 @@ Gitea snapshots, pulled into the next archive).
 |---|---|---|
 | **No outside heartbeat** | Since 2026-12-04 every node sends alerts through ntfy, and a dead node is reported by the others. A power or Internet cut of the whole house sends nothing. Whoever learns the ntfy topic can read the alerts | An outside heartbeat (plan R2.1, owner's decision); later HomeLab Pulse |
 | **Vault holds nothing yet** | Secrets still sit in ansible-vault files. Since 2026-12-05 the paper unseal key alone can make a new root token: anyone on the overlay can start or cancel a `generate-root` attempt, and only the key finishes it | The restore drill with the paper key, then the first consumers (roadmap M7). The nightly Raft snapshot runs since 2026-12-06 |
-| **No TLS at the edge** | Caddy serves plain HTTP. Nothing is public yet: the router forwards neither 80 nor 443. Since 2026-12-05 Gitea answers only the overlay, where WireGuard encrypts it | The owner's domain (decided 2026-12-05), a Let's Encrypt certificate and HSTS, then the router forward (roadmap M6) |
+| **Cloudflare token on node1** | Since 2026-12-07 Caddy (DNS-01) and `homelab-ddns` hold a token that can edit every record of the company's zone. Whoever owns node1 can repoint the mail (MX) or any name, or get certificates for the zone. Cloudflare cannot scope a token to some records only | Move `_acme-challenge` for `homelab.` to a zone of its own (CNAME delegation) and give node1 a token for that zone only; the DDNS records would then need the same. Until then: node1 is already the security boundary, and the token is in the leak runbook |
+| **No public ingress yet** | Caddy serves the public names over HTTPS with HSTS since 2026-12-07, but the router forwards neither 80 nor 443, so nothing is reachable from the Internet | The router forward of TCP 443 and 80 to node1, then the check from outside (roadmap M6) |
 | **Backup key next to the archives** | Whoever takes node1's disk can decrypt its archives | Encrypt to an `age` public key; keep the identity offline |
 | **No off-site backup** | Both copies are in the same building | Weekly copy off site |
 | **No disk is encrypted** | Whoever takes node4's disk gets the vault password file and three SSH keys without a passphrase | Owner's decision: disk encryption at a reinstall, a typed vault password, or accept it |

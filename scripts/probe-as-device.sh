@@ -8,15 +8,16 @@
 # endpoint differs: the servers' own address, not the router's forwarded ports. Every
 # node takes the throwaway key as a runtime-only peer (wg1.conf has no SaveConfig, so a
 # restart of wg1 would forget it too). scripts/probe-services.py then runs inside the
-# namespace. On exit, whatever happened, the peers, the namespace and the key go away,
-# and the script checks that they did.
+# namespace, with --names for the private names when the inventory sets homelab_domain.
+# On exit, whatever happened, the peers, the namespace and the key go away, and the
+# script checks that they did.
 #
 # The wg tool's AppArmor profile reads keys only under /etc/wireguard, so the key stays
 # there for the minute the probe takes.
 set -Eeuo pipefail
 
 if [ "${1:-}" = -h ] || [ "${1:-}" = --help ]; then
-  sed -n '2,15s/^# \{0,1\}//p' "$0"
+  sed -n '2,16s/^# \{0,1\}//p' "$0"
   exit 0
 fi
 [ $# -eq 0 ] || { echo "usage: $0 [--help]" >&2; exit 2; }
@@ -30,6 +31,10 @@ key=/etc/wireguard/probe-device.key
 ns=hl-probe
 
 cd "$repo/ansible"
+
+domain=$("$(dirname "$ansible")/ansible-inventory" --host "$controller" 2>/dev/null |
+  python3 -c 'import json, sys; print(json.load(sys.stdin).get("homelab_domain", ""))') || domain=
+names=${domain:+homelab.$domain}
 
 fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 
@@ -69,9 +74,10 @@ run "$nodes" -m command -a "wg set wg1 peer $pub allowed-ips $addr/32" >/dev/nul
 
 cat > "$node_part" <<'EOF'
 #!/bin/sh
-# Run as root on the controller by probe-as-device.sh. Args: probe script, address, key, ns.
+# Run as root on the controller by probe-as-device.sh. Args: probe script, address, key, ns,
+# and the names' suffix (may be empty).
 set -eu
-probe=$1 addr=$2 key=$3 ns=$4
+probe=$1 addr=$2 key=$3 ns=$4 names=${5:-}
 ip netns add "$ns"
 ip link add "$ns" type wireguard      # made here, so its UDP socket stays in this namespace
 wg set "$ns" private-key "$key"
@@ -89,12 +95,12 @@ ip -n "$ns" link set lo up
 ip -n "$ns" link set "$ns" up
 ip -n "$ns" route add 10.44.0.0/24 dev "$ns"
 echo "From $addr (the owner's devices' range), over wg1:"
-exec ip netns exec "$ns" python3 "$probe"
+exec ip netns exec "$ns" python3 "$probe" ${names:+--names "$names"}
 EOF
 
 ANSIBLE_LOAD_CALLBACK_PLUGINS=1 ANSIBLE_STDOUT_CALLBACK=ansible.builtin.json \
   "$ansible" "$controller" -b -m script \
-  -a "$node_part $repo/scripts/probe-services.py $addr $key $ns" 2>/dev/null |
+  -a "$node_part $repo/scripts/probe-services.py $addr $key $ns $names" 2>/dev/null |
   python3 -c '
 import json, sys
 result = json.load(sys.stdin)["plays"][0]["tasks"][0]["hosts"]

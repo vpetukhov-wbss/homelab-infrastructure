@@ -1,0 +1,10 @@
+# Managed by Ansible (homelab)
+[Unit]
+Description=Check the home address every five minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+
+[Install]
+WantedBy=timers.target

@@ -10,12 +10,38 @@ sftp_data_dir: "{{ stack_dir }}/sftp_data"
 edge_app_backend_host: node3-data
 edge_app_backend_port: 8080
 
-# Gitea is reached through this edge under a path prefix, since there is no DNS name
-# to give it a vhost of its own yet. Its ROOT_URL must match this prefix exactly or
-# every generated link points somewhere that does not exist.
+# Gitea's name is git.<homelab_names>. Its old address, http://<overlay>/git/, only
+# redirects there now.
 edge_gitea_host: node3-data
 edge_gitea_port: 3000
 edge_gitea_prefix: /git
+
+# --- Names and certificates ----------------------------------------------------------
+# Two listeners, so a private name cannot be served to the Internet by a mistake in a
+# matcher: the private one is published on the overlay address only, the public one on
+# the LAN address that the router forwards to. Inside the container the private one is
+# 8443/8080, since both cannot be 443.
+edge_lan_ip: "{{ lan_address.split('/')[0] }}"
+
+# Private names: A records on the overlay address, one wildcard certificate (DNS-01), so
+# the names stay out of Certificate Transparency logs. Each answers the servers and the
+# owner's devices only.
+edge_private_sites:
+  # By service name on the stack's own network: through this node's overlay address the
+  # packet would come back over the same bridge and ufw would drop it (the runner's trap).
+  - {name: vault, upstream: "https://vault:8200", vault_tls: true}
+  - {name: git, upstream: "http://{{ hostvars[edge_gitea_host].wg_overlay_ip }}:{{ edge_gitea_port }}"}
+  - {name: rabbitmq, upstream: "http://{{ wg_overlay_ip }}:15672"}
+
+# Public names: A records on the home address, kept current by homelab-ddns. A site
+# without an upstream answers 503 until its service is deployed.
+edge_public_sites:
+  - {name: pulse, upstream: ""}
+
+# Only Let's Encrypt may issue for names under homelab_names (CAA).
+edge_caa_issuer: letsencrypt.org
+# Set to the staging directory to test issuance without touching the production limits.
+edge_acme_ca: https://acme-v02.api.letsencrypt.org/directory
 
 # Vault stays on loopback until a human has run `vault operator init` and stored the
 # unseal keys offline: whoever initialises a reachable, uninitialised Vault owns it.
@@ -23,3 +49,9 @@ edge_gitea_prefix: /git
 # A reset Vault is brought back here with `-e vault_publish_ip=127.0.0.1` until the owner
 # has run scripts/vault-init.sh on node4 (docs/runbooks/vault-init.md).
 vault_publish_ip: 127.0.0.1
+
+# The local Caddy build. Its tag changes whenever an input changes, which is what makes
+# the role rebuild it.
+edge_caddy_version: "v{{ image_caddy | regex_replace('^caddy:([0-9.]+).*$', '\\1') }}"
+edge_caddy_inputs: "{{ (image_caddy ~ image_caddy_builder ~ caddy_dns_cloudflare_version) | hash('sha1') }}"
+edge_caddy_image: "homelab/caddy:{{ edge_caddy_version }}-cloudflare-{{ edge_caddy_inputs[:8] }}"

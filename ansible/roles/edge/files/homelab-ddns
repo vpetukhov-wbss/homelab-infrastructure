@@ -1,0 +1,83 @@
+#!/usr/bin/env python3
+"""Keep the public names' A records on the home address, through the Cloudflare API.
+
+Run by homelab-ddns.timer on the edge node. Environment, from the unit:
+  CF_API_TOKEN  a token with DNS edit on the zone
+  DDNS_ZONE     the zone, e.g. example.com
+  DDNS_NAMES    the public names, space-separated, e.g. "pulse.homelab.example.com"
+
+The home address comes from Cloudflare itself (1.1.1.1/cdn-cgi/trace over IPv4), so no
+other service learns it. A record is created when missing and changed when it differs;
+anything else is left alone. Prints only what it changed; exits 1 on any failure, which
+leaves the unit failed for the node's alerts.
+"""
+import ipaddress
+import json
+import os
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+
+API = "https://api.cloudflare.com/client/v4"
+TRACE = "https://1.1.1.1/cdn-cgi/trace"
+TTL = 120
+
+
+def home_address():
+    with urllib.request.urlopen(TRACE, timeout=10) as response:
+        lines = response.read().decode().splitlines()
+    fields = dict(line.split("=", 1) for line in lines if "=" in line)
+    address = ipaddress.ip_address(fields["ip"])
+    if address.version != 4 or not address.is_global:
+        raise RuntimeError(f"the trace saw {address}, not a public IPv4 address")
+    return str(address)
+
+
+def api(method, path, body=None):
+    request = urllib.request.Request(
+        API + path, method=method,
+        data=None if body is None else json.dumps(body).encode(),
+        headers={"Authorization": f"Bearer {os.environ['CF_API_TOKEN']}",
+                 "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(request, timeout=15) as response:
+            data = json.load(response)
+    except urllib.error.HTTPError as exc:
+        raise RuntimeError(f"Cloudflare {method} {path.split('?')[0]}: {exc.code} "
+                           f"{exc.read().decode(errors='replace')[:300]}") from None
+    if not data.get("success"):
+        raise RuntimeError(f"Cloudflare {method} {path.split('?')[0]}: {data.get('errors')}")
+    return data["result"]
+
+
+def main():
+    zone_name = os.environ["DDNS_ZONE"]
+    names = os.environ["DDNS_NAMES"].split()
+    address = home_address()
+    zones = api("GET", "/zones?" + urllib.parse.urlencode({"name": zone_name}))
+    if len(zones) != 1:
+        raise RuntimeError(f"the token sees {len(zones)} zones named {zone_name}")
+    records_path = f"/zones/{zones[0]['id']}/dns_records"
+    for name in names:
+        if not name.endswith("." + zone_name):
+            raise RuntimeError(f"{name} is not in {zone_name}")
+        found = api("GET", records_path + "?" + urllib.parse.urlencode({"type": "A", "name": name}))
+        if not found:
+            api("POST", records_path, {"type": "A", "name": name, "content": address,
+                                       "ttl": TTL, "proxied": False, "comment": "homelab-ddns"})
+            print(f"{name}: created on {address}")
+        elif len(found) > 1:
+            raise RuntimeError(f"{name} has {len(found)} A records; expected one")
+        elif found[0]["content"] != address:
+            api("PATCH", f"{records_path}/{found[0]['id']}", {"content": address})
+            print(f"{name}: {found[0]['content']} -> {address}")
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (OSError, RuntimeError, KeyError, ValueError) as exc:
+        print(f"homelab-ddns: {exc}", file=sys.stderr)
+        sys.exit(1)

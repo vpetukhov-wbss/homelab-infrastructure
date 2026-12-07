@@ -26,6 +26,7 @@
 | Vault root token | **nowhere**: `vault-init.sh` handed it to the setup, which revoked it in the same run; it was never shown | — | a new one from the paper key, only when needed (runbook, "Break glass") |
 | The owner's Vault login (`vpetukhov`, policy `admin`) | the owner (password manager) | Vault | a new root token from the paper key, then a new password |
 | Vault AppRole `backup` (role ID and secret ID; snapshot only, from inside the Vault container only) | `inventory/group_vars/homelab/vault_approle.yml` (2026-12-06); rendered for the backup job into node1's `/etc/homelab/backup.env` (root, 0600) | ansible-vault (homelab password) | a bundle made after 2026-12-06, or a new secret ID: the owner's `admin` login can write `auth/approle/role/backup/secret-id`, and a `vault-bootstrap.sh` re-run (root token from the paper key) replaces it |
+| Cloudflare API token (`vault_cloudflare_api_token`; DNS edit and zone read on the company's zone only). **Whoever holds it can change every record of that zone, the mail records included** | `inventory/group_vars/homelab/cloudflare.yml` (2026-12-07, typed by the owner into `scripts/set-cloudflare-token.sh`, never shown); rendered into node1's `~/stacks/edge/cloudflare.env` (0600) for Caddy's DNS-01 and `homelab-ddns` | ansible-vault (homelab password) | a bundle made after 2026-12-07, or a new token: the owner creates it in the Cloudflare dashboard and runs the script again, then the `edge` role |
 
 Variable names, without values, are listed in
 [`inventory/secrets.example.yml`](../../inventory/secrets.example.yml).
@@ -98,3 +99,9 @@ copies off the controller, and never in `/tmp`: on Ubuntu it is tmpfs, which is 
 4. Decide whether the repository history must be rewritten.
 5. Check logs for use of the secret.
 6. Add a check that makes the same mistake harder to repeat.
+
+**The Cloudflare token** (it can change every record of the company's zone): the owner
+deletes it in the Cloudflare dashboard (Profile, API Tokens) and checks the zone's records
+and the audit log (Manage Account, Audit Log) for changes nobody made, the MX records
+first. Then a new token with the same two permissions, `scripts/set-cloudflare-token.sh`
+on node4, and the `edge` playbook, which writes it to node1.

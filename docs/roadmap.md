@@ -60,7 +60,7 @@ from every machine; nothing from the LAN or the Internet unless named public bel
 | 2 | Kernel reboots: node3 (the Redis master moves to node2 first), node2, then node4 last | go-ahead given 2026-12-06 („рестартирай машините ти“); the Windows stick out of node2; at home for node4 | each node on its new kernel; replication, quorum, firewall, guard and WireGuard up after boot |
 | 3 | Every service from the owner's devices and between the machines (PostgreSQL's `pg_hba` admits only `10.44.0.0/24` today); a connection sheet in Bulgarian | runs one test script on the Windows laptop | every port answers from `10.44.1.11` and from each node; none along the LAN route |
 | 4 | LocalStack on node4: the last community image, pinned by digest and frozen, overlay only; Lambda, EventBridge and SQS (the owner's ask) | — | S3, SQS, Lambda and EventBridge round trips from another node |
-| 5 | Domain: public names (Pulse, apps) by HTTP-01 on the home address, kept current by an updater; private names on overlay addresses, certificates by DNS-01 (M6) | the domain and its DNS host; an API token typed into ansible-vault in their own window; router TCP 80/443 to node1 | from mobile data: public names HTTPS-only, private names do not answer |
+| 5 | Domain: public names (Pulse, apps) on the home address, kept current by an updater; private names on the overlay address; one wildcard certificate by DNS-01 for all (M6) | the domain and its DNS host; an API token typed into ansible-vault in their own window; router TCP 443 and 80 to node1 | from mobile data: public names HTTPS-only, private names do not answer |
 | 6 | HomeLab Pulse: agents on all four, receiver on node4, dashboard public through Caddy (M5) | — | the dashboard loads from mobile data; disk, backup age, replication, quorum and SMART alerts reach the phone |
 | 7 | Vaultwarden on node4, on a private name with HTTPS (M5) | creates their account | login over WireGuard; backup and restore drill |
 | 8 | MongoDB 8 on node4, after its reboot (M5) | — | backup and restore drill |
@@ -79,7 +79,11 @@ owner's laptop key with stable host keys. 15 of 15 services answer from every no
 the devices' range itself (`scripts/probe-as-device.sh`), 0 of 15 along the LAN route. The
 owner's laptop, iPhone and all four nodes had fresh handshakes at the time.
 Stage 4: done on 2026-12-06 (M5, LocalStack). That it comes back after a reboot is proven
-with node4's reboot in stage 2.
+with node4's reboot in stage 2. Stage 5, 2026-12-07: DNS at Cloudflare, the token stored
+by the owner; Caddy with two listeners and a Let's Encrypt wildcard; `vault.`, `git.` and
+`rabbitmq.homelab.<domain>` answer over WireGuard with a valid certificate (19 of 19 from
+the devices' range), and the public listener closes the connection for them; Gitea moved
+to its name. Waits for the router forward of TCP 443 and 80, then the check from outside.
 The connection sheet: [connect.md](connect.md).
 
 ## Done
@@ -302,20 +306,29 @@ Each service goes through `/service-onboard`, which produces:
 - [x] DNS name, decided 2026-12-05: one of the owner's existing domains. The deployed
   sites are public on it; Gitea, Vault, the databases and the rest of administration
   stay on WireGuard.
-- [x] Gitea off the LAN (plan R4.5, 2026-12-05). It keeps `http://10.44.0.1/git/` after
-  TLS: WireGuard already encrypts that path, and Gitea gets no public name.
+- [x] Gitea off the LAN (plan R4.5, 2026-12-05). It gets no public name: since 2026-12-07
+  it is the private name `git.homelab.<domain>`, over WireGuard only.
 - [x] The owner named the domain (2026-12-06): the company's domain; the name is kept in
   the inventory. Its DNS moves from the web host's servers, which have no API, to
   Cloudflare (free); the mail provider's MX and SPF records move first. Services get
   names under `homelab.`; the apex and `www` stay for the company's site. The private
   names share one wildcard certificate over DNS-01, which keeps them out of Certificate
   Transparency logs.
-- [ ] A DNS record for each public name, kept on the home address by an updater on node1
-  (the address may change; its API token goes into ansible-vault).
-- [ ] Caddy: certificates for the public names over HTTP-01, redirection from HTTP to
-  HTTPS, HSTS, port 443 in use; plain HTTP left only for the overlay.
-- [ ] Router: TCP 80 and 443 to node1. Then, from mobile data without WireGuard: the site
-  loads over HTTPS, and `/git/` and every administrative port do not answer.
+- [x] DNS at Cloudflare (2026-12-07): the owner moved the nameservers after the mail
+  records were checked on Cloudflare's servers; the API token (DNS edit on that zone
+  only) was typed by the owner into ansible-vault. The private names are A records on the
+  overlay address, managed by the `edge` role; a CAA record admits only Let's Encrypt
+  under `homelab.`.
+- [x] A DNS record for each public name, kept on the home address by `homelab-ddns` on
+  node1 (a systemd timer, every five minutes; 2026-12-07).
+- [x] Caddy (2026-12-07): a local build with the Cloudflare DNS plugin; one Let's Encrypt
+  wildcard by DNS-01 serves every name, so no port is needed for issuance and no service
+  name reaches the CT logs (HTTP-01 for the public names was dropped for this). Two
+  listeners: public on the LAN address (public names, HSTS, 80 only redirects), private
+  on the overlay address. Gitea at `https://git.homelab.<domain>`; `/git/` redirects.
+- [ ] Router: TCP 443 and 80 to node1. Then, from outside without WireGuard: the public
+  names load over HTTPS, and the private names and every administrative port do not
+  answer.
 
 **Done when** every public route is HTTPS-only with a valid certificate and HSTS, and
 nothing administrative answers from the Internet.

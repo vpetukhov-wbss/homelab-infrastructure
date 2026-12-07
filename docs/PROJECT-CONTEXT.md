@@ -175,20 +175,37 @@ range too.
 
 ### Edge
 
-node1 is the only machine listening publicly on anything but SSH. Caddy serves `:80`
-and reverse-proxies over the overlay:
+node1 is the only machine listening publicly on anything but SSH. Since 2026-12-07 Caddy
+(a local build with the Cloudflare DNS plugin) has two listeners on two host addresses:
 
 ```
-Internet → router → node1:80/443 (Caddy)
-                      ├── /git/*  → 10.44.0.3:3000 (Gitea; overlay and devices only, else 404)
-                      └── /*      → 10.44.0.3:8080 (nginx → app containers)
+Internet → router → node1 192.168.0.101:443 (public listener)
+                      └── pulse.homelab.<domain>  → 503 until Pulse is deployed (stage 6)
+                      (any other name: connection closed; :80 only redirects the public names)
+
+WireGuard → node1 10.44.0.1:443 (private listener; overlay and devices only)
+                      ├── vault.homelab.<domain>    → 10.44.0.1:8200 (Vault's own certificate checked)
+                      ├── git.homelab.<domain>      → 10.44.0.3:3000 (Gitea)
+                      └── rabbitmq.homelab.<domain> → 10.44.0.1:15672
 ```
 
-**No router port-forward to node1's 80/443 exists yet**, so this is LAN-reachable only.
+A private name has no route on the public listener, so a mistake in a matcher cannot
+serve it to the Internet; `remote_ip` on the private one is the second lock. Inside the
+container the private listener is 8443/8080, since both cannot be 443. Certificates come
+by DNS-01 at Cloudflare: issuing them opens no port, and the private names share one
+wildcard certificate, which keeps them out of Certificate Transparency logs. A CAA record
+lets only Let's Encrypt issue under `homelab.<domain>`. The private names are public A
+records on the overlay address: they say which services exist, nothing more.
+`homelab-ddns` (a systemd timer on node1, every five minutes) keeps the public names on the
+home address, which it reads from Cloudflare's own trace endpoint.
 
-Gitea is administration. Since 2026-12-05 `/git/*` answers only the overlay and the
-owner's devices (plan R4.5), and it gets no public name with TLS: the public names will
-carry only the deployed sites.
+**No router port-forward to node1's 80/443 exists yet**, so the public listener is
+LAN-reachable only.
+
+Gitea is administration: since 2026-12-05 it answers only the overlay and the owner's
+devices (plan R4.5), and since 2026-12-07 at `https://git.homelab.<domain>`; the old
+`http://10.44.0.1/git/` redirects there. The app host no longer gets unknown names from
+Caddy: each deployed application will get its own public name.
 
 The router forwards, as of 2026-12-04:
 
@@ -366,6 +383,12 @@ Docker does not DNAT same-bridge traffic, so the packet reached INPUT and ufw dr
 it: 693 crash-loop restarts while this document said "runner daemon stable". Use the
 compose service name (`http://gitea:3000`).
 
+It came back on 2026-12-07: Caddy proxied `vault.homelab.<domain>` to
+`https://10.44.0.1:8200` from the edge stack's own bridge and got `dial tcp … i/o
+timeout` (502), while RabbitMQ, on another stack's bridge, answered at the same address.
+Caddy now uses `https://vault:8200`, with `tls_server_name vault.homelab`, the name in
+Vault's certificate, so the check of that certificate stays on.
+
 ### systemd-modules-load honours Ubuntu's watchdog blacklist
 
 `/etc/modules-load.d/iTCO_wdt.conf` loads nothing at boot, silently — found only by
@@ -458,6 +481,22 @@ On 2026-12-06 `wg set … private-key /run/…/key` failed as root with `fopen: 
 denied`, while `cat` read the same file. Ubuntu ships an AppArmor profile for `wg` that
 allows keys under `/etc/wireguard` only; the kernel log names it (`apparmor="DENIED" …
 profile="wg"`). Keep keys there rather than loosening the profile.
+
+### Caddy's Cloudflare plugin rejects a placeholder token
+
+The `edge` role checks a new Caddyfile with `caddy validate` before it replaces the old
+one. With `CF_API_TOKEN=validate` that failed: the plugin checks the token's form while
+it loads (`API token 'validate' appears invalid`). The check now reads the real env file,
+with `--network none`, so it calls nothing. The old Caddy kept serving meanwhile, which is
+what the check is for.
+
+### A nameserver change reaches some resolvers two days late
+
+The `.com` registry pointed at Cloudflare within minutes of the switch on 2026-12-06, but
+on 2026-12-07 one of the provider's two resolvers (`213.226.0.181`) still answered from
+the old SmarterASP servers, which say the new names do not exist, while the other
+answered right. The registry's NS records may be cached for up to two days. To tell
+"wrong record" from "stale cache", ask Cloudflare's servers or `1.1.1.1` directly.
 
 ### A config that disagrees with the running daemon waits for the next restart
 
