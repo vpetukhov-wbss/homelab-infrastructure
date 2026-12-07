@@ -1,0 +1,5 @@
+---
+# The Pulse agents' monitoring account on the data nodes: on PostgreSQL a login in
+# pg_monitor (statistics only), on each Redis a user that may run INFO and nothing else.
+# Its password is vault_pulse_monitor_password; nothing here restarts a database.
+pulse_monitoring_user: pulse-monitor

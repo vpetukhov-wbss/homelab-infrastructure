@@ -12,6 +12,10 @@
 #   tls         one TLS endpoint, checked with full verification
 #   gitea       Gitea's health URL (a private IP literal)
 #   sqlite      public service alias -> absolute path of an SQLite database (stat only)
+#   postgresql  {alias}: this node's PostgreSQL statistics (role, size, connections, lag),
+#               read as the pg_monitor account pulse-monitor (role pulse_monitoring)
+#   redis       {alias}: this node's Redis INFO (memory, clients, persistence), read as the
+#               Redis user pulse-monitor, which may run INFO and nothing else
 # The LAN interface and the CPU temperature sensor are found on the node at deploy time.
 
 pulse_server_host: node4-laptop      # in the controller group: the receiver and dashboard
@@ -40,6 +44,8 @@ pulse_nodes:
       postgres-1: postgres-primary
       redis-1: redis-primary
       sentinel-1: redis-sentinel
+    postgresql: {alias: postgresql-data-1}
+    redis: {alias: redis-data-1}
 
   node3-data:
     alias: data-2
@@ -54,6 +60,8 @@ pulse_nodes:
     gitea:
       alias: gitea-api
       url: http://10.44.0.3:3000/api/healthz
+    postgresql: {alias: postgresql-data-2}
+    redis: {alias: redis-data-2}
 
   node4-laptop:
     alias: controller
@@ -61,5 +69,10 @@ pulse_nodes:
     containers:
       pulse-api: pulse-receiver
       pulse-web: pulse-web
+      company-proxy: wbss-production-proxy-1
+      company-web: wbss-production-web-1
+      company-portal: wbss-production-portal-1
+      company-admin: wbss-production-admin-1
+      company-db: wbss-production-postgres-1
     sqlite:
       pulse-db: /opt/homelab/pulse/data/pulse.db

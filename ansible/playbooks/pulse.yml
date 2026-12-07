@@ -3,6 +3,12 @@
 # What each node reports and what the public sees: inventory/group_vars/all/pulse.yml.
 # The public name pulse.<homelab_names> is Caddy's, on node1 (edge.yml).
 
+- name: Pulse monitoring accounts on PostgreSQL and Redis (no restart)
+  hosts: data_primary:data_replica
+  become: true
+  roles:
+    - pulse_monitoring
+
 - name: Pulse agents
   hosts: homelab
   become: true
@@ -22,6 +28,13 @@
     pulse_agent_tls_host: "{{ pulse_node.tls.host | default('') }}"
     pulse_agent_tls_server_name: "{{ pulse_node.tls.server_name | default('') }}"
     pulse_agent_gitea_health_url: "{{ pulse_node.gitea.url | default('') }}"
+    # A data node's agent reads its own PostgreSQL and Redis over the overlay, as the
+    # monitoring account (role pulse_monitoring): statistics and INFO, nothing else.
+    pulse_agent_postgres_host: "{{ wg_overlay_ip if pulse_node.postgresql is defined else '' }}"
+    pulse_agent_redis_host: "{{ wg_overlay_ip if pulse_node.redis is defined else '' }}"
+    vault_pulse_agent_postgres_pgpass: >-
+      {{ wg_overlay_ip }}:5432:postgres:pulse-monitor:{{ vault_pulse_monitor_password }}
+    vault_pulse_agent_redis_password: "{{ vault_pulse_monitor_password }}"
     pulse_agent_sqlite_databases: >-
       {{ dict(pulse_node.sqlite | default({}) | list | map('regex_replace', '^', 's-')
               | zip(pulse_node.sqlite | default({}) | dict2items | map(attribute='value'))) }}
