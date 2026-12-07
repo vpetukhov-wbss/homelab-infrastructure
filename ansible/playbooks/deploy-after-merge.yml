@@ -1,0 +1,8 @@
+---
+# Deploy after merge (M9): node4 deploys a signed, green commit of each app's live branch.
+# docs/runbooks/deploy-after-merge.md
+- name: Deploy after merge
+  hosts: controller
+  gather_facts: false
+  roles:
+    - deploy_after_merge

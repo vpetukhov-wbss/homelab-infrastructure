@@ -1,0 +1,22 @@
+---
+# The machine page's hardware: models, cores, RAM modules and disks. The profile has no
+# serial numbers, UUIDs or host names; the receiver checks it again at startup. Read by
+# the agent that is already installed, so it changes nothing on the node.
+- name: Read this node's hardware profile
+  ansible.builtin.shell:
+    cmd: >-
+      set -o pipefail;
+      dmidecode --type 17 |
+      runuser -u pulse-agent -- {{ pulse_agent_python_path }} -B -m pulse_agent
+      --config /etc/pulse-agent/agent.ini inventory --smbios-memory
+    chdir: /opt/pulse-agent
+    executable: /bin/bash
+  register: pulse_inventory
+  changed_when: false
+  check_mode: false
+  when: not ansible_check_mode
+
+- name: Keep it for the receiver
+  ansible.builtin.set_fact:
+    pulse_hardware_profile: "{{ pulse_inventory.stdout | from_json }}"
+  when: not ansible_check_mode
