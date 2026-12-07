@@ -495,7 +495,8 @@ CI passed).
 - [x] A dashboard change deployed by itself: the signed merge `02ff22f` (the
   "[object Object]" fix) went live at 11:51 UTC on 2026-12-07 with no hand on it; the
   dashboard's image is the tree of that commit's `frontend/`.
-- [ ] A docs-only commit that is not deployed (this entry's own merge is the test).
+- [x] A docs-only commit that is not deployed: the signed merge `d436f46` was counted as
+  `skipped` at 11:55 UTC, and neither container restarted.
 - [ ] Later: an alert in Pulse on a refused or failed deploy (Pulse watches no units yet).
 
 **Done when** a signed merge into either `main` is live within ten minutes of its CI
