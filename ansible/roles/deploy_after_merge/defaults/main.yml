@@ -16,6 +16,13 @@ deploy_signing_repos:
 
 # The company repository is private: root reads it with a deploy key of its own, read-only.
 deploy_company_key: /root/.ssh/deploy-company
+
+# Git-ignored files the Pulse checkout gets as links to the working tree's: the real
+# inventory, the ansible-vault files, and node4's own sudo password.
+deploy_inventory_links:
+  - hosts.yml
+  - group_vars/homelab
+  - "host_vars/{{ inventory_hostname }}"
 # Off until its live directory has moved into deploy_root (a hold point, the runbook);
 # then also deploy_company_version, the full commit that runs.
 deploy_company_enabled: false

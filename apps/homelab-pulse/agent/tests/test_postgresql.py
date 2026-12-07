@@ -28,10 +28,19 @@ class PostgreSQLTests(unittest.TestCase):
     def test_tick_delivers_allowlisted_statistics_and_reuses_the_observation(self):
         report = METRICS | {"databaseName": "synthetic-private-database"}
         fixture = CompletedProcess([], 0, stdout=json.dumps(report).encode())
+        seen = []
+
+        def run_psql(*args, **kwargs):
+            private = Path(kwargs["env"]["PGPASSFILE"])
+            seen.append((private, private.stat().st_mode & 0o777, private.read_bytes()))
+            return fixture
+
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             credential = root / "postgres-pgpass"
-            credential.touch(0o600)
+            credential.write_bytes(b"127.0.0.1:5432:*:pulse-monitor:synthetic\n")
+            # As systemd 255 hands it over: group-readable, which libpq refuses.
+            credential.chmod(0o440)
             source = root / "agent.ini"
             source.write_text(
                 "[agent]\ningest_url=http://localhost/internal/v1/telemetry\n"
@@ -43,7 +52,7 @@ class PostgreSQLTests(unittest.TestCase):
 
             with (
                 patch.dict(os.environ, {"CREDENTIALS_DIRECTORY": temp, "PGSERVICE": "fixture-service"}),
-                patch("pulse_agent.collectors.postgresql.subprocess.run", return_value=fixture) as run,
+                patch("pulse_agent.collectors.postgresql.subprocess.run", side_effect=run_psql) as run,
             ):
                 self.assertEqual(tick(config, transport), 0)
                 self.assertEqual(tick(config, transport), 0)
@@ -51,7 +60,11 @@ class PostgreSQLTests(unittest.TestCase):
         run.assert_called_once()
         self.assertEqual(run.call_args.kwargs["timeout"], 2)
         env = run.call_args.kwargs["env"]
-        self.assertEqual(env["PGPASSFILE"], str(credential))
+        private, mode, content = seen[0]
+        self.assertNotEqual(private, credential)
+        self.assertEqual(mode, 0o600)
+        self.assertEqual(content, b"127.0.0.1:5432:*:pulse-monitor:synthetic\n")
+        self.assertFalse(private.exists())
         self.assertIn("default_transaction_read_only=on", env["PGOPTIONS"])
         self.assertNotIn("PGSERVICE", env)
         self.assertNotIn("PGPASSWORD", env)

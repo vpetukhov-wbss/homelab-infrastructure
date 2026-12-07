@@ -166,22 +166,21 @@
   become: true
 
 # The secrets and the real inventory are git-ignored, so a checkout never touches them.
+# node4's own sudo password is in host_vars/<controller>/vault.yml.
 - name: Give the checkout the real inventory and the secrets
   ansible.builtin.file:
     src: "{{ playbook_dir | dirname | dirname }}/inventory/{{ item }}"
     dest: "{{ deploy_apps.pulse.dir }}/inventory/{{ item }}"
     state: link
     force: true
-  loop: [hosts.yml, group_vars/homelab]
+  loop: "{{ deploy_inventory_links }}"
   become: true
 
 - name: Keep the links out of the checkout's status
   ansible.builtin.blockinfile:
     path: "{{ deploy_apps.pulse.dir }}/.git/info/exclude"
     marker: "# {mark} homelab deploy_after_merge"
-    block: |
-      /inventory/hosts.yml
-      /inventory/group_vars/homelab
+    block: "{{ deploy_inventory_links | map('regex_replace', '^', '/inventory/') | join('\n') }}"
   become: true
 
 - name: Create Pulse's state directory

@@ -1,6 +1,7 @@
 import json
 import os
 import subprocess
+import tempfile
 from datetime import datetime
 from pathlib import Path
 
@@ -45,6 +46,19 @@ def _probe(settings: PostgreSQLSettings) -> dict[str, object]:
         password_file = Path(directory) / "postgres-pgpass"
     if not password_file.is_file():
         return {}
+    try:
+        # libpq ignores a password file that its group can read, and systemd 255 hands
+        # credentials over as root:root 0440 with an ACL. A private 0600 copy (in the unit's
+        # own /tmp, PrivateTmp) works on every systemd; it is removed after the query.
+        with tempfile.NamedTemporaryFile("wb", prefix="pgpass-") as private:
+            private.write(password_file.read_bytes())
+            private.flush()
+            return _query(settings, Path(private.name))
+    except OSError:
+        return {}
+
+
+def _query(settings: PostgreSQLSettings, password_file: Path) -> dict[str, object]:
     env = {
         "LANG": "C",
         "PATH": "/usr/bin:/bin",
