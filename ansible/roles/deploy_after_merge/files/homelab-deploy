@@ -1,0 +1,167 @@
+#!/bin/bash
+# Managed by Ansible (homelab), role deploy_after_merge. Started by homelab-deploy@<app>.timer.
+#
+# Deploys an app's live branch after a merge (docs/runbooks/deploy-after-merge.md). A new
+# commit goes live only if it is
+#   - a descendant of the one running (no force push, no older commit replayed),
+#   - signed with an SSH signature by node4's release key, which signs release merges only
+#     (git verify-commit, allowed signers in /etc/homelab-deploy; no GnuPG or X.509),
+#   - green: every required GitHub workflow (by file) ran on push for that exact commit
+#     and its newest attempt succeeded.
+# It is deployed from a clean checkout, and a deploy that fails, times out or was cut off
+# (a reboot, a kill) goes back to the previous commit.
+# A refused commit is said once (the unit fails); later looks stay quiet until a newer one.
+# A red CI is said once too, but checked again on every look, so a re-run that passes deploys.
+#
+# Usage: homelab-deploy <app>     (the settings are /etc/homelab-deploy/<app>.conf)
+set -Eeuo pipefail
+
+app=${1:-}
+[[ $app =~ ^[a-z0-9-]+$ ]] || { echo "usage: homelab-deploy <app>" >&2; exit 2; }
+etc=${HOMELAB_DEPLOY_ETC:-/etc/homelab-deploy}
+state=${HOMELAB_DEPLOY_STATE:-/var/lib/homelab-deploy}/$app
+API=https://api.github.com
+PATHS=''
+ROLLBACK=''
+DEPLOY_TIMEOUT=40m
+MIN_FREE_MB=2048
+# BRANCH DIR GITHUB_REPO WORKFLOWS ("path|path") PATHS RUN_AS DEPLOY ROLLBACK [API DEPLOY_TIMEOUT]
+# shellcheck source=/dev/null
+. "$etc/$app.conf"
+: "${BRANCH:?}" "${DIR:?}" "${GITHUB_REPO:?}" "${WORKFLOWS:?}" "${RUN_AS:?}" "${DEPLOY:?}"
+
+sha_re='^[0-9a-f]{40}$'
+log() { echo "$app: $*"; }
+# put FILE VALUE: atomically, so a power cut leaves the old value or the new one.
+put() { printf '%s\n' "$2" > "$state/.$1.tmp" && mv -f "$state/.$1.tmp" "$state/$1"; }
+get() { local v; v=$(cat "$state/$1" 2>/dev/null || true); [[ $v =~ $sha_re ]] && echo "$v" || true; }
+status() { put status "$(date -u +%FT%TZ) $*"; }
+g() {
+  git -C "$DIR" -c safe.directory="$DIR" -c transfer.fsckObjects=true \
+    -c gpg.program=false -c gpg.x509.program=false "$@"
+}
+co() { g checkout --quiet --detach --no-overwrite-ignore "$1"; }
+refuse() {
+  put refused "$new"
+  status refused "$new" "$*"
+  log "refused $new: $*"
+  exit 1
+}
+# run COMMAND [PREVIOUS]: in the checkout, as RUN_AS with that account's own environment,
+# within DEPLOY_TIMEOUT (systemd's TimeoutStartSec is the backstop).
+run() {
+  local home
+  home=$(getent passwd "$RUN_AS" | cut -d: -f6)
+  timeout -k 60 "$DEPLOY_TIMEOUT" runuser -u "$RUN_AS" -- env -i HOME="$home" USER="$RUN_AS" \
+    LANG=C.UTF-8 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+    PREVIOUS="${2:-}" bash -c "cd \"\$0\" && $1" "$DIR" 9>&-
+}
+# rollback NEW: back to the commit counted as running; NEW is refused whatever happens.
+rollback() {
+  log "the deploy of $1 failed; going back to $cur"
+  co "$cur" || log "could not check out $cur"
+  if run "${ROLLBACK:-$DEPLOY}" "$cur"; then
+    status rolled-back "$1" "back to $cur"
+    log "back on $cur"
+  else
+    status rollback-failed "$1" "$cur"
+    log "THE ROLLBACK TO $cur FAILED TOO"
+  fi
+  put refused "$1"
+  rm -f "$state/attempt"
+}
+# ci SHA: success | pending: ... | failure: ... | auth: ...  The token goes in through stdin.
+ci() {
+  local body code
+  body=$(mktemp)
+  code=$({ printf 'Authorization: Bearer '; cat "$etc/github-token"; printf '\n'; } |
+    curl -sS --max-time 30 -o "$body" -w '%{http_code}' -H @- \
+      -H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28' \
+      "$API/repos/$GITHUB_REPO/actions/runs?head_sha=$1&event=push&per_page=100") || code=000
+  case $code in
+    200) python3 -I -c '
+import json, sys
+want, branch, sha = sys.argv[1].split("|"), sys.argv[2], sys.argv[3]
+runs = [r for r in json.load(open(sys.argv[4])).get("workflow_runs", [])
+        if r.get("head_branch") == branch and r.get("head_sha") == sha and r.get("event") == "push"]
+waiting, failed = [], []
+for w in want:
+    mine = sorted((r for r in runs if r.get("path") == w), key=lambda r: (r["run_number"], r["run_attempt"]))
+    if not mine:
+        waiting.append(w + " not started")
+    elif mine[-1]["status"] != "completed":
+        waiting.append(w + " " + mine[-1]["status"])
+    elif mine[-1]["conclusion"] != "success":
+        failed.append(w + " " + str(mine[-1]["conclusion"]))
+print("failure: " + ", ".join(failed) if failed else "pending: " + ", ".join(waiting) if waiting else "success")
+' "$WORKFLOWS" "$BRANCH" "$1" "$body" || echo "pending: GitHub's answer did not parse" ;;
+    401|403) echo "auth: GitHub answered $code (the token expired, was revoked, or is rate limited)" ;;
+    *) echo "pending: GitHub answered $code" ;;
+  esac
+  rm -f "$body"
+}
+
+mkdir -p "$state"
+exec 9> "$state/lock"
+flock -n 9 || { log "another run is going"; exit 0; }
+
+cur=$(get deployed)
+[ -n "$cur" ] || { log "$state/deployed holds no commit; the role writes it"; exit 1; }
+
+# A deploy that never finished (killed, timed out, the machine went down) goes back first.
+attempt=$(get attempt)
+if [ -n "$attempt" ] && [ "$attempt" != "$cur" ]; then
+  rollback "$attempt"
+  exit 1
+fi
+
+free=$(df --output=avail -m "$DIR" | tail -1 | tr -d ' ')
+[ "$free" -ge "$MIN_FREE_MB" ] || { log "only ${free} MB free under $DIR; not fetching"; exit 1; }
+g fetch --quiet --no-tags origin "+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH"
+new=$(g rev-parse --verify "refs/remotes/origin/$BRANCH^{commit}")
+if [ "$new" = "$cur" ]; then status current "$cur"; exit 0; fi
+if [ "$new" = "$(get refused)" ]; then exit 0; fi
+
+g merge-base --is-ancestor "$cur" "$new" || refuse "not a descendant of the running $cur"
+if ! g cat-file commit "$new" | grep -q '^gpgsig -----BEGIN SSH SIGNATURE-----'; then
+  refuse "no SSH signature (a merge in GitHub's web page is not deployed)"
+fi
+g -c gpg.ssh.allowedSignersFile="$etc/allowed_signers" verify-commit "$new" > /dev/null 2>&1 ||
+  refuse "signed, but not by the release key"
+
+if [ -n "$PATHS" ]; then
+  read -ra paths <<< "$PATHS"
+  if g diff --quiet "$cur" "$new" -- "${paths[@]}"; then
+    co "$new"
+    put deployed "$new"
+    status skipped "$new"
+    log "$new changes nothing that $app is built from"
+    exit 0
+  fi
+fi
+
+result=$(ci "$new")
+case $result in
+  success) ;;
+  pending*) status waiting "$new" "$result"; log "waiting for CI on $new: ${result#pending: }"; exit 0 ;;
+  auth*) status waiting "$new" "$result"; log "$result"; exit 1 ;;
+  *)
+    status ci-failed "$new" "$result"
+    [ "$new" = "$(get ci-failed)" ] && exit 0
+    put ci-failed "$new"
+    log "not deploying $new: CI $result (a re-run that passes will deploy it)"
+    exit 1 ;;
+esac
+
+log "deploying $new (running: $cur)"
+put attempt "$new"
+co "$new"
+if run "$DEPLOY"; then
+  put deployed "$new"
+  rm -f "$state/attempt" "$state/refused" "$state/ci-failed"
+  status deployed "$new"
+  log "deployed $new"
+  exit 0
+fi
+rollback "$new"
+exit 1

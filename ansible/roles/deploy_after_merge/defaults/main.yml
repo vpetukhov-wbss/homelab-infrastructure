@@ -1,0 +1,56 @@
+---
+# Deploy after merge (M9, docs/runbooks/deploy-after-merge.md). node4 looks at each app's
+# live branch every five minutes and deploys a new commit only when it is signed by the
+# release key and its required GitHub workflows passed on that exact commit.
+deploy_root: /srv/deploy
+deploy_etc: /etc/homelab-deploy
+deploy_state: /var/lib/homelab-deploy
+deploy_on_calendar: "*:0/5"
+
+# The release key signs the merges into main; it is the owner's, on node4, and only its
+# public half is trusted by the deployer. These working repositories sign with it.
+deploy_release_key: "/home/{{ ansible_user }}/.ssh/homelab-release"
+deploy_signing_repos:
+  - "{{ playbook_dir | dirname | dirname }}"
+  - "/home/{{ ansible_user }}/wbss"
+
+# The company repository is private: root reads it with a deploy key of its own, read-only.
+deploy_company_key: /root/.ssh/deploy-company
+# Off until its live directory has moved into deploy_root (a hold point, the runbook);
+# then also deploy_company_version, the full commit that runs.
+deploy_company_enabled: false
+
+deploy_apps:
+  pulse:
+    enabled: true
+    url: "https://github.com/{{ deploy_homelab_repo }}.git"
+    github_repo: "{{ deploy_homelab_repo }}"
+    branch: main
+    dir: "{{ deploy_root }}/homelab"
+    workflows: [.github/workflows/pulse.yml]
+    # What the receiver and the dashboard are built and deployed from.
+    paths:
+      - apps/homelab-pulse/backend
+      - apps/homelab-pulse/contracts
+      - apps/homelab-pulse/frontend
+      - ansible/roles/pulse_server
+      - ansible/playbooks/pulse-server.yml
+      - ansible/ansible.cfg
+      - inventory/group_vars/all/pulse.yml
+    run_as: "{{ ansible_user }}"
+    deploy: "cd ansible && $HOME/homelab/.venv/bin/ansible-playbook playbooks/pulse-server.yml"
+    rollback: ""
+  company:
+    enabled: "{{ deploy_company_enabled }}"
+    url: "git@github-deploy-company:{{ deploy_company_repo }}.git"
+    github_repo: "{{ deploy_company_repo }}"
+    branch: main
+    dir: "{{ deploy_root }}/company"
+    workflows: [.github/workflows/build.yml, .github/workflows/validate-setup.yml]
+    paths: []
+    run_as: root
+    # The kit's deploy takes a dump first, migrates, replaces the containers and checks.
+    # Its rollback starts a version that is already built; the database stays (a migration
+    # must leave the previous version working: the kit's rule).
+    deploy: "cd deploy && scripts/deploy.sh"
+    rollback: 'cd deploy && scripts/rollback.sh "${PREVIOUS:0:12}"'

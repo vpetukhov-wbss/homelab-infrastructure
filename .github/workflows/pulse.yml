@@ -1,0 +1,84 @@
+---
+# HomeLab Pulse: build and test the receiver, the dashboard and the agent.
+# node4 deploys the receiver and the dashboard from main only once this workflow passed on
+# that exact commit (docs/runbooks/deploy-after-merge.md), so it runs on every push to main.
+name: Pulse
+
+"on":
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - apps/homelab-pulse/**
+      - ansible/roles/pulse_server/**
+      - ansible/roles/pulse_agent/**
+      - ansible/playbooks/pulse*.yml
+      - inventory/group_vars/all/pulse.yml
+      - .github/workflows/pulse.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A push run is never cancelled: node4 deploys a commit only after its own push run passed.
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('pulse-pr-{0}', github.ref) || format('pulse-{0}-{1}', github.event_name, github.sha) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  receiver:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: apps/homelab-pulse/backend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73  # v6.1.0
+        with:
+          global-json-file: apps/homelab-pulse/backend/global.json
+      - run: dotnet restore --locked-mode
+      - run: dotnet build --configuration Release --no-restore
+      - run: dotnet test --configuration Release --no-build --no-restore
+
+  dashboard:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: apps/homelab-pulse/frontend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: 24.22.3          # the dashboard's Dockerfile
+          cache: npm
+          cache-dependency-path: apps/homelab-pulse/frontend/package-lock.json
+      - run: npm ci
+      - run: npm run check:format
+      - run: npm test -- --watch=false
+      - run: npm run build
+
+  agent:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      matrix:
+        python: ["3.10", "3.12", "3.14"]  # the nodes: 22.04, 24.04, node4
+    defaults:
+      run:
+        working-directory: apps/homelab-pulse/agent
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m unittest discover -s tests -v
+        env:
+          PYTHONPATH: src

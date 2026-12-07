@@ -1,0 +1,10 @@
+# Managed by Ansible (homelab), role deploy_after_merge. Read by homelab-deploy {{ item.key }}.
+REPO_URL={{ item.value.url | quote }}
+BRANCH={{ item.value.branch | quote }}
+DIR={{ item.value.dir | quote }}
+GITHUB_REPO={{ item.value.github_repo | quote }}
+WORKFLOWS={{ item.value.workflows | join('|') | quote }}
+PATHS={{ item.value.paths | join(' ') | quote }}
+RUN_AS={{ item.value.run_as | quote }}
+DEPLOY={{ item.value.deploy | quote }}
+ROLLBACK={{ item.value.rollback | quote }}

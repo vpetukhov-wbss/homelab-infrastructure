@@ -35,4 +35,10 @@ Dashboard:
 {% if node.gitea is defined %}
     {{ node.gitea.alias }}: {Node: {{ node.alias }}, Kind: gitea}
 {% endif %}
+{% if node.postgresql is defined %}
+    {{ node.postgresql.alias }}: {Node: {{ node.alias }}, Kind: postgresql}
+{% endif %}
+{% if node.redis is defined %}
+    {{ node.redis.alias }}: {Node: {{ node.alias }}, Kind: redis}
+{% endif %}
 {% endfor %}

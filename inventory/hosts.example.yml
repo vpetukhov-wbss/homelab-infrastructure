@@ -21,6 +21,9 @@ all:
     wg_overlay_cidr: "10.44.0.0/24"
     wg_remote_cidr: "10.44.1.0/24"      # the owner's devices: their own range, SSH only in ufw
     homelab_domain: example.com         # services are named <service>.homelab.<domain>; DNS at Cloudflare
+    # GitHub repositories that node4 deploys after a merge (M9), as owner/name.
+    deploy_company_repo: owner/company-site
+    deploy_homelab_repo: owner/homelab-infrastructure
     lan_cidr: "192.0.2.0/24"            # SSH is accepted from this subnet and from wg1 only
     lan_gateway: 192.0.2.1              # the router; used by the lan_address role
     controller_lan_ip: 192.0.2.35       # exempt from Fail2Ban; update if its lease moves

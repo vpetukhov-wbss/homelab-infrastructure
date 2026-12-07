@@ -1,0 +1,139 @@
+# Deploy after merge
+
+> **Status: built and tested against a local repository and a stubbed GitHub; not yet live
+> on node4** (it waits for the GitHub token, M9 in the [roadmap](../roadmap.md)). The
+> company site joins after its live directory moves (a hold point, below).
+
+node4 looks at each app's live branch every five minutes and deploys a new commit by
+itself, but only one that it can trust. Nothing pushes into the homelab: there is no
+inbound port, no CI runner with a key to the servers, and no homelab credential in GitHub.
+
+| App | Live branch | Deploys when | Deploy | Back on a failure |
+|---|---|---|---|---|
+| HomeLab Pulse (receiver and dashboard) | this repository's `main` | the commit changes what they are built from (`paths` in the role's defaults) and `.github/workflows/pulse.yml` passed | `playbooks/pulse-server.yml`: node4 only, with the hardware profiles the receiver already has; its role asserts health | the same playbook at the previous commit (its images are still on disk, tagged by tree) |
+| Company site | its repository's `main` | any new commit; `.github/workflows/build.yml` and `validate-setup.yml` passed | the kit's `scripts/deploy.sh`: a dump first, migrations, new containers, its own check | the kit's `scripts/rollback.sh <previous version>`; the database is not rolled back (the kit's rule: a migration leaves the previous version working) |
+
+The Pulse agents on the four nodes are not deployed this way: they run as root there, so
+they stay a manual run of `playbooks/pulse.yml`.
+
+## What a commit must be
+
+`/usr/local/sbin/homelab-deploy <app>` (role `deploy_after_merge`), started by
+`homelab-deploy@<app>.timer`, takes the tip of the live branch and deploys it only if it is:
+
+1. **a descendant of the commit running.** A force push, or an older signed commit pushed
+   again, is refused.
+2. **signed by the release key, and that key signs release merges only.** The commit must
+   carry an SSH signature that `git verify-commit` accepts against
+   `/etc/homelab-deploy/allowed_signers`, which holds that one key (GnuPG and X.509
+   signatures are not even checked). The deploy runs code from the repository as root on
+   the controller, which holds every secret. Without this check, whoever got into the
+   GitHub account (a stolen browser session is enough) would own the homelab five minutes
+   later. With it they also need node4's key, and because ordinary commits are not signed
+   (`commit.gpgsign` is off), moving `main` on GitHub to some pushed branch commit does not
+   deploy it either. A merge made in GitHub's web page is signed by GitHub and is not
+   deployed. The key has no passphrase: any process running as the owner on node4 can sign
+   a release, which is no more than that account can do already (it has sudo and the
+   vault password).
+3. **green.** Every required workflow file has a push run for that exact commit on the
+   live branch, and its newest attempt succeeded. A run still going means wait for the
+   next look. A red one is said once and checked again on every look, so a re-run that
+   passes deploys. A token GitHub refuses (401, 403) fails the unit on every look; any
+   other trouble reaching GitHub means wait.
+
+A refused commit (not a descendant, not signed by the key, or a deploy that failed) is said
+once: the unit fails and the journal has the reason; later looks stay quiet until a newer
+commit arrives. A deploy is bounded (40 minutes, systemd's 45 as the backstop), and one
+that was cut off by a timeout, a kill or a reboot is rolled back at the next look.
+`/var/lib/homelab-deploy/<app>/status` holds the last decision (`current`, `skipped`,
+`waiting`, `ci-failed`, `deployed`, `refused`, `rolled-back`, `rollback-failed`) and
+`deployed` the commit counted as running.
+
+Each app deploys from a clean checkout of its own under `/srv/deploy/`, never from a
+working tree. The Pulse checkout gets the real inventory and the ansible-vault files as
+links (git-ignored, and excluded in the checkout). Every checkout uses
+`--no-overwrite-ignore`: a commit that starts tracking such a path stops the deploy instead
+of replacing the link. The fetch checks every object (`transfer.fsckObjects`) and needs
+2 GB free. Neither clone takes submodules.
+
+Running the role (`playbooks/deploy-after-merge.yml`) looks once at the end, as the timer
+would, so it can deploy a signed, green commit. A manual `playbooks/pulse.yml` or
+`pulse-server.yml` replaces the receiver without the deployer knowing: stop the timer first
+(`systemctl stop homelab-deploy@pulse.timer`) and start it after.
+
+## Releasing
+
+Merges into `main` are made on node4 and signed with the release key there; nothing else
+is signed with it:
+
+```sh
+git checkout main && git merge --no-ff -S <branch> && git push origin main
+git log -1 --show-signature          # Good "git" signature for homelab-release
+```
+
+For the company site, work is merged into `dev`; a release is a merge of `dev` into `main`.
+
+Then watch it:
+
+```sh
+systemctl list-timers 'homelab-deploy@*'
+journalctl -u homelab-deploy@pulse -n 20 --no-pager
+cat /var/lib/homelab-deploy/pulse/status
+```
+
+A deploy happens within about five minutes of the CI passing.
+
+## Credentials (all on node4)
+
+| What | Where | Can |
+|---|---|---|
+| GitHub token, fine-grained | ansible-vault `vault_github_actions_token`, deployed to `/etc/homelab-deploy/github-token` (root, 0600) | read Actions on the two repositories; nothing else. It expires (`github_actions_token_expires`); replace it with `scripts/set-github-token.sh` |
+| Release key | `~/.ssh/homelab-release` in the owner's account | sign commits; the deployer trusts its public half only |
+| Company deploy key | `/root/.ssh/deploy-company`, used through the `github-deploy-company` host alias | read the company repository; nothing else |
+
+GitHub's SSH host keys are pinned for root from GitHub's API over verified TLS, not
+scanned.
+
+## Hold point: the company site's live directory
+
+Today the kit runs from `~/wbss/deploy`, which is also a working tree. Before the company
+site deploys itself, its live directory moves into a clean checkout (the owner's go-ahead
+first; the sites restart once, for seconds):
+
+1. The owner adds root's public key (the role prints it) to the company repository as a
+   deploy key, **without** write access.
+2. Its PR #153 is merged into `dev` once its CI passed, then `dev` into `main` with `-S`.
+3. `deploy_company_enabled: true` and `deploy_company_version` (the full commit of
+   `~/wbss/deploy/.state/current`), then `playbooks/deploy-after-merge.yml`: the role
+   clones the repository at that commit into `/srv/deploy/company` and counts it as
+   deployed.
+4. The settings, `.state/` and the dumps stay outside the checkout (`/var/lib/wbss/`,
+   linked from `deploy/`), so no commit can replace them; then the kit's
+   `scripts/deploy.sh` there, at that commit (its images exist, so nothing is built). The
+   project name `wbss-production` and its volumes do not change.
+5. `company_backup_kit_dir` to the new directory, then `playbooks/company-backup.yml`.
+6. Remove the copies of the settings and dumps from `~/wbss/deploy` once the site is
+   checked.
+
+## Tested (2026-12-07)
+
+Against a local origin, a throwaway signing key and a stubbed GitHub API, as root on
+node4, every case gave the expected decision: nothing new (`current`); an unsigned commit
+refused, then quiet; a commit signed by another key refused; CI running (`waiting`); CI
+red (`ci-failed`), quiet on the next look, and deployed once a re-run passed; CI green
+deployed by the command; a change outside the paths skipped with the checkout moved; a
+green commit whose deploy failed rolled back, with the checkout and the counted commit
+back on the previous one; a deploy cut off by a reboot rolled back at the next look; a
+token GitHub refused (401) failing the unit; a force push of a signed side commit refused
+as not a descendant. A security review (2026-12-07) found no critical or high issue; its
+two medium ones (every commit was signed, so moving `main` to a pushed branch commit
+deployed it; a hung deploy was retried forever) and the low ones are fixed above.
+
+## Rollback of the mechanism
+
+`systemctl disable --now 'homelab-deploy@*.timer'` stops every automatic deploy; deploying
+by hand is as before. The role's other changes, to undo by hand if it is removed: the
+script, the units and `/etc/homelab-deploy/`; `/var/lib/homelab-deploy/`; the checkouts
+under `/srv/deploy/` (the Pulse one holds only links besides what is in GitHub); the
+release key's git settings in the two working repositories; the `github-deploy-company`
+block in `/root/.ssh/config` and GitHub's keys in root's `known_hosts`.

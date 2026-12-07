@@ -1,0 +1,115 @@
+---
+# Runs on both data nodes. The password goes to the containers through stdin, never argv.
+
+# --- PostgreSQL: on the primary only; streaming replication carries the role ---------------
+- name: Find this node's PostgreSQL container and whether it is the primary
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      c=$(docker ps --format '{{ "{{" }}.Names{{ "}}" }}' | grep -E '^postgres-(primary|replica)$')
+      echo "$c $(docker exec "$c" psql -U postgres -Atc 'select pg_is_in_recovery()')"
+    executable: /bin/bash
+  register: pulse_monitoring_pg
+  changed_when: false
+  check_mode: false
+  become: true
+
+- name: Create the monitoring login on the primary (once)
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      c={{ pulse_monitoring_pg.stdout.split()[0] }}
+      q() { docker exec -i "$c" psql -U postgres -v ON_ERROR_STOP=1 -At; }
+      if [ "$(echo "select count(*) from pg_roles where rolname = '{{ pulse_monitoring_user }}'" | q)" = 1 ]; then
+        echo present; exit 0
+      fi
+      # Never logged: the slow-statement log is off for this session.
+      { echo "set log_min_duration_statement = -1;"
+        printf "create role \"%s\" login password '%s' connection limit 3 in role pg_monitor;\n" \
+          '{{ pulse_monitoring_user }}' "$(cat)"; } | q > /dev/null
+      echo created
+    executable: /bin/bash
+    stdin: "{{ vault_pulse_monitor_password }}"
+  register: pulse_monitoring_pg_role
+  changed_when: "'created' in pulse_monitoring_pg_role.stdout"
+  become: true
+  no_log: true
+  when: pulse_monitoring_pg.stdout.split()[1] == 'f'
+
+# With its password over TCP (scram, as the agent does; the agent's own path over the
+# overlay is proven by its readings on the dashboard). On the standby once it replicated.
+- name: Log in as the monitoring account and read the statistics
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      PGPASSWORD=$(cat) docker exec -e PGPASSWORD {{ pulse_monitoring_pg.stdout.split()[0] }} \
+        psql -h 127.0.0.1 -U {{ pulse_monitoring_user }} -d postgres -w -At -c 'select count(*) > 0 from pg_stat_database'
+    executable: /bin/bash
+    stdin: "{{ vault_pulse_monitor_password }}"
+  register: pulse_monitoring_pg_login
+  changed_when: false
+  check_mode: false
+  become: true
+  no_log: true
+  retries: 10
+  delay: 3
+  until: pulse_monitoring_pg_login.stdout == 't'
+
+# --- Redis: on each node (ACL users do not replicate); CONFIG REWRITE persists the user ----
+- name: Find this node's Redis container
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      docker ps --format '{{ "{{" }}.Names{{ "}}" }}' | grep -E '^redis-(primary|replica)$'
+    executable: /bin/bash
+  register: pulse_monitoring_redis
+  changed_when: false
+  check_mode: false
+  become: true
+
+- name: Create the INFO-only user in Redis and persist it (once)
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      c={{ pulse_monitoring_redis.stdout }}
+      pw=$(cat)
+      if printf 'AUTH %s %s\n' '{{ pulse_monitoring_user }}' "$pw" | docker exec -i "$c" redis-cli --no-auth-warning | grep -qx OK; then
+        echo present; exit 0
+      fi
+      out=$(printf 'ACL SETUSER %s reset on >%s -@all +info\nCONFIG REWRITE\n' '{{ pulse_monitoring_user }}' "$pw" |
+        docker exec -i "$c" redis-cli --no-auth-warning)
+      [ "$(printf '%s\n' "$out" | grep -cx OK)" = 2 ] || { echo "failed: $out"; exit 1; }
+      echo created
+    executable: /bin/bash
+    stdin: "{{ vault_pulse_monitor_password }}"
+  register: pulse_monitoring_redis_user
+  changed_when: "'created' in pulse_monitoring_redis_user.stdout"
+  become: true
+  no_log: true
+
+- name: Read the persisted user and what it may do
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      c={{ pulse_monitoring_redis.stdout }}
+      echo "persisted=$(docker exec "$c" grep -c '^user {{ pulse_monitoring_user }} ' /usr/local/etc/redis/redis.conf)"
+      { printf 'AUTH %s ' '{{ pulse_monitoring_user }}'; cat; printf '\nINFO memory\nGET x\nCONFIG GET maxmemory\n'; } |
+        docker exec -i "$c" redis-cli --no-auth-warning | tr -d '\r' |
+        sed -n -e 's/^\(OK\)$/auth=\1/p' -e 's/^\(# Memory\)$/info=yes/p' -e 's/^\(NOPERM\).*/denied=\1/p'
+    executable: /bin/bash
+    stdin: "{{ vault_pulse_monitor_password }}"
+  register: pulse_monitoring_redis_check
+  changed_when: false
+  check_mode: false
+  become: true
+  no_log: true
+
+- name: Assert that the user is persisted, reads INFO and is refused everything else
+  ansible.builtin.assert:
+    that:
+      - "'persisted=1' in pulse_monitoring_redis_check.stdout_lines"
+      - "'auth=OK' in pulse_monitoring_redis_check.stdout_lines"
+      - "'info=yes' in pulse_monitoring_redis_check.stdout_lines"
+      - pulse_monitoring_redis_check.stdout_lines | select('equalto', 'denied=NOPERM') | list | length == 2
+    fail_msg: "{{ pulse_monitoring_redis_check.stdout_lines }}"
+    quiet: true

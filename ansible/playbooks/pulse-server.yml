@@ -1,0 +1,28 @@
+---
+# HomeLab Pulse: the receiver and the dashboard only, on the controller. What node4's
+# deployer runs after a merge (role deploy_after_merge). It touches no other node: the
+# hardware profiles are the ones the receiver already has, written by the last full run of
+# playbooks/pulse.yml. The agents run as root on the four nodes, so they stay that manual run.
+
+- name: Pulse receiver and dashboard
+  hosts: controller
+  become: true
+  pre_tasks:
+    - name: Read the hardware profiles the receiver already has
+      ansible.builtin.slurp:
+        src: "{{ pulse_server_stack_dir | default('/opt/homelab/pulse') }}/config/hardware/{{ item.value.alias }}.json"
+      loop: "{{ pulse_nodes | dict2items }}"
+      loop_control:
+        label: "{{ item.value.alias }}"
+      register: pulse_saved_profiles
+
+    - name: Keep each one for its node
+      ansible.builtin.set_fact:
+        pulse_hardware_profile: "{{ item.content | b64decode | from_json }}"
+      delegate_to: "{{ item.item.key }}"
+      delegate_facts: true
+      loop: "{{ pulse_saved_profiles.results }}"
+      loop_control:
+        label: "{{ item.item.value.alias }}"
+  roles:
+    - pulse_server

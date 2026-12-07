@@ -1,0 +1,324 @@
+---
+# Runs on node4 (the controller). docs/runbooks/deploy-after-merge.md
+
+- name: Require the token and the repositories
+  ansible.builtin.assert:
+    that:
+      - vault_github_actions_token is defined
+      - deploy_homelab_repo is defined
+      - deploy_company_repo is defined
+    fail_msg: >-
+      Run scripts/set-github-token.sh (the owner, in their own terminal) and set
+      deploy_homelab_repo and deploy_company_repo in inventory/hosts.yml.
+    quiet: true
+
+- name: Create the deployer's directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop: ["{{ deploy_etc }}", "{{ deploy_state }}", "{{ deploy_root }}"]
+  become: true
+
+- name: Store the GitHub token for root only (Actions read-only)
+  ansible.builtin.copy:
+    content: "{{ vault_github_actions_token }}"
+    dest: "{{ deploy_etc }}/github-token"
+    owner: root
+    group: root
+    mode: "0600"
+  become: true
+  no_log: true
+
+# --- The release key and what trusts it ------------------------------------------------
+- name: Generate the release key in the owner's account (once)
+  community.crypto.openssh_keypair:
+    path: "{{ deploy_release_key }}"
+    type: ed25519
+    comment: "homelab release key ({{ inventory_hostname }})"
+    mode: "0600"
+  register: deploy_release
+
+- name: Trust only that key for deploys
+  ansible.builtin.copy:
+    content: |
+      # Managed by Ansible (homelab), role deploy_after_merge. Only commits signed by this key deploy.
+      homelab-release namespaces="git" {{ deploy_release.public_key }}
+    dest: "{{ deploy_etc }}/allowed_signers"
+    owner: root
+    group: root
+    mode: "0644"
+  become: true
+
+- name: Find the working repositories that sign with it
+  ansible.builtin.stat:
+    path: "{{ item }}/.git"
+  loop: "{{ deploy_signing_repos }}"
+  register: deploy_signing_found
+
+# Only release merges are signed (git merge --no-ff -S): a commit merely pushed to a
+# branch must not be deployable by whoever moves main on GitHub.
+- name: Let release merges there be signed with the release key
+  community.general.git_config:
+    repo: "{{ item.0.item }}"
+    scope: local
+    name: "{{ item.1.name }}"
+    value: "{{ item.1.value }}"
+  loop: >-
+    {{ deploy_signing_found.results | selectattr('stat.exists') | product([
+         {'name': 'gpg.format', 'value': 'ssh'},
+         {'name': 'user.signingkey', 'value': deploy_release_key ~ '.pub'},
+         {'name': 'commit.gpgsign', 'value': 'false'},
+         {'name': 'gpg.ssh.allowedSignersFile', 'value': deploy_etc ~ '/allowed_signers'}]) | list }}
+  loop_control:
+    label: "{{ item.0.item }} {{ item.1.name }}"
+
+# --- The company repository: root's read-only key ---------------------------------------
+- name: Generate root's deploy key for the company repository (once)
+  community.crypto.openssh_keypair:
+    path: "{{ deploy_company_key }}"
+    type: ed25519
+    comment: "node4 deploy, read-only (root)"
+    mode: "0600"
+  become: true
+  register: deploy_company_keypair
+
+- name: Read GitHub's published SSH host keys
+  ansible.builtin.uri:
+    url: https://api.github.com/meta
+    return_content: true
+  register: deploy_github_meta
+  check_mode: false
+
+# From GitHub's API over verified TLS, not scanned, so nothing is trusted on first use.
+- name: Pin them for root
+  ansible.builtin.known_hosts:
+    path: /root/.ssh/known_hosts
+    name: github.com
+    key: "github.com {{ item }}"
+  loop: "{{ deploy_github_meta.json.ssh_keys }}"
+  loop_control:
+    label: "{{ item.split()[0] }}"
+  become: true
+
+- name: Send root's company clone through that key only
+  ansible.builtin.blockinfile:
+    path: /root/.ssh/config
+    create: true
+    mode: "0600"
+    marker: "# {mark} homelab deploy_after_merge"
+    block: |
+      Host github-deploy-company
+        HostName github.com
+        User git
+        IdentityFile {{ deploy_company_key }}
+        IdentitiesOnly yes
+        StrictHostKeyChecking yes
+  become: true
+
+# --- The deployer ------------------------------------------------------------------------
+- name: Install the deployer
+  ansible.builtin.copy:
+    src: homelab-deploy
+    dest: /usr/local/sbin/homelab-deploy
+    owner: root
+    group: root
+    mode: "0755"
+  become: true
+
+- name: Write each app's settings
+  ansible.builtin.template:
+    src: app.conf.j2
+    dest: "{{ deploy_etc }}/{{ item.key }}.conf"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ deploy_apps | dict2items | selectattr('value.enabled') | list }}"
+  loop_control:
+    label: "{{ item.key }}"
+  become: true
+
+# --- Pulse: a clean checkout of this repository -----------------------------------------
+# The first commit counted as deployed is the one the running receiver was built from.
+- name: Read the commit the running receiver was built from
+  ansible.builtin.command:
+    argv: [docker, inspect, pulse-receiver, --format, '{{ "{{" }} index .Config.Labels "org.opencontainers.image.revision" {{ "}}" }}']
+  register: deploy_pulse_running
+  changed_when: false
+  check_mode: false
+  become: true
+
+- name: Refuse a baseline that is not a full commit
+  ansible.builtin.assert:
+    that: deploy_pulse_running.stdout is match('^[0-9a-f]{40}$')
+    fail_msg: "The running receiver has no revision label ({{ deploy_pulse_running.stdout }}): run playbooks/pulse.yml once."
+    quiet: true
+
+- name: Clone this repository for Pulse (once; the deployer moves it after that)
+  ansible.builtin.git:
+    repo: "{{ deploy_apps.pulse.url }}"
+    dest: "{{ deploy_apps.pulse.dir }}"
+    version: "{{ deploy_pulse_running.stdout }}"
+    update: false
+    recursive: false
+  become: true
+
+# The secrets and the real inventory are git-ignored, so a checkout never touches them.
+- name: Give the checkout the real inventory and the secrets
+  ansible.builtin.file:
+    src: "{{ playbook_dir | dirname | dirname }}/inventory/{{ item }}"
+    dest: "{{ deploy_apps.pulse.dir }}/inventory/{{ item }}"
+    state: link
+    force: true
+  loop: [hosts.yml, group_vars/homelab]
+  become: true
+
+- name: Keep the links out of the checkout's status
+  ansible.builtin.blockinfile:
+    path: "{{ deploy_apps.pulse.dir }}/.git/info/exclude"
+    marker: "# {mark} homelab deploy_after_merge"
+    block: |
+      /inventory/hosts.yml
+      /inventory/group_vars/homelab
+  become: true
+
+- name: Create Pulse's state directory
+  ansible.builtin.file:
+    path: "{{ deploy_state }}/pulse"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  become: true
+
+- name: Count the running receiver's commit as deployed (once)
+  ansible.builtin.copy:
+    content: "{{ deploy_pulse_running.stdout }}\n"
+    dest: "{{ deploy_state }}/pulse/deployed"
+    force: false
+    owner: root
+    group: root
+    mode: "0644"
+  become: true
+
+# --- The company site: only after its live directory moved (the runbook's hold point) ---
+- name: Require the company version that runs (deploy_company_version, a full commit)
+  ansible.builtin.assert:
+    that: deploy_company_version | default('') is match('^[0-9a-f]{40}$')
+    fail_msg: Set deploy_company_version to the full commit of the kit's deploy/.state/current.
+    quiet: true
+  when: deploy_company_enabled | bool
+
+- name: Clone the company repository at that version (once)
+  ansible.builtin.git:
+    repo: "{{ deploy_apps.company.url }}"
+    dest: "{{ deploy_apps.company.dir }}"
+    version: "{{ deploy_company_version }}"
+    update: false
+    recursive: false
+    accept_hostkey: false
+  become: true
+  when: deploy_company_enabled | bool
+
+- name: Create the company's state directory
+  ansible.builtin.file:
+    path: "{{ deploy_state }}/company"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  become: true
+  when: deploy_company_enabled | bool
+
+- name: Count it as deployed (once)
+  ansible.builtin.copy:
+    content: "{{ deploy_company_version }}\n"
+    dest: "{{ deploy_state }}/company/deployed"
+    force: false
+    owner: root
+    group: root
+    mode: "0644"
+  become: true
+  when: deploy_company_enabled | bool
+
+# --- The timers --------------------------------------------------------------------------
+- name: Install the deployer's service and timer templates
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/{{ item.name }}"
+    content: "{{ item.content }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - name: homelab-deploy@.service
+      content: |
+        # Managed by Ansible (homelab), role deploy_after_merge
+        [Unit]
+        Description=Deploy %i after a merge, once it is signed and its CI passed
+        After=network-online.target docker.service
+        Wants=network-online.target
+        [Service]
+        Type=oneshot
+        ExecStart=/usr/local/sbin/homelab-deploy %i
+        TimeoutStartSec=45min
+    - name: homelab-deploy@.timer
+      content: |
+        # Managed by Ansible (homelab), role deploy_after_merge
+        [Unit]
+        Description=Look for a new commit of %i to deploy
+        [Timer]
+        OnCalendar={{ deploy_on_calendar }}
+        RandomizedDelaySec=30s
+        [Install]
+        WantedBy=timers.target
+  loop_control:
+    label: "{{ item.name }}"
+  become: true
+  register: deploy_units
+
+- name: Enable a timer for each app that is on
+  ansible.builtin.systemd_service:
+    name: "homelab-deploy@{{ item.key }}.timer"
+    enabled: "{{ item.value.enabled | bool }}"
+    state: "{{ 'started' if item.value.enabled | bool else 'stopped' }}"
+    daemon_reload: "{{ deploy_units.changed }}"
+  loop: "{{ deploy_apps | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  become: true
+  when: not ansible_check_mode
+
+# --- Effect ------------------------------------------------------------------------------
+- name: Look once now, as the timer would (this may deploy a signed, green commit)
+  ansible.builtin.command: /usr/local/sbin/homelab-deploy pulse
+  register: deploy_pulse_look
+  changed_when: "'deployed ' in deploy_pulse_look.stdout"
+  failed_when: deploy_pulse_look.rc not in [0, 1]
+  become: true
+  when: not ansible_check_mode
+
+- name: Read what it decided
+  ansible.builtin.slurp:
+    src: "{{ deploy_state }}/pulse/status"
+  register: deploy_pulse_status
+  become: true
+  when: not ansible_check_mode
+
+- name: Show it
+  ansible.builtin.debug:
+    msg:
+      - "{{ deploy_pulse_look.stdout_lines + deploy_pulse_look.stderr_lines }}"
+      - "{{ deploy_pulse_status.content | b64decode | trim }}"
+      - "Add this read-only deploy key to the company repository: {{ deploy_company_keypair.public_key }}"
+  when: not ansible_check_mode
+
+- name: Assert that the deployer reached a decision
+  ansible.builtin.assert:
+    that: >-
+      (deploy_pulse_status.content | b64decode).split()[1]
+      in ['current', 'skipped', 'waiting', 'ci-failed', 'deployed', 'refused']
+    fail_msg: "{{ deploy_pulse_status.content | b64decode }}"
+    quiet: true
+  when: not ansible_check_mode
