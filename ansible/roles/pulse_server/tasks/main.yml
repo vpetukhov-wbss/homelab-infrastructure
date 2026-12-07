@@ -1,0 +1,213 @@
+---
+# The images are built here from the committed tree and tagged by its git tree hash: the
+# same commit gives the same tag, nothing is rebuilt without a change, and the previous
+# tag stays on disk for a rollback (docs/runbooks/pulse.md).
+
+- name: Require a hardware profile and a token for every node
+  ansible.builtin.assert:
+    that:
+      - hostvars[item].pulse_hardware_profile is defined
+      - item in vault_pulse_agent_tokens
+    fail_msg: >-
+      Run the whole of playbooks/pulse.yml: its first play reads each node's hardware.
+    quiet: true
+  loop: "{{ pulse_nodes | list }}"
+  when: not ansible_check_mode
+
+# --- Images ------------------------------------------------------------------------------
+- name: Read the commit and the trees of the receiver and the dashboard
+  ansible.builtin.command:
+    argv: [git, -c, "safe.directory={{ pulse_server_repo }}", -C, "{{ pulse_server_repo }}", rev-parse,
+           HEAD, "HEAD:apps/homelab-pulse/backend", "HEAD:apps/homelab-pulse/contracts",
+           "HEAD:apps/homelab-pulse/frontend"]
+  register: pulse_trees
+  changed_when: false
+  check_mode: false
+
+# The image is built from the commit, so a local edit would not be in it.
+- name: Look for uncommitted changes to the receiver or the dashboard
+  ansible.builtin.command:
+    argv: [git, -c, "safe.directory={{ pulse_server_repo }}", -C, "{{ pulse_server_repo }}", status, --porcelain,
+           --, apps/homelab-pulse/backend, apps/homelab-pulse/contracts, apps/homelab-pulse/frontend]
+  register: pulse_dirty
+  changed_when: false
+  check_mode: false
+
+- name: Refuse to deploy them
+  ansible.builtin.assert:
+    that: pulse_dirty.stdout | length == 0
+    fail_msg: "Commit these first, they would not be in the image: {{ pulse_dirty.stdout_lines | join(', ') }}"
+    quiet: true
+
+- name: Name the images after those trees
+  ansible.builtin.set_fact:
+    pulse_revision: "{{ pulse_trees.stdout_lines[0] }}"
+    pulse_receiver_image: >-
+      homelab/pulse-receiver:{{ (pulse_trees.stdout_lines[1] ~ pulse_trees.stdout_lines[2]) | hash('sha1') | truncate(12, true, '') }}
+    pulse_web_image: "homelab/pulse-web:{{ pulse_trees.stdout_lines[3] | truncate(12, true, '') }}"
+
+- name: Build each image that is missing
+  ansible.builtin.shell:
+    cmd: |
+      set -o pipefail
+      docker image inspect '{{ item.image }}' >/dev/null 2>&1 && exit 0
+      git -c safe.directory='{{ pulse_server_repo }}' -C '{{ pulse_server_repo }}' archive --format=tar 'HEAD:{{ item.context }}' |
+        docker build --quiet --file '{{ item.dockerfile }}' --tag '{{ item.image }}' \
+          --label 'org.opencontainers.image.revision={{ pulse_revision }}' \
+          --label 'org.opencontainers.image.source={{ pulse_server_source }}' - >/dev/null
+      echo built
+    executable: /bin/bash
+  loop:
+    - {image: "{{ pulse_receiver_image }}", context: apps/homelab-pulse, dockerfile: backend/Dockerfile}
+    - {image: "{{ pulse_web_image }}", context: apps/homelab-pulse/frontend, dockerfile: Dockerfile}
+  loop_control:
+    label: "{{ item.image }}"
+  register: pulse_build
+  changed_when: "'built' in pulse_build.stdout"
+  when: not ansible_check_mode
+
+# --- Configuration -------------------------------------------------------------------------
+- name: Create the stack directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner | default('root') }}"
+    group: "{{ item.group | default('root') }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: /opt/homelab, mode: "0755"}
+    - {path: "{{ pulse_server_stack_dir }}", mode: "0755"}
+    - {path: "{{ pulse_server_stack_dir }}/config", mode: "0755"}
+    - {path: "{{ pulse_server_stack_dir }}/config/hardware", mode: "0755"}
+    # The receiver's database. The agent's group may enter it to measure the file (stat).
+    - {path: "{{ pulse_server_stack_dir }}/data", owner: "{{ pulse_server_app_uid }}", group: pulse-agent, mode: "0750"}
+  loop_control:
+    label: "{{ item.path }}"
+
+- name: Write the agents' token digests
+  ansible.builtin.template:
+    src: receiver.env.j2
+    dest: "{{ pulse_server_stack_dir }}/receiver.env"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+
+- name: Write the public catalog
+  ansible.builtin.copy:
+    content: "{{ lookup('ansible.builtin.template', 'appsettings.yml.j2') | from_yaml | to_nice_json }}\n"
+    dest: "{{ pulse_server_stack_dir }}/config/appsettings.Production.json"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart pulse receiver
+
+- name: Write each node's hardware profile
+  ansible.builtin.copy:
+    content: "{{ hostvars[item.key].pulse_hardware_profile | to_nice_json }}\n"
+    dest: "{{ pulse_server_stack_dir }}/config/hardware/{{ item.value.alias }}.json"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ pulse_nodes | dict2items }}"
+  loop_control:
+    label: "{{ item.value.alias }}"
+  notify: Restart pulse receiver
+  when: not ansible_check_mode
+
+- name: Template the Compose file
+  ansible.builtin.template:
+    src: docker-compose.yml.j2
+    dest: "{{ pulse_server_stack_dir }}/docker-compose.yml"
+    owner: root
+    group: root
+    mode: "0644"
+
+# --- Run ---------------------------------------------------------------------------------
+- name: Start the stack and wait until both containers are healthy
+  ansible.builtin.command:
+    argv: [docker, compose, up, --detach, --remove-orphans, --wait, --wait-timeout, "180"]
+    chdir: "{{ pulse_server_stack_dir }}"
+  register: pulse_up
+  changed_when: pulse_up.stderr is search('Creat|Recreat|Start')
+  when: not ansible_check_mode
+
+- name: Apply a pending restart
+  ansible.builtin.meta: flush_handlers
+
+# --- Effect --------------------------------------------------------------------------------
+- name: Read where Docker publishes the two containers
+  ansible.builtin.command:
+    argv: [docker, port, "{{ item }}"]
+  loop: [pulse-receiver, pulse-web]
+  register: pulse_ports
+  changed_when: false
+  when: not ansible_check_mode
+
+# Docker's publishing bypasses ufw: the bind address is what keeps these private.
+- name: Assert that both are published on the overlay address only
+  ansible.builtin.assert:
+    that:
+      - item.stdout_lines | length == 1
+      - item.stdout_lines[0] is match('^8080/tcp -> ' ~ (wg_overlay_ip | regex_escape) ~ ':')
+    fail_msg: "{{ item.item }} is published as {{ item.stdout_lines }}"
+    quiet: true
+  loop: "{{ pulse_ports.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+  when: not ansible_check_mode
+
+- name: Wait until the receiver is ready
+  ansible.builtin.uri:
+    url: "http://{{ wg_overlay_ip }}:{{ pulse_ingest_port }}/health/ready"
+  register: pulse_ready
+  until: pulse_ready.status == 200
+  retries: 20
+  delay: 3
+  when: not ansible_check_mode
+
+- name: Check that ingest refuses a request without a token
+  ansible.builtin.uri:
+    url: "http://{{ wg_overlay_ip }}:{{ pulse_ingest_port }}/internal/v1/telemetry"
+    method: POST
+    body_format: json
+    body: {}
+    status_code: 401
+  when: not ansible_check_mode
+
+# The public origin is the dashboard's nginx: ingest and health must not be behind it.
+- name: Check what the public origin serves
+  ansible.builtin.uri:
+    url: "http://{{ wg_overlay_ip }}:{{ pulse_web_port }}{{ item.path }}"
+    method: "{{ item.method | default('GET') }}"
+    status_code: "{{ item.status }}"
+    return_content: true
+  loop:
+    - {path: /, status: 200}
+    - {path: /internal/v1/telemetry, method: POST, status: 404}
+    - {path: /health/ready, status: 404}
+  loop_control:
+    label: "{{ item.method | default('GET') }} {{ item.path }} -> {{ item.status }}"
+  register: pulse_origin
+  # The page itself, with its Content-Security-Policy (uri lower-cases header names).
+  failed_when: >-
+    pulse_origin.status != item.status
+    or (item.path == '/' and ('app-root' not in pulse_origin.content
+                              or 'content_security_policy' not in pulse_origin))
+  when: not ansible_check_mode
+
+# The agents queue their samples while the receiver starts; within a minute every node
+# should be reporting.
+- name: Wait until every node reports
+  ansible.builtin.uri:
+    url: "http://{{ wg_overlay_ip }}:{{ pulse_web_port }}/api/v1/overview.json"
+    return_content: true
+    status_code: [200, 503]
+  register: pulse_overview
+  until: >-
+    pulse_overview.status == 200
+    and (pulse_overview.json.nodes | selectattr('status', 'equalto', 'available') | map(attribute='alias') | sort)
+        == (pulse_nodes.values() | map(attribute='alias') | sort)
+  retries: 30
+  delay: 5
+  when: not ansible_check_mode

@@ -1,0 +1,38 @@
+# Rendered to appsettings.Production.json. The public catalog: only what is listed here
+# reaches the dashboard, under the public aliases.
+Telemetry:
+  DatabasePath: /data/pulse.db
+  Retention:
+    Days: {{ pulse_server_retention_days }}
+Dashboard:
+  PublicNodes:
+{% for host, node in pulse_nodes | dictsort %}
+    {{ host }}:
+      Alias: {{ node.alias }}
+      Metrics: [cpu, memory, swap, disk, network, temperature]
+      Filesystem: root
+      NetworkInterface: lan
+      TemperatureSensor: cpu
+      Machine:
+        HardwareProfilePath: /config/hardware/{{ node.alias }}.json
+        IncludeUptime: true
+        IncludeLoad: true
+        Filesystems: {system: root}
+        Temperatures: {processor: cpu}
+        Disks: {{ node.disks | to_json }}
+{% endfor %}
+  PublicServices:
+{% for host, node in pulse_nodes | dictsort %}
+{% for alias in node.containers | default({}) | sort %}
+    {{ alias }}: {Node: {{ node.alias }}, Kind: docker-workload, Source: c-{{ alias }}}
+{% endfor %}
+{% for alias in node.sqlite | default({}) | sort %}
+    {{ alias }}: {Node: {{ node.alias }}, Kind: sqlite, Source: s-{{ alias }}}
+{% endfor %}
+{% if node.tls is defined %}
+    {{ node.tls.alias }}: {Node: {{ node.alias }}, Kind: tls}
+{% endif %}
+{% if node.gitea is defined %}
+    {{ node.gitea.alias }}: {Node: {{ node.alias }}, Kind: gitea}
+{% endif %}
+{% endfor %}

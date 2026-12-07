@@ -63,7 +63,8 @@
 		abort
 	}
 	import hardening
-	header X-Frame-Options "SAMEORIGIN"
+	# ">" sets it after the upstream answers: Gitea sends its own, and two would clash.
+	header >X-Frame-Options "SAMEORIGIN"
 }
 
 http://:8080 {
@@ -90,7 +91,8 @@ http://:8080 {
 {% for site in edge_public_sites %}
 {{ site.name }}.{{ homelab_names }} {
 	import hardening
-	header X-Frame-Options "DENY"
+	# ">" sets it after the upstream answers, replacing the one the dashboard sends.
+	header >X-Frame-Options "DENY"
 {% if site.upstream %}
 	reverse_proxy {{ site.upstream }} {
 		import proxy_headers

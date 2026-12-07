@@ -28,7 +28,9 @@ def refresh(devices: dict[str, str], output_dir: Path) -> None:
 
 
 def _probe(device: str) -> dict[str, object]:
-    args = [SMARTCTL, "-j", "-H", "-A"]
+    # -i as well: smartctl 7.2 (Ubuntu 22.04) reports local_time, the reading's timestamp,
+    # only with the information section. The normaliser keeps none of its identifiers.
+    args = [SMARTCTL, "-j", "-i", "-H", "-A"]
     if device.startswith("sd"):
         args += ["-n", "standby"]
     try:

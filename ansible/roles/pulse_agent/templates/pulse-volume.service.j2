@@ -7,7 +7,8 @@ Type=oneshot
 User=pulse-agent
 Group=pulse-agent
 WorkingDirectory=/opt/pulse-agent
-ExecStart={{ pulse_agent_python_path }} -B -m pulse_agent.docker_volume_probe %d/paths /run/pulse-volume
+# ${CREDENTIALS_DIRECTORY}, not %d: the specifier needs systemd 250, and 22.04 has 249.
+ExecStart={{ pulse_agent_python_path }} -B -m pulse_agent.docker_volume_probe ${CREDENTIALS_DIRECTORY}/paths /run/pulse-volume
 LoadCredential=paths:/etc/pulse-agent/docker-volume-paths.json
 RuntimeDirectory=pulse-volume
 RuntimeDirectoryMode=0750

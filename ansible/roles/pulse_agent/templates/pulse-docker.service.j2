@@ -8,7 +8,8 @@ User=pulse-docker
 Group=pulse-agent
 SupplementaryGroups=docker
 WorkingDirectory=/opt/pulse-agent
-ExecStart={{ pulse_agent_python_path }} -B -m pulse_agent.docker_probe %d/containers /run/pulse-docker
+# ${CREDENTIALS_DIRECTORY}, not %d: the specifier needs systemd 250, and 22.04 has 249.
+ExecStart={{ pulse_agent_python_path }} -B -m pulse_agent.docker_probe ${CREDENTIALS_DIRECTORY}/containers /run/pulse-docker
 LoadCredential=containers:/etc/pulse-agent/docker-containers.json
 RuntimeDirectory=pulse-docker
 RuntimeDirectoryMode=0750

@@ -60,6 +60,9 @@ it with `-pass stdin` rather than putting it on a command line.
 Run every restore into the **current primary/master** — discover them first
 (`redis-failover-and-reboots.md`), never assume node2.
 
+Not in the archive, on purpose: LocalStack (disposable) and HomeLab Pulse's SQLite on
+node4 (telemetry that rebuilds itself; restore means redeploy, [pulse.md](pulse.md#data)).
+
 ## MongoDB
 
 Not deployed yet; this was tried with MongoDB 7.0 on node4 (2026-11-24). Run as root on

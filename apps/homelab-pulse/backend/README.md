@@ -32,6 +32,16 @@ reads this registry at startup. Supply the matching raw bearer to the agent
 through its existing token file or systemd credential. Agent access is intended
 for loopback and the private WireGuard network.
 
+## Deployment in the homelab
+
+Since 2026-12-07 the receiver runs on node4 as the container `pulse-receiver`. The
+`pulse_server` Ansible role deploys it ([runbook](../../../docs/runbooks/pulse.md)) and
+builds the image on node4 from the committed tree. The role writes the agents' digests
+(`Telemetry__Agents__*`, from ansible-vault) and the public catalog
+(`appsettings.Production.json`, from `inventory/group_vars/all/pulse.yml`). It publishes
+port 5080 on node4's overlay address only. The dashboard's nginx forwards `/api/` and
+`/hubs/` here and answers 404 for `/internal/*` and `/health/*`.
+
 ## HTTP contract
 
 `POST /internal/v1/telemetry` uses the existing [v1 schema](../contracts/telemetry-sample.v1.schema.json).

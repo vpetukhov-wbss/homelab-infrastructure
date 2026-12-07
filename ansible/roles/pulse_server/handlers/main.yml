@@ -1,0 +1,7 @@
+---
+# Compose does not notice a changed file that is only mounted.
+- name: Restart pulse receiver
+  ansible.builtin.command:
+    argv: [docker, compose, restart, receiver]
+    chdir: "{{ pulse_server_stack_dir }}"
+  changed_when: true

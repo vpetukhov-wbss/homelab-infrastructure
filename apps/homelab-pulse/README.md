@@ -5,16 +5,18 @@ host and the services on it, and sends the readings over WireGuard to a private 
 receiver. The receiver keeps the history and drives a live dashboard.
 
 > The Python agent, .NET receiver and Angular dashboard are in this repository.
-> No machine is deployed through the `pulse_agents` inventory group.
+> Deployed on 2026-12-07: an agent on all four machines, the receiver and the dashboard
+> on node4, on the overlay only ([runbook](../../docs/runbooks/pulse.md)). The public name
+> waits for the router to forward TCP 443 and 80 to the edge.
 
 | Part | Where | State |
 |---|---|---|
 | Agent: Python 3.10+, standard library only | [`agent/`](agent/) | written, unit-tested |
 | Contracts: JSON Schema | [`contracts/`](contracts/) | version 1 |
-| Deployment: Ansible role and an opt-in playbook | [`pulse_agent`](../../ansible/roles/pulse_agent/), [`pulse-agent.yml`](../../ansible/playbooks/pulse-agent.yml) | not applied to any machine |
-| Receiver: .NET ingest, SQLite and retention | [`backend/`](backend/) | local and integration-tested |
-| Public snapshots, history and SignalR | [`backend/`](backend/) | implemented and integration-tested |
-| Angular PWA | [`frontend/`](frontend/) | local development |
+| Deployment: Ansible roles and a playbook | [`pulse_agent`](../../ansible/roles/pulse_agent/), [`pulse_server`](../../ansible/roles/pulse_server/), [`pulse.yml`](../../ansible/playbooks/pulse.yml) | applied to all four machines on 2026-12-07; part of `site.yml` |
+| Receiver: .NET ingest, SQLite and retention | [`backend/`](backend/) | integration-tested; deployed on node4 |
+| Public snapshots, history and SignalR | [`backend/`](backend/) | integration-tested; deployed on node4 |
+| Angular PWA | [`frontend/`](frontend/) | deployed on node4, served by nginx |
 
 ## Run it locally
 
@@ -34,8 +36,8 @@ For frontend work with live reload, keep the stack running and start `npm start`
 [`frontend/`](frontend/): its proxy already points at the receiver on port 5080. After a
 backend change, run `docker compose up --build receiver`.
 
-This stack is for development. Only the agent has an Ansible role; the receiver and the
-dashboard have no deployment yet.
+This stack is for development. The homelab runs the receiver and the dashboard through
+the `pulse_server` role instead ([runbook](../../docs/runbooks/pulse.md)).
 
 ## How it fits together
 
@@ -43,7 +45,7 @@ dashboard have no deployment yet.
 flowchart TB
     subgraph host ["one Linux machine"]
         t2(["pulse-smart.timer<br/>every 60 s"]) --> smart["pulse-smart.service<br/>root · no network<br/>only the listed disks"]
-        smart -- "smartctl -j -H -A" --> disks[("approved disks")]
+        smart -- "smartctl -j -i -H -A" --> disks[("approved disks")]
         smart -- "normalized JSON<br/>atomic write" --> snap[("/run/pulse-smart")]
         t1(["pulse-agent.timer<br/>every 15 s"]) --> agent["pulse-agent.service<br/>user pulse-agent · starts only while<br/>wg1 and the overlay guard are active"]
         kernel[("/proc · /sys · statvfs")] --> agent
@@ -137,7 +139,7 @@ sequenceDiagram
     participant A as pulse-agent
     T->>P: every 60 s, as root,<br/>without network
     loop each approved disk
-        P->>D: smartctl -j -H -A<br/>5 s limit, SATA in standby not woken
+        P->>D: smartctl -j -i -H -A<br/>5 s limit, SATA in standby not woken
         D-->>P: JSON report
         Note right of P: keep health, temperature,<br/>wear, error counters<br/>drop serials, paths,<br/>raw attributes
         P->>F: replace alias.json<br/>atomically, mode 0640
@@ -190,11 +192,11 @@ PostgreSQL roles, which do not create them yet.
 
 ~~~mermaid
 flowchart TB
-    owner(["the owner, on the machine"]) --> inventory["pulse_agent inventory<br/>no token, nothing is sent"]
+    owner(["pulse.yml on each node,<br/>or the owner by hand"]) --> inventory["pulse_agent inventory<br/>no token, nothing is sent"]
     dmi["sudo dmidecode --type 17<br/>optional: RAM modules"] -. "stdin" .-> inventory
     disks["disk aliases from agent.ini<br/>optional"] -.-> inventory
     inventory --> profile["hardware-profile.v1 JSON on stdout<br/>no serials, UUIDs, asset tags or hostnames"]
-    profile --> review{"the owner reviews it"}
+    profile --> review{"the receiver checks it<br/>at startup"}
     review --> catalog["dashboard hardware catalog"]
 ~~~
 
@@ -202,9 +204,10 @@ flowchart TB
 
 ~~~mermaid
 flowchart TD
-    run["ansible-playbook playbooks/pulse-agent.yml<br/>hosts: pulse_agents (empty today)"] --> asserts{"a private ingest URL and<br/>a per-host token in the vault?"}
+    run["ansible-playbook playbooks/pulse.yml<br/>play 1, hosts: homelab (all four)"] --> asserts{"the node in pulse_nodes and<br/>its token in the vault?"}
     asserts -- no --> stop(["fails before changing anything"])
-    asserts -- yes --> account["system user pulse-agent<br/>agent source in /opt/pulse-agent"]
+    asserts -- yes --> found["finds the LAN interface and<br/>the CPU temperature sensor"]
+    found --> account["system user pulse-agent<br/>agent source in /opt/pulse-agent"]
     account --> token["ingest token in a root-only file,<br/>handed over by systemd LoadCredential"]
     token --> smartq{"SMART disks listed?"}
     smartq -- yes --> smartyes["requires smartctl · writes the device list<br/>installs and starts pulse-smart.timer"]
@@ -213,6 +216,9 @@ flowchart TD
     smartno --> creds["Redis password and PostgreSQL pgpass<br/>only for the probes that are enabled"]
     creds --> config["renders agent.ini · installs the units<br/>starts pulse-agent.timer"]
     config --> verify["reads back systemctl is-active pulse-agent.timer"]
+    verify --> hw["reads the hardware profile"]
+    hw --> server["play 2, node4: pulse_server<br/>images built from the commit · receiver and dashboard"]
+    server --> checks["asserts: overlay-only ports · 401 without a token ·<br/>no ingest or health on the public origin · every node reports"]
 ~~~
 
 ## Security boundaries
@@ -227,6 +233,10 @@ flowchart TD
   with `PrivateNetwork`, may open only the listed disks, read-only, keeps
   `CAP_SYS_RAWIO` (plus `CAP_SYS_ADMIN` for NVMe), and cannot see the agent's
   credentials or queue.
+- **The Docker producer has the `docker` group, which is root on the host.** It runs as
+  its own user, gets the group only while it runs, has no network and no capabilities,
+  and inspects only an allowlist of containers. This is an accepted risk
+  ([posture](../../docs/security/posture.md#homelab-pulse-agents)).
 - **Only private targets.** Probe addresses must be loopback or private literals. HTTP
   requests bypass proxies and refuse redirects.
 - **Nothing identifying leaves the machine.** Samples carry the owner's aliases, not

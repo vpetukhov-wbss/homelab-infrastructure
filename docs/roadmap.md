@@ -1,6 +1,6 @@
 # Roadmap
 
-> Last updated **2026-12-06**. A box is ticked only when the result was verified on the
+> Last updated **2026-12-07**. A box is ticked only when the result was verified on the
 > running systems, not when the code exists. Evidence for the ticked items is in
 > [`PROJECT-CONTEXT.md` §9](PROJECT-CONTEXT.md#9-current-state).
 
@@ -28,7 +28,7 @@ One owner, four machines:
 | node1 | Caddy, Vault, SFTP, RabbitMQ, Sentinel, backup job | + TLS at the edge |
 | node2 | PostgreSQL primary, Redis, Sentinel | unchanged |
 | node3 | PostgreSQL standby, Redis, Sentinel, app host, Gitea + runner, SFTP mirror, backup copy | unchanged |
-| node4 | reinstalled headless 2026-11-22: controller on Wi-Fi, firewall, Fail2Ban and `wg1` since 2026-11-24 | headless server on `wg1` (10.44.0.4): controller + MongoDB 8, Vaultwarden, LocalStack, monitoring |
+| node4 | reinstalled headless 2026-11-22: controller on Wi-Fi, firewall, Fail2Ban and `wg1` since 2026-11-24; LocalStack since 2026-12-06, HomeLab Pulse since 2026-12-07 | headless server on `wg1` (10.44.0.4): controller + MongoDB 8, Vaultwarden, LocalStack, monitoring |
 
 Every node is also a WireGuard endpoint for the owner's devices (M4).
 
@@ -42,7 +42,7 @@ the password manager never shares a host with CI jobs.
 |---|---|
 | MongoDB (WiredTiger cache capped at 1 GB) | ~1.5 GB |
 | LocalStack (capped at 1.5 GB; 96 MB idle on 2026-12-06) | ~1 GB |
-| HomeLab Pulse receiver and dashboard (budget; idle with one agent it took 0.09 GB on 2026-11-24) | ~0.7 GB |
+| HomeLab Pulse receiver and dashboard (budget, capped at 384 + 64 MB; idle on 2026-12-07 with four agents: receiver ~93 MB, nginx ~3 MB) | ~0.7 GB |
 | Vaultwarden | ~0.1 GB |
 | OS, Docker, Claude Code, Ansible | ~1.5 GB |
 | **Headroom** | **~2.5 GB** |
@@ -84,6 +84,11 @@ by the owner; Caddy with two listeners and a Let's Encrypt wildcard; `vault.`, `
 `rabbitmq.homelab.<domain>` answer over WireGuard with a valid certificate (19 of 19 from
 the devices' range), and the public listener closes the connection for them; Gitea moved
 to its name. Waits for the router forward of TCP 443 and 80, then the check from outside.
+Stage 6, 2026-12-07: agents on all four, the receiver and dashboard on node4 on the overlay
+only ([runbook](runbooks/pulse.md)); all four nodes and 19 services report. Caddy serves
+`pulse.homelab.<domain>`, checked on node1's LAN listener. Waits for the same router
+forward, then the check from mobile data. The alerts in its "done when" reach the phone
+from the `alerts` role; Pulse sends none yet.
 The connection sheet: [connect.md](connect.md).
 
 ## Done
@@ -280,24 +285,31 @@ Each service goes through `/service-onboard`, which produces:
   LAN route or on node4's LAN address, and it came back by itself 10 s after its user
   manager was restarted (as at boot, by linger).
 - [ ] **Monitoring**: HomeLab Pulse (decided 2026-11-24, instead of Prometheus and
-  Grafana): the agent on all four machines, the receiver and dashboard on node4. It is
-  written and tested, its Compose stack has run on node4 as a test, and it is deployed
-  nowhere. Nothing in it sends an alert yet. A stopgap does since 2026-12-04 (role
-  `alerts`, plan R2), so done includes alerts for at least:
+  Grafana): the agent on all four machines, the receiver and dashboard on node4.
+  Nothing in it sends an alert yet. A stopgap does since 2026-12-04 (role `alerts`,
+  plan R2), so done includes alerts for at least:
   - disk space;
   - backup age;
   - replication lag;
   - Sentinel quorum;
   - SMART.
 
-  It still needs a receiver role, a `pulse_agents` group, tokens in the vault, collectors
-  for backup age, Vault's seal, quorum and replication lag, and a sender. Until then plan
-  R2 adds a small check script.
+  Progress:
+  - [x] Deployed on 2026-12-07 ([runbook](runbooks/pulse.md)): role `pulse_server` runs
+    the receiver and dashboard on node4, on `10.44.0.4:5080` and `:8088` only; tokens per
+    node in ansible-vault. The LAN-route test from node3 gets no answer on either port.
+  - [x] Agents on all four through `playbooks/pulse.yml` (2026-12-07): host metrics,
+    temperature, hardware profile and SMART on each, 19 services, all "available".
+  - [ ] Public through Caddy: served on node1's public listener and checked there from
+    the LAN; waits for the router forward of TCP 443 and 80 (M6).
+  - [ ] Collectors for backup age, Vault's seal, quorum and replication lag, and probes
+    for PostgreSQL, Redis and RabbitMQ (they need monitoring accounts in the data roles).
+  - [ ] A sender. Until then the `alerts` role covers these.
 - [ ] **Vaultwarden**: behind Caddy with HTTPS (M6, or Caddy's internal CA while it is
   WireGuard-only). Signups off, admin token in ansible-vault. Its SQLite database and
   attachments go into the backup.
 
-`mongodb.yml` and `pulse-agent.yml` join `site.yml` when each is deployed.
+`pulse.yml` joined `site.yml` on 2026-12-07; `mongodb.yml` joins it when deployed.
 
 **Done when** each service has passed its restore drill, not only its health check.
 
@@ -328,7 +340,8 @@ Each service goes through `/service-onboard`, which produces:
   on the overlay address. Gitea at `https://git.homelab.<domain>`; `/git/` redirects.
 - [ ] Router: TCP 443 and 80 to node1. Then, from outside without WireGuard: the public
   names load over HTTPS, and the private names and every administrative port do not
-  answer.
+  answer. On 2026-12-07 the router's web UI hung after a scripted login, and it accepts a
+  rule description of at most 14 characters; the owner's step.
 
 **Done when** every public route is HTTPS-only with a valid certificate and HSTS, and
 nothing administrative answers from the Internet.

@@ -38,7 +38,7 @@ Disk profiles report the kernel-visible capacity in bytes, model and rotational 
 The host cycle can attach `diskSmart` readings from the optional `[smart_snapshots]` alias-to-file mappings. The agent reads sanitized snapshots and keeps its existing unprivileged account. For a local check, run the device reader on one approved drive and pipe its JSON directly into the normalizer.
 
 ```bash
-sudo smartctl -j -H -A /dev/nvme0n1 | PYTHONPATH=src python3 -m pulse_agent smart-snapshot
+sudo smartctl -j -i -H -A /dev/nvme0n1 | PYTHONPATH=src python3 -m pulse_agent smart-snapshot
 ```
 
 For managed polling, set `pulse_agent_smart_devices` in the private Ansible inventory. Use the basename of each approved SATA disk or NVMe namespace. For example:
@@ -161,10 +161,10 @@ PYTHONPATH=src python3 -m pulse_agent --config private/agent.ini --token-file pr
 
 ## systemd and Ansible
 
-The repository contains an opt-in `ansible/playbooks/pulse-agent.yml` that targets a `pulse_agents` inventory group. Configure the following in the private inventory.
+`ansible/playbooks/pulse.yml` installs the agent on every machine in the `homelab` group (all four since 2026-12-07). It sets the role's variables below from the committed `inventory/group_vars/all/pulse.yml`, takes each node's token from `vault_pulse_agent_tokens` in ansible-vault, and finds the LAN interface and the CPU temperature sensor on the node. The role's variables:
 
 - `pulse_agent_ingest_url` points at the private HTTP or HTTPS endpoint reachable through WireGuard.
-- `vault_pulse_agent_ingest_token` is unique for each host and comes from private encrypted inventory.
+- `vault_pulse_agent_ingest_token` is unique for each host and comes from private encrypted inventory (the playbook takes it from `vault_pulse_agent_tokens`).
 - `pulse_agent_filesystems`, `pulse_agent_interfaces`, `pulse_agent_temperatures` and `pulse_agent_fans` map approved aliases to host resources.
 - `pulse_agent_disks` maps approved inventory aliases to block device names on each host. On a deployed node, pass `--config /etc/pulse-agent/agent.ini` to `inventory` to use the rendered mapping.
 - `pulse_agent_smart_devices` enables managed SMART polling for the listed disks. `pulse_agent_smart_snapshots` maps additional external SMART snapshots.
@@ -179,7 +179,7 @@ The repository contains an opt-in `ansible/playbooks/pulse-agent.yml` that targe
 - `pulse_agent_postgres_host` enables PostgreSQL monitoring using the dedicated libpq password file.
 - `pulse_agent_rabbitmq_host` enables queue monitoring using the dedicated RabbitMQ management credential.
 
-The role uses the host Python interpreter, stores samples in a systemd-managed state directory and loads the bearer token through `LoadCredential=`. The host cycle runs every 15 seconds after the WireGuard and overlay guard units are active. Add nodes to the playbook inventory after the .NET receiver accepts the contract.
+The role uses the host Python interpreter, stores samples in a systemd-managed state directory and loads the bearer token through `LoadCredential=`. The host cycle runs every 15 seconds after the WireGuard and overlay guard units are active. To add a node or change what it reports, see [the runbook](../../../docs/runbooks/pulse.md#add-a-node-or-change-what-is-public).
 
 ## Scope
 

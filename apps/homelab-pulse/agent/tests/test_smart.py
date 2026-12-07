@@ -34,8 +34,8 @@ class SmartTests(unittest.TestCase):
             self.assertEqual(sorted(p.name for p in path.iterdir()), ["archive.json", "system.json"])
 
         sata, nvme = run.call_args_list
-        self.assertEqual(sata.args[0], [smart_probe.SMARTCTL, "-j", "-H", "-A", "-n", "standby", "/dev/sda"])
-        self.assertEqual(nvme.args[0], [smart_probe.SMARTCTL, "-j", "-H", "-A", "/dev/nvme0n1"])
+        self.assertEqual(sata.args[0], [smart_probe.SMARTCTL, "-j", "-i", "-H", "-A", "-n", "standby", "/dev/sda"])
+        self.assertEqual(nvme.args[0], [smart_probe.SMARTCTL, "-j", "-i", "-H", "-A", "/dev/nvme0n1"])
         self.assertEqual(sata.kwargs["timeout"], 5)
 
     def test_invalid_device_mapping_never_runs_a_probe(self):

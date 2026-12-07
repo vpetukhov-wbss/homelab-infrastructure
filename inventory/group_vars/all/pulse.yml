@@ -1,0 +1,65 @@
+---
+# HomeLab Pulse: what each node reports, and what the public dashboard shows of it.
+#
+# Keys are inventory hosts. They double as the receiver's private agent ids; `alias` is
+# the only name the public sees. Nothing here is secret: the per-agent tokens live in
+# ansible-vault (group_vars/homelab/pulse.yml, vault_pulse_agent_tokens).
+#
+# Per node:
+#   alias       public node name (not a host name, the receiver refuses that)
+#   disks       public disk alias -> kernel name; also read by SMART (whole disks only)
+#   containers  public service alias -> container name, shown as a Docker workload
+#   tls         one TLS endpoint, checked with full verification
+#   gitea       Gitea's health URL (a private IP literal)
+#   sqlite      public service alias -> absolute path of an SQLite database (stat only)
+# The LAN interface and the CPU temperature sensor are found on the node at deploy time.
+
+pulse_server_host: node4-laptop      # in the controller group: the receiver and dashboard
+pulse_ingest_port: 5080              # the receiver, overlay only: agents post here
+pulse_web_port: 8088                 # the dashboard (nginx), overlay only: Caddy proxies here
+
+pulse_nodes:
+  node1-gateway:
+    alias: gateway
+    disks: {system: sda}
+    containers:
+      caddy: caddy
+      vault: vault
+      rabbitmq: rabbitmq
+      sftp: sftp
+      sentinel-gw: redis-sentinel
+    tls:
+      alias: edge-cert
+      host: 10.44.0.1
+      server_name: "vault.{{ homelab_names }}"
+
+  node2:
+    alias: data-1
+    disks: {system: sda}           # sdb is a removable stick, not part of the machine
+    containers:
+      postgres-1: postgres-primary
+      redis-1: redis-primary
+      sentinel-1: redis-sentinel
+
+  node3-data:
+    alias: data-2
+    disks: {system: sda}
+    containers:
+      postgres-2: postgres-replica
+      redis-2: redis-replica
+      sentinel-2: redis-sentinel
+      gitea: gitea
+      ci-runner: act_runner
+      app-host: app-nginx
+    gitea:
+      alias: gitea-api
+      url: http://10.44.0.3:3000/api/healthz
+
+  node4-laptop:
+    alias: controller
+    disks: {system: sda}
+    containers:
+      pulse-api: pulse-receiver
+      pulse-web: pulse-web
+    sqlite:
+      pulse-db: /opt/homelab/pulse/data/pulse.db

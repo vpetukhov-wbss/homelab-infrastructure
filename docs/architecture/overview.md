@@ -86,8 +86,8 @@ removed on 2026-12-04, with node4's restored copy of it.
 `node1-gateway` is the only machine that listens on a public port other than SSH.
 Caddy has two listeners on two host addresses, so a private name cannot be served to the
 Internet by a mistake in a matcher. The public one, on the LAN address that the router
-forwards to, serves only the public names (today `pulse.homelab.<domain>`, a placeholder
-until Pulse is deployed) and aborts any other name. The private one, on the overlay
+forwards to, serves only the public names (today `pulse.homelab.<domain>`, proxied over
+the overlay to Pulse's dashboard on node4 since 2026-12-07) and aborts any other name. The private one, on the overlay
 address, serves the private names under one wildcard certificate, and only to the overlay
 and the owner's devices. Certificates come by DNS-01 at Cloudflare, so issuing them opens
 no port; `homelab-ddns` keeps the public names on the home address. Everything else — databases, Vault, Sentinel, SFTP —
@@ -103,7 +103,7 @@ reachable only over WireGuard.
 
 | Service | Node | Version | Listens on | State lives in | Backed up | Failover / runbook |
 |---|---|---|---|---|---|---|
-| Caddy (edge) | node1 | 2.11.9, local build with the Cloudflare DNS plugin | public: LAN address `:443`, `:80` (redirect only), the router's target; private: overlay `:443` for `vault.`, `git.`, `rabbitmq.homelab.<domain>`, overlay `:80` (`/health`, redirects). Certificates by DNS-01 (since 2026-12-07) | `caddy_data` volume (ACME account and certificates) | config in this repo; certificates are issued again if lost | — |
+| Caddy (edge) | node1 | 2.11.9, local build with the Cloudflare DNS plugin | public: LAN address `:443`, `:80` (redirect only), the router's target; `pulse.homelab.<domain>` → `10.44.0.4:8088`; private: overlay `:443` for `vault.`, `git.`, `rabbitmq.homelab.<domain>`, overlay `:80` (`/health`, redirects). Certificates by DNS-01 (since 2026-12-07) | `caddy_data` volume (ACME account and certificates) | config in this repo; certificates are issued again if lost | — |
 | Vault | node1 | 2.2.2 | overlay `:8200` (initialised and set up 2026-12-06; re-seals on restart, the owner unseals it) | Raft data dir | nightly Raft snapshot (`vault.snap`, since 2026-12-06), checked by the monthly drill | [vault-init](../runbooks/vault-init.md) |
 | SFTP | node1 | atmoz/sftp (digest-pinned) | overlay `:2022` | `~/stacks/edge/sftp_data` | nightly tree + live mirror on node3 | promote the mirror (`chown 1001:1001`) |
 | RabbitMQ | node1 | 3.13.7 | overlay `:5672`, `:15672` (UI) | volume | definitions nightly (not messages) | — |
@@ -118,9 +118,12 @@ reachable only over WireGuard.
 | Health check + alerts | all four | — | outbound HTTPS to ntfy.sh only | `/var/lib/homelab-check` | — | [alerts](../runbooks/alerts.md) |
 | netconsole receiver | node3, from node1 and node2 | kernel netconsole | LAN `192.168.0.103:6666`/`:6667` UDP, each from its sender only | node3's journal (`journalctl -t netconsole-<host>`) | — | — |
 | LocalStack | node4 | 4.14.0 (community, digest-pinned, frozen), on a rootless Docker daemon as user `localstack`; S3, SQS, Lambda, EventBridge tested | overlay `:4566` | memory; a restart empties it | — (disposable by design) | redeploy: `localstack.yml` |
+| HomeLab Pulse receiver | node4 | this repository's .NET code on ASP.NET Core 10.0.15; image built on node4 from the commit | overlay `:5080`: the agents' ingest, the API, `/health/*`; never behind a public name | SQLite, `/opt/homelab/pulse/data/pulse.db`, raw samples 7 days | — (telemetry that rebuilds itself; config in Git and ansible-vault) | redeploy: `pulse.yml`, [pulse](../runbooks/pulse.md) |
+| HomeLab Pulse dashboard | node4 | nginx 1.30.8 (digest-pinned) serving the Angular build | overlay `:8088`: `/`, `/api/`, `/hubs/`; 404 for `/internal/*` and `/health/*`. Public through Caddy once the router forwards 443 | — | — | as above |
+| Pulse agents | all four | this repository's Python code; systemd timers (15 s host, 60 s SMART and Docker) | — (they post to `10.44.0.4:5080` over `wg1`) | outbox `/var/lib/pulse-agent` | — | [pulse](../runbooks/pulse.md) |
 | Backup job | node1 (+ copy on node3) | — | — | `~/backups` (21 complete), node3 30 days and always the newest 14 | monthly restore drill from node4 | [backup-restore](../runbooks/backup-restore.md) |
 
-Planned on node4 (not deployed): MongoDB 8, Vaultwarden, HomeLab Pulse —
+Planned on node4 (not deployed): MongoDB 8, Vaultwarden —
 see the [roadmap](../roadmap.md).
 
 ## Data resiliency
@@ -288,14 +291,17 @@ containers are configured without the Docker socket, and no job has run yet.
   consumers are roadmap M7.
 - **node4.** Reinstalled headless on 2026-11-22 (installer in `installer/`) and the
   controller again, with the firewall, overlay guard and Fail2Ban since 2026-11-24;
-  Docker, smartd and the watchdog since the same day (roadmap M3). LocalStack since 2026-12-06; then MongoDB 8 (the only AVX
-  machine), Vaultwarden and monitoring (M5). On `wg1` since 2026-11-24.
+  Docker, smartd and the watchdog since the same day (roadmap M3). LocalStack since 2026-12-06,
+  HomeLab Pulse since 2026-12-07; then MongoDB 8 (the only AVX machine) and Vaultwarden
+  (M5). On `wg1` since 2026-11-24.
 - **Remote access over WireGuard, the rest.** The Windows laptop and the iPhone are peers
   since 2026-12-05; the Mac is not yet. SSH to node4 through a router forward (port 2345)
   is still open, a tracked gap that closes once the owner agrees.
 - **Public ingress.** No router port-forward to node1's 80/443 exists yet, so the public
-  listener is reachable on the LAN only.
-- **Monitoring and metrics.**
+  listener, and with it the Pulse dashboard's public name, is reachable on the LAN only.
+- **Monitoring, the rest.** Pulse has no PostgreSQL, Redis or RabbitMQ probes yet (they
+  need monitoring accounts), no Gitea Actions, app-host nginx or LocalStack readings, and
+  it sends no alerts: those stay with the `alerts` role.
 
 Order, dependencies and acceptance criteria: [`../roadmap.md`](../roadmap.md).
 
