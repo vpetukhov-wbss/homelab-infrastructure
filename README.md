@@ -39,7 +39,7 @@ One owner, four machines, and:
 | Hardware | Lenovo desktop, Pentium G620 | Lenovo desktop, Pentium G630 | Dell OptiPlex 755, Core 2 Duo | ThinkPad L470, i5-6200U |
 | RAM / disk | 3.7 GB / 250 GB HDD | 3.7 GB / 250 GB HDD | 3.7 GB / 500 GB HDD | 7.3 GB / 256 GB SSD |
 | Network | wired | wired | wired | Wi-Fi |
-| Runs | **Edge**: Caddy, Vault, SFTP, RabbitMQ, Sentinel, backups | PostgreSQL **primary**, Redis, Sentinel | PostgreSQL standby, Redis, Sentinel, app host, Gitea + CI runner, SFTP mirror, backup copy | **Controller** (Ansible, Claude Code), headless since 2026-11-22, on wg1 since 2026-11-24. LocalStack since 2026-12-06, HomeLab Pulse since 2026-12-07. Next: a reboot, WireGuard remote access, then MongoDB and Vaultwarden |
+| Runs | **Edge**: Caddy, Vault, SFTP, RabbitMQ, Sentinel, backups | PostgreSQL **primary**, Redis, Sentinel | PostgreSQL standby, Redis, Sentinel, app host, Gitea + CI runner, SFTP mirror, backup copy | **Controller** (Ansible, Claude Code), headless since 2026-11-22, on wg1 since 2026-11-24. LocalStack since 2026-12-06, HomeLab Pulse and the company's site (behind the edge) since 2026-12-07. Next: a reboot, WireGuard remote access, then MongoDB and Vaultwarden |
 
 The CPUs have two cores and the disks spin. **Disk I/O is the ceiling**, and containers
 do not change that. Memory is not the limit yet. Measured on the live machines on
@@ -243,7 +243,10 @@ flowcharts: [apps/homelab-pulse/README.md](apps/homelab-pulse/README.md).
 - health checks every five minutes on every machine, which send alerts through ntfy
   (since 2026-12-04; a stopgap until Pulse);
 - HomeLab Pulse: an agent on every machine, the receiver and the dashboard on node4,
-  over WireGuard (since 2026-12-07; public once the router forwards 443).
+  over WireGuard (since 2026-12-07; public once the router forwards 443);
+- the company's site (its own deployment kit) on node4, on the overlay only behind the
+  edge (since 2026-12-07; public once the router forwards 443; its database is not in
+  the nightly backup yet).
 
 **node4** was reinstalled headless on 2026-11-22 and is the controller again. Since
 2026-11-24 it has the firewall, the overlay guard and Fail2Ban, and it is on wg1;
@@ -269,7 +272,7 @@ cd ansible && ~/homelab/.venv/bin/ansible-playbook playbooks/site.yml
 [ansible/README.md](ansible/README.md) lists the playbooks, roles and run order.
 [docs/runbooks/](docs/runbooks/) holds the runbooks: Vault initialisation, Redis
 failover and rolling reboots, PostgreSQL promotion, restoring a backup, recovering
-the controller, and operating HomeLab Pulse.
+the controller, operating HomeLab Pulse, and carrying the company's site behind the edge.
 
 ## Repository layout
 

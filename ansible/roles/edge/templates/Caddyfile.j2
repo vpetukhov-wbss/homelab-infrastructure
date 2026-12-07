@@ -56,10 +56,13 @@
 {% if edge_company_site %}
 
 # To the company's own Caddy, under the name asked for: it serves each name with a
-# certificate of its own authority, checked here against that authority's root.
+# certificate of its own authority, checked here against that authority's root. Host is
+# set: to an https upstream Caddy sends the upstream's address as Host, which the company
+# proxy does not serve, and it answers that with an empty 200.
 (company_upstream) {
 	reverse_proxy {{ edge_company_upstream }} {
 		import proxy_headers
+		header_up Host {args[0]}
 		transport http {
 			tls_trust_pool file /etc/caddy/company-root.crt
 			tls_server_name {args[0]}

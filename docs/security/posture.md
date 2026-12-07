@@ -16,10 +16,10 @@ What each machine listens on, and from where it can be reached.
 
 | Host | Reachable from the LAN | Overlay only (`10.44.0.x`, via `wg1`) | Loopback only |
 |---|---|---|---|
-| node1-gateway | 2222 SSH (LAN subnet only); 443 + 80 Caddy's public listener on the LAN address only (public names, today `pulse.homelab.<domain>`; 80 only redirects them); 51821/udp WireGuard (router: 51821) | 443 + 80 Caddy's private listener (the private names), 2022 SFTP, 8200 Vault, 26379 Sentinel, 5672 + 15672 RabbitMQ | — |
+| node1-gateway | 2222 SSH (LAN subnet only); 443 + 80 Caddy's public listener on the LAN address only (public names, today `pulse.homelab.<domain>` and the company's `<domain>`, `portal.<domain>` and `www.<domain>`, the last only a redirect; 80 only redirects them); 51821/udp WireGuard (router: 51821) | 443 + 80 Caddy's private listener (the private names, the company's `admin.homelab.<domain>` among them), 2022 SFTP, 8200 Vault, 26379 Sentinel, 5672 + 15672 RabbitMQ | — |
 | node2-data-replica | 22 SSH (LAN subnet only); 51821/udp WireGuard (router: 51822) | 5432 PostgreSQL, 6379 Redis, 26379 Sentinel | — |
 | node3-data | 22 SSH (LAN subnet only); 51821/udp WireGuard (router: 51823); 6666 + 6667/udp netconsole, each from one sender's address (node1, node2) | 5432 PostgreSQL, 6379 Redis, 26379 Sentinel, 8080 nginx, 3000 + 2223 Gitea | — |
-| node4 (laptop) | 2345 SSH from any source, including the router forward (the tracked exception), 51821/udp WireGuard (router: 51824) | 4566 LocalStack (since 2026-12-06; no authentication: WireGuard is its only gate; rootless Docker, so ufw applies); 5080 Pulse receiver (ingest needs a per-node token; the API and `/health/*` are open) and 8088 Pulse dashboard (since 2026-12-07; Docker-published, so the guard keeps them off the LAN) | — |
+| node4 (laptop) | 2345 SSH from any source, including the router forward (the tracked exception), 51821/udp WireGuard (router: 51824) | 4566 LocalStack (since 2026-12-06; no authentication: WireGuard is its only gate; rootless Docker, so ufw applies); 5080 Pulse receiver (ingest needs a per-node token; the API and `/health/*` are open) and 8088 Pulse dashboard (since 2026-12-07; Docker-published, so the guard keeps them off the LAN); 443 + 80 the company site's own Caddy (since 2026-12-07; Docker-published, so the guard keeps them off the LAN; the public names reach it through node1's Caddy) | — |
 
 node4 was reinstalled on 2026-11-22. Since 2026-11-24 it has `ufw` (default deny),
 Fail2Ban, the overlay guard with its unreachable route, and the same sshd hardening as
@@ -80,6 +80,35 @@ run and in what state; never host names or serial numbers. The nginx in front:
 
 Both containers run with a read-only root, no capabilities, `no-new-privileges`, memory and
 pids limits, as unprivileged users. The nginx base image is pinned by digest.
+
+**The company's site on node4** (2026-12-07, [runbook](../runbooks/company-site.md)) is a
+deployment kit of its own (its Caddy, a public site, an administration, a recipients'
+portal and PostgreSQL 18), not managed by this repository. Its Caddy is published on
+`10.44.0.4:80` and `:443` only and serves the names with certificates of its own
+authority. node1's Caddy carries `<domain>` and `portal.<domain>` on the public listener,
+`www.<domain>` as a redirect, and the administration, `admin.homelab.<domain>`, on the
+private listener only: the public listener has no route for it, and its name is under the
+homelab wildcard, so it is not in Certificate Transparency logs. node1 checks the kit's
+certificates against its root (`company-root.crt`, read from the kit's container), so the
+second hop is encrypted and verified, not skipped.
+
+- **Visitors' addresses.** The kit takes `X-Forwarded-For` only from `10.44.0.1`
+  (`TRUSTED_PROXIES=10.44.0.1/32`), so its per-visitor limits count visitors. Docker keeps
+  the source address: the kit's proxy sees node1's connections as `10.44.0.1`. In a
+  throwaway copy of that proxy, a visitor's address sent by node1 reached the site, and one
+  forged from node3 was ignored (the site got `10.44.0.3`).
+- **No URI in node1's logs.** The portal's addresses carry invitation tokens. The company
+  names have no access log, and Caddy's own log deletes `request>uri` for every site.
+- **Headers.** The kit sends its own security headers, so node1 adds none to the company's
+  public names and only removes `Server`. On the private listener `X-Frame-Options` is set
+  only when the upstream sent none, so the administration's `DENY` stays.
+- **Timeouts**, for every site on node1: request headers within 10 s, idle connections
+  closed after 2 m.
+
+Tested the same day: on node1's public listener (from the LAN, as for Pulse) the apex 200 with its page (6.9 KB and the kit's headers), `www` 308 to the apex, `portal` 404 with its page at `/` (its sign-in has its own path), the administration `000` on 443; over the overlay the administration answered 302 to its sign-in. On node4's
+LAN address 80 and 443 do not answer, and from node3 along a LAN route to `10.44.0.4` neither
+did. The kit's
+database has no copy off node4 yet (Known gaps), and no administration account exists.
 
 **The owner's devices** (the Windows laptop and the iPhone since 2026-12-05; the Mac's key is
 in, its tunnel not yet) come in on `wg1` from their own range,
@@ -314,7 +343,8 @@ Gitea snapshots, pulled into the next archive).
 | **No outside heartbeat** | Since 2026-12-04 every node sends alerts through ntfy, and a dead node is reported by the others. A power or Internet cut of the whole house sends nothing. Whoever learns the ntfy topic can read the alerts | An outside heartbeat (plan R2.1, owner's decision); later HomeLab Pulse |
 | **Vault holds nothing yet** | Secrets still sit in ansible-vault files. Since 2026-12-05 the paper unseal key alone can make a new root token: anyone on the overlay can start or cancel a `generate-root` attempt, and only the key finishes it | The restore drill with the paper key, then the first consumers (roadmap M7). The nightly Raft snapshot runs since 2026-12-06 |
 | **Cloudflare token on node1** | Since 2026-12-07 Caddy (DNS-01) and `homelab-ddns` hold a token that can edit every record of the company's zone. Whoever owns node1 can repoint the mail (MX) or any name, or get certificates for the zone. Cloudflare cannot scope a token to some records only | Move `_acme-challenge` for `homelab.` to a zone of its own (CNAME delegation) and give node1 a token for that zone only; the DDNS records would then need the same. Until then: node1 is already the security boundary, and the token is in the leak runbook |
-| **No public ingress yet** | Caddy serves the public names over HTTPS with HSTS since 2026-12-07 (the Pulse dashboard among them), but the router forwards neither 80 nor 443, so nothing is reachable from the Internet | The router forward of TCP 443 and 80 to node1, then the check from outside (roadmap M6) |
+| **No public ingress yet** | Caddy serves the public names over HTTPS since 2026-12-07 (the Pulse dashboard with HSTS, and the company's site with the kit's own headers), but the router forwards neither 80 nor 443, so nothing is reachable from the Internet | The router forward of TCP 443 and 80 to node1, then the check from outside (roadmap M6) |
+| **The company site's database has no backup off node4** | Since 2026-12-07 the company's site keeps its PostgreSQL 18 on node4. The kit's `scripts/backup.sh` writes dumps on node4 only, with no daily timer; the nightly archive does not include it, and no restore has been tested. Losing node4's disk loses the site's data | The kit's daily dump into the nightly archive and its copy on node3, then a restore drill, before the names are announced ([runbook](../runbooks/company-site.md), go-live step 5) |
 | **Backup key next to the archives** | Whoever takes node1's disk can decrypt its archives | Encrypt to an `age` public key; keep the identity offline |
 | **No off-site backup** | Both copies are in the same building | Weekly copy off site |
 | **No disk is encrypted** | Whoever takes node4's disk gets the vault password file and three SSH keys without a passphrase | Owner's decision: disk encryption at a reinstall, a typed vault password, or accept it |

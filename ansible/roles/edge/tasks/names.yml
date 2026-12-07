@@ -139,11 +139,12 @@
   when: not ansible_check_mode
 
 # Along the visitor's path, at the address the router forwards to: a deployed public name
-# reaches its service (a redirect counts), one still waiting answers 503.
+# reaches its service (a redirect counts), one still waiting answers 503. A 200 must carry
+# a page: Caddy answers an empty 200 when no route of the upstream matched.
 - name: Check that each public name answers on the public listener
   ansible.builtin.command:
     argv: >-
-      {{ ['curl', '--silent', '--output', '/dev/null', '--write-out', '%{http_code}', '--max-time', '15']
+      {{ ['curl', '--silent', '--output', '/dev/null', '--write-out', '%{http_code} %{size_download}', '--max-time', '15']
          + ([] if edge_acme_production else ['--insecure'])
          + ['--resolve', item.fqdn ~ ':443:' ~ edge_lan_ip, 'https://' ~ item.fqdn ~ '/'] }}
   loop: "{{ edge_public_sites }}"
@@ -151,8 +152,9 @@
     label: "{{ item.fqdn | regex_replace(homelab_domain | regex_escape, '<domain>') }}"
   register: edge_public_http
   failed_when: >-
-    edge_public_http.stdout | int == 0
-    or (edge_public_http.stdout | int >= 500
+    (edge_public_http.stdout.split()[0] | int) == 0
+    or ((edge_public_http.stdout.split()[0] | int) == 200 and (edge_public_http.stdout.split()[1] | int) == 0)
+    or ((edge_public_http.stdout.split()[0] | int) >= 500
         and (item.company | default(false) or item.redirect is defined or item.upstream | default(false)))
   changed_when: false
   delegate_to: localhost
@@ -163,7 +165,7 @@
 - name: Check that each private name answers over the overlay
   ansible.builtin.command:
     argv: >-
-      {{ ['curl', '--silent', '--output', '/dev/null', '--write-out', '%{http_code}', '--max-time', '10']
+      {{ ['curl', '--silent', '--output', '/dev/null', '--write-out', '%{http_code} %{size_download}', '--max-time', '10']
          + ([] if edge_acme_production else ['--insecure'])
          + ['--resolve', item.name ~ '.' ~ homelab_names ~ ':443:' ~ wg_overlay_ip,
             'https://' ~ item.name ~ '.' ~ homelab_names ~ '/'] }}
@@ -171,7 +173,11 @@
   loop_control:
     label: "{{ item.name }}"
   register: edge_private_http
-  failed_when: edge_private_http.stdout | int == 0 or edge_private_http.stdout | int >= 500
+  # As on the public listener, a 200 must carry a page.
+  failed_when: >-
+    (edge_private_http.stdout.split()[0] | int) == 0
+    or (edge_private_http.stdout.split()[0] | int) >= 500
+    or ((edge_private_http.stdout.split()[0] | int) == 200 and (edge_private_http.stdout.split()[1] | int) == 0)
   changed_when: false
   delegate_to: localhost
   check_mode: false

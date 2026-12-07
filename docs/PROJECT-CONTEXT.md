@@ -108,7 +108,7 @@ addresses (narrowed from .10–.254 on 2026-12-04).
 | **node1** | Caddy (public 80/443), Vault, SFTP primary, Redis Sentinel, RabbitMQ, backup job | The security boundary. Its disk is the least busy, which is why the broker and backups live here. |
 | **node2** | PostgreSQL **primary**, Redis, Sentinel | Newest CPU of the three. (It does *not* have a second data disk — see §2.) |
 | **node3** | PostgreSQL standby, Redis, Sentinel, nginx app host, SQLite, Gitea + Actions runner, SFTP mirror | Twice the disk of the others (466 G) — repositories, application data and the mirror all need space. Read-mostly database load leaves headroom. |
-| **laptop → node4** | Ansible controller, LocalStack (since 2026-12-06), HomeLab Pulse receiver and dashboard (since 2026-12-07). Planned: MongoDB 8 (single-node replica set, no HA), Vaultwarden | Only AVX CPU, only SSD, most RAM (7.3 GB). CI stays on node3 so the password manager and MongoDB never share a host with CI. |
+| **laptop → node4** | Ansible controller, LocalStack (since 2026-12-06), HomeLab Pulse receiver and dashboard (since 2026-12-07), the company's site (since 2026-12-07: its own deployment kit, a Caddy, three ASP.NET sites and PostgreSQL 18, on the overlay only behind node1's Caddy; about 330 MB of RAM, measured as the development server). Planned: MongoDB 8 (single-node replica set, no HA), Vaultwarden | Only AVX CPU, only SSD, most RAM (7.3 GB). CI stays on node3 so the password manager and MongoDB never share a host with CI. The company's site stayed where it already ran as a development server. |
 
 ### Placement decisions worth understanding
 
@@ -180,13 +180,17 @@ node1 is the only machine listening publicly on anything but SSH. Since 2026-12-
 
 ```
 Internet → router → node1 192.168.0.101:443 (public listener)
-                      └── pulse.homelab.<domain>  → 10.44.0.4:8088 (Pulse's dashboard; its ingest port is never public)
+                      ├── pulse.homelab.<domain>  → 10.44.0.4:8088 (Pulse's dashboard; its ingest port is never public)
+                      ├── <domain>                → https://10.44.0.4:443 (the company's Caddy, its own root checked)
+                      ├── portal.<domain>         → https://10.44.0.4:443 (the same)
+                      └── www.<domain>            → 308 to https://<domain>
                       (any other name: connection closed; :80 only redirects the public names)
 
 WireGuard → node1 10.44.0.1:443 (private listener; overlay and devices only)
                       ├── vault.homelab.<domain>    → 10.44.0.1:8200 (Vault's own certificate checked)
                       ├── git.homelab.<domain>      → 10.44.0.3:3000 (Gitea)
-                      └── rabbitmq.homelab.<domain> → 10.44.0.1:15672
+                      ├── rabbitmq.homelab.<domain> → 10.44.0.1:15672
+                      └── admin.homelab.<domain>    → https://10.44.0.4:443 (the company's administration)
 ```
 
 A private name has no route on the public listener, so a mistake in a matcher cannot
@@ -200,8 +204,17 @@ records on the overlay address: they say which services exist, nothing more.
 home address, which it reads from Cloudflare's own trace endpoint.
 
 **No router port-forward to node1's 80/443 exists yet**, so the public listener is
-LAN-reachable only. That includes the Pulse dashboard: over WireGuard it answers at
-`http://10.44.0.4:8088`.
+LAN-reachable only. That includes the Pulse dashboard (over WireGuard it answers at
+`http://10.44.0.4:8088`) and the company's site.
+
+**The company's site** (2026-12-07, [runbook](runbooks/company-site.md)) is a deployment
+kit of its own, not managed by this repository. Its Caddy on node4 serves the names with
+certificates of its own authority and is published on `10.44.0.4` only; node1 checks them
+against that authority's root, so the second hop is encrypted and verified. The kit trusts
+`X-Forwarded-For` from `10.44.0.1` alone. Its names have no access log on node1 and Caddy's
+own log drops the URI, because the portal's addresses carry invitation tokens. The kit sends
+its own security headers, so node1 only removes `Server` from them. Every site on node1 now
+cuts request headers off after 10 s and idle connections after 2 m.
 
 Gitea is administration: since 2026-12-05 it answers only the overlay and the owner's
 devices (plan R4.5), and since 2026-12-07 at `https://git.homelab.<domain>`; the old
@@ -628,6 +641,21 @@ booted without a watchdog. The role now asks which driver owns `watchdog0`.
 - **hwmon numbers follow probe order,** so a temperature path such as `hwmon2` can change
   at a reboot. `pulse.yml` finds the sensor by name at deploy time; after a kernel or
   hardware change, run it again.
+- **`ansible-inventory --host` prints variables unrendered.** A templated value such as
+  `homelab_names` came out as `homelab.{{`, and copied from there it broke a setting. Read
+  the rendered value with `ansible <host> -m debug -a var=<name>`.
+- **`-e flag=true` passes the string `"true"`,** and Ansible's conditionals refuse a
+  string. Pass JSON instead: `-e '{"edge_company_site": true}'`.
+- **To an https upstream, Caddy sends the upstream's address as `Host`.** The company's
+  proxy serves no site by that name and answered an empty 200, which a status-only check
+  took for success. The edge sets `Host` for it now, and its checks refuse a 200 without a
+  body. Look at the body, not only the status.
+- **`homelab-ddns` refused the zone's own apex** ("`<zone>` is not in `<zone>`"), so the
+  company's apex record could not be kept. Fixed on 2026-12-07.
+- **An input window must validate what it asks for.** The owner's answers "да" and
+  "пак там" were written literally into an e-mail field and the hosting location, and the
+  company's administration refused to start ("Email:From is required and must be an email
+  address").
 
 ### Toolchain mechanics
 
@@ -832,6 +860,16 @@ alert the owner saw dates from before the init. Its "recovered" came at 10:05 on
   route to `10.44.0.4`, 5080, 8088 and 4566 got no answer. Caddy's public listener serves
   `pulse.homelab.<domain>` with CSP, HSTS and one `X-Frame-Options`, checked on the LAN
   listener; not from the Internet yet (no router forward). A second run changes nothing.
+- **The company's site behind the edge, 2026-12-07** ([runbook](runbooks/company-site.md)).
+  The kit (commit `a774698`, its own Caddy, three ASP.NET sites, PostgreSQL 18) runs on
+  node4 in `TLS_MODE=upstream`, on `10.44.0.4:80` and `:443` only; node4's LAN address
+  answers neither. Its own check passed 18 of 18. The database held only its migration
+  history, so nothing was dropped; the deploy took a dump. On node1's public listener,
+  checked from the LAN: the apex 200 with its page (6.9 KB and the kit's headers), `www` 308 to the apex, `portal` 404 with its page at `/` (its sign-in has its own path), the administration no answer; over the overlay the administration 302 to its sign-in, Pulse still 200. The
+  kit's proxy sees node1 as `10.44.0.1`; in a throwaway copy of it a visitor's address from
+  node1 was passed on and one forged from node3 was ignored. A second edge run changes
+  nothing. Not from the Internet yet (no router forward), and its database is not in the
+  nightly backup.
 - **node3's backup copies are out of node1's reach, 2026-12-04.** node1 pushes into a
   drop box. node3 moves each copy at once into `/srv/homelab-backups` (root only),
   refusing names it already holds. With the sync key, as root on node1, an overwrite and
@@ -849,6 +887,7 @@ alert the owner saw dates from before the init. Its "recovered" came at 10:05 on
 | **100 Mb/s links, BIOS power-on-after-AC-loss** | Physical/BIOS. |
 | **node4 converged (roadmap M3)** | Only the reboot onto kernel -44 is left, which also proves that the firewall comes back. Its SSH (2345, key-only) stays open to any source until M4. |
 | **TLS at the edge** | Certificates and both Caddy listeners since 2026-12-07. Left: the router forward of TCP 443 and 80 to node1 (the owner's step), then the check from outside. |
+| **The company's site** | Live behind the edge on the overlay since 2026-12-07 ([runbook](runbooks/company-site.md)). Left: the router forward; its database dump into the nightly archive and off node4, with a restore tested (today the dumps stay on node4, with no daily timer); the kit's own "Before launch" gates; the owner's confirmation of the legal form and full address; the first administration account. |
 | **Remote access over WireGuard** | Works for the Windows laptop and the iPhone (2026-12-05, tested from outside the house); the Mac's file is made, not imported ([runbook](runbooks/remote-access.md)). Port 2345 stays open until the owner decides to close it. |
 | **node1 stops on its own** | Five stops without a shutdown since 2026-11-05, the last on 11-30. netconsole records the next one (2026-12-04); memtest86+ and the power supply are the owner's (plan R2.6). |
 | **Backup key offline (`age`), off-site copy** | Design decision on where the key and the off-site copy live. |
@@ -931,7 +970,8 @@ under the inventory names.
 
 Runbooks: `docs/runbooks/` — Vault init, Redis failover and rolling reboots, PostgreSQL
 promotion, restoring a backup, controller recovery, a node that restarted on its own,
-node4's firewall with a rollback, remote access, HomeLab Pulse.
+node4's firewall with a rollback, remote access, HomeLab Pulse, the company's site behind
+the edge.
 
 Scripts: `scripts/set-homelab-password.sh` (re-key the vault to a password you choose),
 `scripts/make-recovery-bundle.sh` (encrypted controller bundle, run by the playbook),

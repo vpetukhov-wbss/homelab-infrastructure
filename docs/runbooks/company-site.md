@@ -1,8 +1,19 @@
 # The company's site behind the edge
 
-> **Status: prepared, not live.** The edge role carries the configuration behind
-> `edge_company_site` (off). The site itself runs on node4 as a development server on the
-> LAN. Nothing below has been done on the real names yet.
+> **Status: live behind the edge since 2026-12-07, not yet reachable from the Internet.**
+> The kit runs on node4 in `TLS_MODE=upstream`, published on the overlay address only, and
+> node1's Caddy carries its names (`edge_company_site: true`). The router does not forward
+> TCP 443 and 80 to node1 yet, so only the overlay and node1's LAN listener reach it.
+> Still open:
+>
+> - the router forward of TCP 443 and 80 to node1 (the owner's step), then the check from
+>   outside;
+> - the kit's database dump into the homelab's nightly archive and off node4, with one
+>   restore tested (go-live step 5);
+> - the kit's own "Before launch" gates (step 6);
+> - the company's legal details that the privacy notice shows: the registered legal form
+>   with the name, and the full address (the owner's to confirm);
+> - the first administration account (none exists yet).
 
 The company's site is its own repository and deployment kit (wbss: a public site, an
 administration, a recipients' portal and PostgreSQL 18, with its own Caddy). It is not
@@ -40,21 +51,35 @@ containers. Disk is the database and its dumps.
 
 Every step needs the owner's go-ahead; the switch changes the company's public names.
 
-1. **Owner inputs**, typed in a window, never in chat: the four `COMPANY_*` values and the
+1. [x] **Owner inputs**, typed in a window, never in chat: the four `COMPANY_*` values and the
    Zoho app password. `EMAIL_HOST` is `smtp.zoho.eu`.
-2. **Database:** the development data is kept as a dump (`scripts/backup.sh`), then the
+   *Done 2026-12-07.* The first window wrote its answers literally ("да" into an e-mail
+   field), and the administration refused to start until they were typed again. The legal
+   form and the full address are still to be confirmed by the owner.
+2. [x] **Database:** the development data is kept as a dump (`scripts/backup.sh`), then the
    production server starts from an empty database. The owner decides this explicitly.
-3. **Settings** on node4 (`~/wbss`, `settings.env`): `PUBLIC_HOST=<domain>`,
+   *Done 2026-12-07:* the database held only its migration history, so nothing was
+   dropped; the deploy took a dump first.
+3. [x] **Settings** on node4 (`~/wbss`, `settings.env`): `PUBLIC_HOST=<domain>`,
    `PORTAL_HOST=portal.<domain>`, `ADMIN_HOST=admin.<homelab_names>`, `TLS_MODE=upstream`,
    `BIND_ADDRESS=10.44.0.4`, `TRUSTED_PROXIES=10.44.0.1/32`. Then `scripts/deploy.sh`.
-4. **Edge:** `edge_company_site: true` in the inventory, then
+   *Done 2026-12-07:* the kit at commit `a774698` of its branch
+   `feat/behind-the-homelab-edge` (its PR #153, CI result not yet seen); its
+   `scripts/check.sh` passed 18 of 18; on node4's LAN address 80 and 443 do not answer.
+4. [x] **Edge:** `edge_company_site: true`, then
    `ansible-playbook playbooks/edge.yml`. The role creates the DNS records (the public
    three through `homelab-ddns`, the administration on the overlay address), waits for the
    certificates and checks every name along the visitor's path and the outsider's.
-5. **Backup:** the kit's daily dump goes into the homelab's nightly archive and off the
-   machine, and one restore is done before the names are announced.
-6. **The kit's own gates** (its `docs/deployment.md`, "Before launch"), then
-   `scripts/check.sh` from outside against the real names.
+   *Done 2026-12-07* (the flag is on in the role's defaults): on node1's public listener
+   the apex 200 with its page (6.9 KB and the kit's headers), `www` 308 to the apex, `portal` 404 with its page at `/` (its sign-in has its own path), the administration `000`; over the
+   overlay the administration 302 to its sign-in. The first run answered an empty 200: to an
+   https upstream Caddy sends the upstream's address as `Host`, which the kit does not serve,
+   so the edge now sets `Host`, and its check refuses an empty 200. A second run changed nothing.
+5. [ ] **Backup:** the kit's daily dump goes into the homelab's nightly archive and off the
+   machine, and one restore is done before the names are announced. Today the kit's
+   `scripts/backup.sh` writes dumps into its `backups/` on node4 only, with no daily timer.
+6. [ ] **The kit's own gates** (its `docs/deployment.md`, "Before launch"), then
+   `scripts/check.sh` from outside against the real names. Needs the router forward.
 
 ## Checks
 
@@ -64,9 +89,19 @@ Every step needs the owner's go-ahead; the switch changes the company's public n
 - From the LAN: `10.44.0.4:443` gets no answer (the overlay guard).
 - The kit sees the visitor's address, not `10.44.0.1`.
 
+On 2026-12-07 the first two passed as listed (the public listener checked from the LAN,
+since the router does not forward 443 yet). For the third, node4's LAN address answers
+neither 80 nor 443, and from node3 along a LAN route to `10.44.0.4` both got no answer
+(`000`), so the guard holds. For the fourth: the kit's proxy
+sees node1's connections as `10.44.0.1` (Docker keeps the source), and in a throwaway copy
+of that proxy a visitor's address sent by node1 reached the site, while one forged from
+node3 was ignored (the site got `10.44.0.3`).
+
 ## Rollback
 
 `edge_company_site: false` and `playbooks/edge.yml`: the public listener drops the three
-names (no answer) and node1 stops trusting the kit's root. The A records stay until they
+names (no answer) and node1 stops trusting the kit's root. On the command line pass it as
+JSON, `-e '{"edge_company_site": false}'`: `-e edge_company_site=false` is the string
+`"false"`, which the role's conditions refuse. The A records stay until they
 are deleted in Cloudflare; they lead to a listener that does not answer for them. On
 node4, `scripts/rollback.sh` in `~/wbss` returns the kit to its previous version.
