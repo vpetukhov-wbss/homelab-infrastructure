@@ -492,7 +492,10 @@ CI passed).
 - [ ] The company site from `/srv/deploy/` and its first release from `main`.
 - [x] The first signed merge (`025d9ec`) deployed by itself once its CI passed, after one
   fix (the checkout lacked node4's own `host_vars`); the unsigned tip before it was refused.
-- [ ] A dashboard change deployed by itself, and a docs-only commit that is not.
+- [x] A dashboard change deployed by itself: the signed merge `02ff22f` (the
+  "[object Object]" fix) went live at 11:51 UTC on 2026-12-07 with no hand on it; the
+  dashboard's image is the tree of that commit's `frontend/`.
+- [ ] A docs-only commit that is not deployed (this entry's own merge is the test).
 - [ ] Later: an alert in Pulse on a refused or failed deploy (Pulse watches no units yet).
 
 **Done when** a signed merge into either `main` is live within ten minutes of its CI
