@@ -38,7 +38,7 @@ Disk profiles report the kernel-visible capacity in bytes, model and rotational 
 The host cycle can attach `diskSmart` readings from the optional `[smart_snapshots]` alias-to-file mappings. The agent reads sanitized snapshots and keeps its existing unprivileged account. For a local check, run the device reader on one approved drive and pipe its JSON directly into the normalizer.
 
 ```bash
-sudo smartctl -j -H -A /dev/nvme0n1 | PYTHONPATH=src python3 -m pulse_agent smart-snapshot
+sudo smartctl -j -i -H -A /dev/nvme0n1 | PYTHONPATH=src python3 -m pulse_agent smart-snapshot
 ```
 
 For managed polling, set `pulse_agent_smart_devices` in the private Ansible inventory. Use the basename of each approved SATA disk or NVMe namespace. For example:

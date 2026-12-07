@@ -43,7 +43,7 @@ dashboard have no deployment yet.
 flowchart TB
     subgraph host ["one Linux machine"]
         t2(["pulse-smart.timer<br/>every 60 s"]) --> smart["pulse-smart.service<br/>root · no network<br/>only the listed disks"]
-        smart -- "smartctl -j -H -A" --> disks[("approved disks")]
+        smart -- "smartctl -j -i -H -A" --> disks[("approved disks")]
         smart -- "normalized JSON<br/>atomic write" --> snap[("/run/pulse-smart")]
         t1(["pulse-agent.timer<br/>every 15 s"]) --> agent["pulse-agent.service<br/>user pulse-agent · starts only while<br/>wg1 and the overlay guard are active"]
         kernel[("/proc · /sys · statvfs")] --> agent
@@ -137,7 +137,7 @@ sequenceDiagram
     participant A as pulse-agent
     T->>P: every 60 s, as root,<br/>without network
     loop each approved disk
-        P->>D: smartctl -j -H -A<br/>5 s limit, SATA in standby not woken
+        P->>D: smartctl -j -i -H -A<br/>5 s limit, SATA in standby not woken
         D-->>P: JSON report
         Note right of P: keep health, temperature,<br/>wear, error counters<br/>drop serials, paths,<br/>raw attributes
         P->>F: replace alias.json<br/>atomically, mode 0640
