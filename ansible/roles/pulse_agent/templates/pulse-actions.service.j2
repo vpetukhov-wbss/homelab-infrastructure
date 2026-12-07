@@ -6,7 +6,8 @@ Type=oneshot
 User=pulse-actions
 Group=pulse-agent
 WorkingDirectory=/opt/pulse-agent
-ExecStart={{ pulse_agent_python_path }} -B -m pulse_agent.gitea_actions_probe %d/database /run/pulse-actions/actions.json
+# ${CREDENTIALS_DIRECTORY}, not %d: the specifier needs systemd 250, and 22.04 has 249.
+ExecStart={{ pulse_agent_python_path }} -B -m pulse_agent.gitea_actions_probe ${CREDENTIALS_DIRECTORY}/database /run/pulse-actions/actions.json
 LoadCredential=database:/etc/pulse-agent/gitea-actions-db.json
 RuntimeDirectory=pulse-actions
 RuntimeDirectoryMode=0750
