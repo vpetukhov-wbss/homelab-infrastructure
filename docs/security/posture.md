@@ -16,10 +16,10 @@ What each machine listens on, and from where it can be reached.
 
 | Host | Reachable from the LAN | Overlay only (`10.44.0.x`, via `wg1`) | Loopback only |
 |---|---|---|---|
-| node1-gateway | 2222 SSH (LAN subnet only); 443 + 80 Caddy's public listener on the LAN address only (public names; 80 only redirects them); 51821/udp WireGuard (router: 51821) | 443 + 80 Caddy's private listener (the private names), 2022 SFTP, 8200 Vault, 26379 Sentinel, 5672 + 15672 RabbitMQ | — |
+| node1-gateway | 2222 SSH (LAN subnet only); 443 + 80 Caddy's public listener on the LAN address only (public names, today `pulse.homelab.<domain>`; 80 only redirects them); 51821/udp WireGuard (router: 51821) | 443 + 80 Caddy's private listener (the private names), 2022 SFTP, 8200 Vault, 26379 Sentinel, 5672 + 15672 RabbitMQ | — |
 | node2-data-replica | 22 SSH (LAN subnet only); 51821/udp WireGuard (router: 51822) | 5432 PostgreSQL, 6379 Redis, 26379 Sentinel | — |
 | node3-data | 22 SSH (LAN subnet only); 51821/udp WireGuard (router: 51823); 6666 + 6667/udp netconsole, each from one sender's address (node1, node2) | 5432 PostgreSQL, 6379 Redis, 26379 Sentinel, 8080 nginx, 3000 + 2223 Gitea | — |
-| node4 (laptop) | 2345 SSH from any source, including the router forward (the tracked exception), 51821/udp WireGuard (router: 51824) | 4566 LocalStack (since 2026-12-06; no authentication: WireGuard is its only gate; rootless Docker, so ufw applies) | — |
+| node4 (laptop) | 2345 SSH from any source, including the router forward (the tracked exception), 51821/udp WireGuard (router: 51824) | 4566 LocalStack (since 2026-12-06; no authentication: WireGuard is its only gate; rootless Docker, so ufw applies); 5080 Pulse receiver (ingest needs a per-node token; the API and `/health/*` are open) and 8088 Pulse dashboard (since 2026-12-07; Docker-published, so the guard keeps them off the LAN) | — |
 
 node4 was reinstalled on 2026-11-22. Since 2026-11-24 it has `ufw` (default deny),
 Fail2Ban, the overlay guard with its unreachable route, and the same sshd hardening as
@@ -56,6 +56,30 @@ Docker-published ports it passes ufw's INPUT chain: the servers' range was accep
 day: from node1 along a LAN route to `10.44.0.4`, and on node4's LAN address, `:4566` timed
 out; over `wg1` it answered node1, node3 and the devices' range, and a Lambda function ran
 from each. Lambda containers can reach whatever node4 can, as any overlay client can.
+
+**HomeLab Pulse on node4** (2026-12-07, [runbook](../runbooks/pulse.md)) publishes two
+ports on `10.44.0.4` only, and the role asserts both addresses on every run:
+
+| Port | Serves | Who reaches it |
+|---|---|---|
+| 5080 | the receiver: the agents' ingest `/internal/v1/telemetry` (bearer token per node; without one, 401), the read API, `/health/*` | the overlay and the owner's devices; never behind a public name |
+| 8088 | the dashboard's nginx, the public origin: `/`, `/api/`, `/hubs/` (SignalR). `/internal/*` and `/health/*` answer 404 | the overlay and the devices; Caddy on node1 proxies `pulse.homelab.<domain>` here |
+
+Tested the same day: from node3 along a LAN route to `10.44.0.4`, 5080, 8088 and 4566 got
+no answer; over `wg1`, 8088 answered 200. On node1's public listener (from the LAN,
+because the router does not forward 443 yet) `/` answered 200 with a
+Content-Security-Policy, HSTS, `nosniff` and exactly one `X-Frame-Options: DENY`, while
+`/internal/v1/telemetry` and `/health/ready` answered 404. Once the router forwards 443,
+the dashboard is public by the owner's decision (2026-12-06). It shows node aliases
+(`gateway`, `data-1`, `data-2`, `controller`), metrics, hardware models and which services
+run and in what state; never host names or serial numbers. The nginx in front:
+- trusts `X-Forwarded-For` only from private ranges;
+- limits each visitor to 10 requests/s (burst 40) on `/api/` and `/hubs/`, and to 10 hub
+  connections;
+- sends a strict CSP (`script-src 'self'`, no inline script) and a Permissions-Policy.
+
+Both containers run with a read-only root, no capabilities, `no-new-privileges`, memory and
+pids limits, as unprivileged users. The nginx base image is pinned by digest.
 
 **The owner's devices** (the Windows laptop and the iPhone since 2026-12-05; the Mac's key is
 in, its tunnel not yet) come in on `wg1` from their own range,
@@ -177,6 +201,29 @@ Jobs run in containers **without** the Docker socket (`container.docker_host: "-
 capped at 1 GB / 1 CPU / 512 PIDs, one at a time. The `:host` label is gone. Only the
 runner daemon itself holds the socket, which it needs to start job containers.
 
+### HomeLab Pulse agents
+
+On every node the agent runs as `pulse-agent`, unprivileged, under `ProtectSystem=strict`,
+`ProtectHome`, `PrivateTmp` and `NoNewPrivileges`, with the Docker socket hidden. It starts
+only while `wg1` and the overlay guard are active. Its ingest token is a root-only file
+(0600), handed over by systemd `LoadCredential`.
+
+Two producers do the privileged reads, and neither has a network:
+- `pulse-smart` runs as root and opens only the listed disk;
+- `pulse-docker` runs as the system user `pulse-docker` (no shell, no home), which gets the
+  `docker` group only while the unit runs (`SupplementaryGroups=docker`). **That group is
+  root on the host: an accepted risk** (see Known gaps).
+
+Its compensating controls (`pulse-docker.service`):
+- no network: `PrivateNetwork=true`, and only `AF_UNIX` sockets;
+- no capabilities (empty `CapabilityBoundingSet`), `NoNewPrivileges`;
+- a read-only system (`ProtectSystem=strict`), no home directories, private `/dev` and
+  `/tmp`; the agent's config, state and SMART snapshots are hidden from it;
+- it reads an allowlist of container names (root 0600, through `LoadCredential`), inspects
+  only those, and writes normalized snapshots to `/run/pulse-docker`.
+
+It takes no input from the network; what it reads comes from Docker's own API.
+
 ### Vault
 
 Initialised with **one unseal key** (single owner), the current one on 2026-12-06. The key
@@ -267,12 +314,13 @@ Gitea snapshots, pulled into the next archive).
 | **No outside heartbeat** | Since 2026-12-04 every node sends alerts through ntfy, and a dead node is reported by the others. A power or Internet cut of the whole house sends nothing. Whoever learns the ntfy topic can read the alerts | An outside heartbeat (plan R2.1, owner's decision); later HomeLab Pulse |
 | **Vault holds nothing yet** | Secrets still sit in ansible-vault files. Since 2026-12-05 the paper unseal key alone can make a new root token: anyone on the overlay can start or cancel a `generate-root` attempt, and only the key finishes it | The restore drill with the paper key, then the first consumers (roadmap M7). The nightly Raft snapshot runs since 2026-12-06 |
 | **Cloudflare token on node1** | Since 2026-12-07 Caddy (DNS-01) and `homelab-ddns` hold a token that can edit every record of the company's zone. Whoever owns node1 can repoint the mail (MX) or any name, or get certificates for the zone. Cloudflare cannot scope a token to some records only | Move `_acme-challenge` for `homelab.` to a zone of its own (CNAME delegation) and give node1 a token for that zone only; the DDNS records would then need the same. Until then: node1 is already the security boundary, and the token is in the leak runbook |
-| **No public ingress yet** | Caddy serves the public names over HTTPS with HSTS since 2026-12-07, but the router forwards neither 80 nor 443, so nothing is reachable from the Internet | The router forward of TCP 443 and 80 to node1, then the check from outside (roadmap M6) |
+| **No public ingress yet** | Caddy serves the public names over HTTPS with HSTS since 2026-12-07 (the Pulse dashboard among them), but the router forwards neither 80 nor 443, so nothing is reachable from the Internet | The router forward of TCP 443 and 80 to node1, then the check from outside (roadmap M6) |
 | **Backup key next to the archives** | Whoever takes node1's disk can decrypt its archives | Encrypt to an `age` public key; keep the identity offline |
 | **No off-site backup** | Both copies are in the same building | Weekly copy off site |
 | **No disk is encrypted** | Whoever takes node4's disk gets the vault password file and three SSH keys without a passphrase | Owner's decision: disk encryption at a reinstall, a typed vault password, or accept it |
 | **node4's account is root on every node** | The vault password file opens the sudo passwords; the account takes logins from the Internet | M4 removes the Internet path; plan R8.9 |
 | **`docker` group = root** | The admin SSH key alone is root on node1–3; node4's account is in neither `docker` nor `lxd` | Move compose tasks to `become`, drop the group |
+| **Pulse's Docker producer holds the `docker` group** | `pulse-docker.service` on every node runs with the `docker` group while it inspects containers, which is root on that host. A flaw in the producer could be used as root | Accepted (2026-12-07). Compensating: no network, no capabilities, a read-only system and an allowlist of container names ([above](#homelab-pulse-agents)) |
 | **node4 SSH is Internet-forwarded** | The one genuinely public attack surface; key-only auth and Fail2Ban stand in front of it, and the firewall has to let 2345 in from anywhere | M4: remove the forward and the exception (`inventory/group_vars/controller/firewall.yml`), use WireGuard for remote access |
 | **CI job containers reach overlay services** | A job can open connections to PostgreSQL, Redis and RabbitMQ; only passwords stop it | Rules in `DOCKER-USER` before the first pipeline (plan R4.8) |
 | **Reused sudo password** | node1–3 share one sudo password (node4 has its own) | Per-host passwords, kept in Vault (initialised, still empty) |

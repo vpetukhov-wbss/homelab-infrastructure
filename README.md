@@ -7,7 +7,7 @@
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16%20primary%20%2B%20standby-4169E1?logo=postgresql&logoColor=white)
 ![Redis](https://img.shields.io/badge/Redis-7.4%20%2B%20Sentinel-DC382D?logo=redis&logoColor=white)
 ![Gitea](https://img.shields.io/badge/Git%20%2B%20CI-Gitea%20Actions-609926?logo=gitea&logoColor=white)
-[![HomeLab Pulse](https://img.shields.io/badge/Monitoring-HomeLab%20Pulse%20%28in%20development%29-3776AB?logo=python&logoColor=white)](apps/homelab-pulse/README.md)
+[![HomeLab Pulse](https://img.shields.io/badge/Monitoring-HomeLab%20Pulse-3776AB?logo=python&logoColor=white)](apps/homelab-pulse/README.md)
 ![License](https://img.shields.io/badge/License-MIT-blue)
 [![Built with Claude Code](https://img.shields.io/badge/Built%20with-Claude%20Code-D97757?logo=claude&logoColor=white)](docs/claude-code.md)
 
@@ -24,7 +24,7 @@ One owner, four machines, and:
 - **self-hosted Git with CI**, application hosting behind a single edge, and a password
   manager of my own (**Vaultwarden**);
 - **my own monitoring**, [HomeLab Pulse](apps/homelab-pulse/README.md): an agent on
-  every machine that feeds a live dashboard (in development);
+  every machine that feeds a live dashboard (running since 2026-12-07);
 - **reachable from anywhere by me, over WireGuard**, and by nobody else;
 - **encrypted backups with a tested restore**;
 - **every machine rebuildable** from a USB stick and one password, including the
@@ -39,7 +39,7 @@ One owner, four machines, and:
 | Hardware | Lenovo desktop, Pentium G620 | Lenovo desktop, Pentium G630 | Dell OptiPlex 755, Core 2 Duo | ThinkPad L470, i5-6200U |
 | RAM / disk | 3.7 GB / 250 GB HDD | 3.7 GB / 250 GB HDD | 3.7 GB / 500 GB HDD | 7.3 GB / 256 GB SSD |
 | Network | wired | wired | wired | Wi-Fi |
-| Runs | **Edge**: Caddy, Vault, SFTP, RabbitMQ, Sentinel, backups | PostgreSQL **primary**, Redis, Sentinel | PostgreSQL standby, Redis, Sentinel, app host, Gitea + CI runner, SFTP mirror, backup copy | **Controller** (Ansible, Claude Code), headless since 2026-11-22, on wg1 since 2026-11-24. Next: a reboot, WireGuard remote access, then MongoDB, Vaultwarden, LocalStack and monitoring |
+| Runs | **Edge**: Caddy, Vault, SFTP, RabbitMQ, Sentinel, backups | PostgreSQL **primary**, Redis, Sentinel | PostgreSQL standby, Redis, Sentinel, app host, Gitea + CI runner, SFTP mirror, backup copy | **Controller** (Ansible, Claude Code), headless since 2026-11-22, on wg1 since 2026-11-24. LocalStack since 2026-12-06, HomeLab Pulse since 2026-12-07. Next: a reboot, WireGuard remote access, then MongoDB and Vaultwarden |
 
 The CPUs have two cores and the disks spin. **Disk I/O is the ceiling**, and containers
 do not change that. Memory is not the limit yet. Measured on the live machines on
@@ -221,8 +221,11 @@ flowchart LR
 A small Python agent, standard library only, measures each host and its services. It queues
 samples on disk and delivers them to a private receiver, which keeps the history and
 drives a live dashboard. The agent, its JSON contracts, the receiver and the dashboard are
-here with their tests, and a Compose file for local development. **It is not deployed
-yet**: only the agent has an Ansible role. How it works, with sequence diagrams and
+here with their tests, and a Compose file for local development. **Since 2026-12-07 it
+runs**: an agent on all four machines, the receiver and the dashboard on node4, over
+WireGuard only. The public dashboard waits for the router to forward 443 to the edge.
+It sends no alerts yet. Operating it: [docs/runbooks/pulse.md](docs/runbooks/pulse.md).
+How it works, with sequence diagrams and
 flowcharts: [apps/homelab-pulse/README.md](apps/homelab-pulse/README.md).
 
 ## Status on 2026-11-29
@@ -238,9 +241,9 @@ flowcharts: [apps/homelab-pulse/README.md](apps/homelab-pulse/README.md).
 - nightly encrypted backups with an off-node copy and a monthly restore drill;
 - key-only SSH, Fail2Ban, SMART monitoring and watchdogs on every server;
 - health checks every five minutes on every machine, which send alerts through ntfy
-  (since 2026-12-04; a stopgap until Pulse).
-
-**In development:** HomeLab Pulse (see above).
+  (since 2026-12-04; a stopgap until Pulse);
+- HomeLab Pulse: an agent on every machine, the receiver and the dashboard on node4,
+  over WireGuard (since 2026-12-07; public once the router forwards 443).
 
 **node4** was reinstalled headless on 2026-11-22 and is the controller again. Since
 2026-11-24 it has the firewall, the overlay guard and Fail2Ban, and it is on wg1;
@@ -249,8 +252,8 @@ since 2026-12-04 it also forwards UDP 51821–51824 to the four WireGuard endpoi
 
 **Next:** the fixes that an audit found, in
 [docs/audit-remediation-plan.md](docs/audit-remediation-plan.md), including pending
-reboots. After that come WireGuard remote access, and then MongoDB, Vaultwarden,
-LocalStack and monitoring on node4. Open security gaps are listed in
+reboots. After that come WireGuard remote access, and then MongoDB and Vaultwarden on
+node4. Open security gaps are listed in
 [docs/security/posture.md](docs/security/posture.md).
 
 ## Rebuild and operate
@@ -265,8 +268,8 @@ cd ansible && ~/homelab/.venv/bin/ansible-playbook playbooks/site.yml
 
 [ansible/README.md](ansible/README.md) lists the playbooks, roles and run order.
 [docs/runbooks/](docs/runbooks/) holds the runbooks: Vault initialisation, Redis
-failover and rolling reboots, PostgreSQL promotion, restoring a backup, and recovering
-the controller.
+failover and rolling reboots, PostgreSQL promotion, restoring a backup, recovering
+the controller, and operating HomeLab Pulse.
 
 ## Repository layout
 

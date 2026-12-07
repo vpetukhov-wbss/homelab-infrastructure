@@ -1,6 +1,6 @@
 # Secrets management
 
-> As deployed on **2026-12-06**. HashiCorp Vault is initialised and set up, but **holds no
+> As deployed on **2026-12-07**. HashiCorp Vault is initialised and set up, but **holds no
 > secrets yet**, so today the source of truth for secrets is **ansible-vault** on the
 > controller.
 
@@ -26,6 +26,7 @@
 | Vault root token | **nowhere**: `vault-init.sh` handed it to the setup, which revoked it in the same run; it was never shown | — | a new one from the paper key, only when needed (runbook, "Break glass") |
 | The owner's Vault login (`vpetukhov`, policy `admin`) | the owner (password manager) | Vault | a new root token from the paper key, then a new password |
 | Vault AppRole `backup` (role ID and secret ID; snapshot only, from inside the Vault container only) | `inventory/group_vars/homelab/vault_approle.yml` (2026-12-06); rendered for the backup job into node1's `/etc/homelab/backup.env` (root, 0600) | ansible-vault (homelab password) | a bundle made after 2026-12-06, or a new secret ID: the owner's `admin` login can write `auth/approle/role/backup/secret-id`, and a `vault-bootstrap.sh` re-run (root token from the paper key) replaces it |
+| HomeLab Pulse ingest tokens (`vault_pulse_agent_tokens`: one per node, 64 hex characters, keyed by inventory host). Whoever holds one can post readings as that node | `inventory/group_vars/homelab/pulse.yml` (2026-12-07, generated straight into the file, never shown). Each node gets only its own, `/etc/pulse-agent/ingest-token` (root, 0600, handed to the agent by systemd `LoadCredential`). The receiver gets only their SHA-256 digests, node4's `/opt/homelab/pulse/receiver.env` (root, 0600) | ansible-vault (homelab password) | a bundle made after 2026-12-07, or a new token: replace the value and run `playbooks/pulse.yml` ([runbook](../runbooks/pulse.md#rotate-an-agent-token)) |
 | Cloudflare API token (`vault_cloudflare_api_token`; DNS edit and zone read on the company's zone only). **Whoever holds it can change every record of that zone, the mail records included** | `inventory/group_vars/homelab/cloudflare.yml` (2026-12-07, typed by the owner into `scripts/set-cloudflare-token.sh`, never shown); rendered into node1's `~/stacks/edge/cloudflare.env` (0600) for Caddy's DNS-01 and `homelab-ddns` | ansible-vault (homelab password) | a bundle made after 2026-12-07, or a new token: the owner creates it in the Cloudflare dashboard and runs the script again, then the `edge` role |
 
 Variable names, without values, are listed in
@@ -41,6 +42,8 @@ owner chooses it.
 
 `scripts/set-homelab-password.sh` re-keys everything to a new one:
 
+- it finds every ansible-vault file under `inventory/`, `~/homelab/inventory/` and
+  `~/homelab-backups/`, so a new file such as `pulse.yml` needs no change to it;
 - it re-keys copies first and proves each one decrypts to identical bytes;
 - only then does it swap the originals in;
 - if anything fails, nothing changes.

@@ -566,8 +566,11 @@ Applied to [`roadmap.md`](roadmap.md) on 2026-11-29.
   password exists before MongoDB runs, every nightly backup fails.
 - M5, Pulse: it needs a receiver role on node4, a `pulse_agents` group, tokens in the
   vault, collectors for backup age, Vault's seal, Sentinel quorum and replication lag,
-  and something that sends. Then the check script of R2 goes.
+  and something that sends. Then the check script of R2 goes. On 2026-12-07 the receiver
+  role, the tokens and the agents on all four arrived, through `playbooks/pulse.yml`
+  rather than a `pulse_agents` group; the collectors and the sender are still open.
 - M5, both: `mongodb.yml` and `pulse-agent.yml` join `site.yml` when each is deployed.
+  The latter, renamed `pulse.yml`, joined it on 2026-12-07.
 - M6: with TLS come the redirect, HSTS, port 443 published again, Gitea's `ROOT_URL` on
   the HTTPS name, and `/git/` open to the LAN again.
 - M7: Vault is upgraded first (R6.3). Then the policy and identity, the root token

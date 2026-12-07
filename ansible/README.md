@@ -59,6 +59,8 @@ instead of trusting names.
 | `sftp-mirror.yml` | node3; node1 | `node_exports`; `sftp_mirror` | Sync account and exports first, then the mirror (needs `edge.yml`) |
 | `backup.yml` | node1 | `backup` | Runs after every service: it snapshots what they created |
 | `mongodb.yml` | node4 | `mongodb` | Written, not deployed and not in `site.yml` yet (roadmap M5) |
+| `localstack.yml` | node4 | `localstack` | On a rootless Docker daemon of its own account; ends with an S3, SQS, Lambda and EventBridge smoke test |
+| `pulse.yml` | node1–4; node4 | `pulse_agent`; `pulse_server` | Run it whole: the first play reads each node's hardware for the second. Builds from the commit, refuses uncommitted changes ([runbook](../docs/runbooks/pulse.md)) |
 | `controller.yml` | node4 | `persistent_session`, `restore_drill_schedule` | User-level, needs no become password |
 | `restore-drill.yml` | node4 | `restore_drill` | Not in `site.yml`: deploys nothing. Monthly, by a timer on node4 |
 | `recovery-bundle.yml` | node4 | tasks in the play | Not in `site.yml`. The controller's encrypted bundle, `/etc/wireguard` included |
@@ -87,6 +89,9 @@ the app host's SQLite, and the backup pulls those exports.
 | `sftp_mirror` | lsyncd to the rrsync-confined `homelab-sync` account on node3, verified with a canary file |
 | `node_exports` | On node3: the sync account, plus SQLite and Gitea snapshots published for the backup. Backup copies pushed by node1 move at once from the drop box to `/srv/homelab-backups`, outside the account's reach |
 | `app_host` | nginx + SQLite for applications, on the overlay only |
+| `localstack` | On node4: LocalStack (AWS emulator, last free release) on a rootless Docker daemon, overlay only |
+| `pulse_agent` | HomeLab Pulse's collector on every node: systemd timers, a per-node token, SMART and Docker producers with their own accounts |
+| `pulse_server` | On node4: Pulse's receiver and dashboard, built from the committed tree and tagged by its hash, overlay only. Asserts the publish addresses, the hidden ingest and that every node reports |
 | `rabbitmq` | RabbitMQ 3.13 + management UI, on the overlay only, with an absolute memory cap |
 | `gitea` | Gitea + act_runner. Jobs run without the Docker socket and with CPU/RAM/PID caps |
 | `backup` | See [`backup`](#backup) below |

@@ -108,7 +108,7 @@ addresses (narrowed from .10–.254 on 2026-12-04).
 | **node1** | Caddy (public 80/443), Vault, SFTP primary, Redis Sentinel, RabbitMQ, backup job | The security boundary. Its disk is the least busy, which is why the broker and backups live here. |
 | **node2** | PostgreSQL **primary**, Redis, Sentinel | Newest CPU of the three. (It does *not* have a second data disk — see §2.) |
 | **node3** | PostgreSQL standby, Redis, Sentinel, nginx app host, SQLite, Gitea + Actions runner, SFTP mirror | Twice the disk of the others (466 G) — repositories, application data and the mirror all need space. Read-mostly database load leaves headroom. |
-| **laptop → node4** | Ansible controller, LocalStack (since 2026-12-06). Planned: MongoDB 8 (single-node replica set, no HA), Vaultwarden, monitoring | Only AVX CPU, only SSD, most RAM (7.3 GB). CI stays on node3 so the password manager and MongoDB never share a host with CI. |
+| **laptop → node4** | Ansible controller, LocalStack (since 2026-12-06), HomeLab Pulse receiver and dashboard (since 2026-12-07). Planned: MongoDB 8 (single-node replica set, no HA), Vaultwarden | Only AVX CPU, only SSD, most RAM (7.3 GB). CI stays on node3 so the password manager and MongoDB never share a host with CI. |
 
 ### Placement decisions worth understanding
 
@@ -180,7 +180,7 @@ node1 is the only machine listening publicly on anything but SSH. Since 2026-12-
 
 ```
 Internet → router → node1 192.168.0.101:443 (public listener)
-                      └── pulse.homelab.<domain>  → 503 until Pulse is deployed (stage 6)
+                      └── pulse.homelab.<domain>  → 10.44.0.4:8088 (Pulse's dashboard; its ingest port is never public)
                       (any other name: connection closed; :80 only redirects the public names)
 
 WireGuard → node1 10.44.0.1:443 (private listener; overlay and devices only)
@@ -200,7 +200,8 @@ records on the overlay address: they say which services exist, nothing more.
 home address, which it reads from Cloudflare's own trace endpoint.
 
 **No router port-forward to node1's 80/443 exists yet**, so the public listener is
-LAN-reachable only.
+LAN-reachable only. That includes the Pulse dashboard: over WireGuard it answers at
+`http://10.44.0.4:8088`.
 
 Gitea is administration: since 2026-12-05 it answers only the overlay and the owner's
 devices (plan R4.5), and since 2026-12-07 at `https://git.homelab.<domain>`; the old
@@ -612,6 +613,21 @@ booted without a watchdog. The role now asks which driver owns `watchdog0`.
 - **`wg syncconf` runs no `PostUp`.** The role reloads `wg1` and never restarts it, so a
   route added to `PostUp` would appear only at the next boot. The role sets the devices'
   route on the live interface as well, and asserts it.
+- **systemd's `%d` specifier (the credentials directory) needs systemd 250.** Ubuntu 22.04
+  (node1, node3) has 249, so the Pulse units that used it failed to load there. Use
+  `${CREDENTIALS_DIRECTORY}`, which 249 expands (tested on 2026-12-07).
+- **smartctl 7.2 (Ubuntu 22.04) puts `local_time` only in the information section.** With
+  `-H -A` alone, SMART read "unavailable" on node1 and node3. The probe now passes `-i`.
+- **Caddy's `header X-Frame-Options …` runs before `reverse_proxy`,** so an upstream that
+  sets the header too sends two. `header >X-Frame-Options …` sets it after the upstream
+  answers. A `header` block that deletes a field is deferred on its own, which is why the
+  hardening block never doubled anything.
+- **The router rejects a forwarding rule whose description is over 14 characters,** with
+  only "Error converting one or more entries". Its web UI can also hang for minutes after
+  a scripted login.
+- **hwmon numbers follow probe order,** so a temperature path such as `hwmon2` can change
+  at a reboot. `pulse.yml` finds the sensor by name at deploy time; after a kernel or
+  hardware change, run it again.
 
 ### Toolchain mechanics
 
@@ -808,6 +824,14 @@ alert the owner saw dates from before the init. Its "recovered" came at 10:05 on
 - **The old laptop tunnel `wg0` is gone, 2026-12-04.** node1 no longer listens on UDP
   51820, takes SSH from `10.10.10.0/24`, or masquerades all of `eno1`. node4's restored
   copy is deleted too. The `wireguard` and `firewall` roles assert that it stays so.
+- **HomeLab Pulse, 2026-12-07** ([runbook](runbooks/pulse.md)). Agents on all four
+  through `playbooks/pulse.yml`; the receiver and the dashboard on node4, published on
+  `10.44.0.4:5080` and `:8088` only. The role asserts the publish addresses, a 401 for
+  ingest without a token, that the dashboard's origin hides ingest and health, and that
+  all four nodes report. 19 of 19 services read "available". From node3 along a LAN
+  route to `10.44.0.4`, 5080, 8088 and 4566 got no answer. Caddy's public listener serves
+  `pulse.homelab.<domain>` with CSP, HSTS and one `X-Frame-Options`, checked on the LAN
+  listener; not from the Internet yet (no router forward). A second run changes nothing.
 - **node3's backup copies are out of node1's reach, 2026-12-04.** node1 pushes into a
   drop box. node3 moves each copy at once into `/srv/homelab-backups` (root only),
   refusing names it already holds. With the sync key, as root on node1, an overwrite and
@@ -824,13 +848,13 @@ alert the owner saw dates from before the init. Its "recovered" came at 10:05 on
 | **node2 reboot (kernel -149 → -151, since 11-25)** | The Windows USB stick comes out first. Its address is static now, so the reboot also proves that it persists. |
 | **100 Mb/s links, BIOS power-on-after-AC-loss** | Physical/BIOS. |
 | **node4 converged (roadmap M3)** | Only the reboot onto kernel -44 is left, which also proves that the firewall comes back. Its SSH (2345, key-only) stays open to any source until M4. |
-| **TLS at the edge** | Needs a DNS name decision. |
+| **TLS at the edge** | Certificates and both Caddy listeners since 2026-12-07. Left: the router forward of TCP 443 and 80 to node1 (the owner's step), then the check from outside. |
 | **Remote access over WireGuard** | Works for the Windows laptop and the iPhone (2026-12-05, tested from outside the house); the Mac's file is made, not imported ([runbook](runbooks/remote-access.md)). Port 2345 stays open until the owner decides to close it. |
 | **node1 stops on its own** | Five stops without a shutdown since 2026-11-05, the last on 11-30. netconsole records the next one (2026-12-04); memtest86+ and the power supply are the owner's (plan R2.6). |
 | **Backup key offline (`age`), off-site copy** | Design decision on where the key and the off-site copy live. |
 | **Gitea has no user** | Registration is off and no admin was ever created, so nobody can sign in (found 2026-11-24). The owner creates the first one in their own terminal. |
 | **Alerts** | Deployed on 2026-12-04 ([runbook](runbooks/alerts.md)). The owner's iPhone is subscribed (test message received 2026-12-05). Left: an outside heartbeat (decision) for a whole-house outage. |
-| **Monitoring and metrics** | HomeLab Pulse, planned on node4; not deployed. |
+| **Monitoring and metrics** | HomeLab Pulse deployed on 2026-12-07 ([runbook](runbooks/pulse.md)). Left: probes for PostgreSQL, Redis and RabbitMQ (they need monitoring accounts in the data roles), Gitea Actions, the app host's nginx and LocalStack; the public name waits for the router forward. Pulse sends no alerts; the `alerts` role does. |
 
 ### The single largest risk
 
@@ -882,6 +906,7 @@ $V/ansible-playbook playbooks/gitea.yml         # node3
 $V/ansible-playbook playbooks/sftp-mirror.yml   # node3 sync account + exports, then node1 mirror
 $V/ansible-playbook playbooks/backup.yml        # after every service: snapshots what they create
 $V/ansible-playbook playbooks/controller.yml    # node4: persistent tmux session, monthly drill timer
+$V/ansible-playbook playbooks/pulse.yml         # Pulse agents on all four, then the receiver and dashboard on node4
 ```
 
 Not part of `site.yml`, because they deploy nothing:
@@ -906,7 +931,7 @@ under the inventory names.
 
 Runbooks: `docs/runbooks/` — Vault init, Redis failover and rolling reboots, PostgreSQL
 promotion, restoring a backup, controller recovery, a node that restarted on its own,
-node4's firewall with a rollback, remote access.
+node4's firewall with a rollback, remote access, HomeLab Pulse.
 
 Scripts: `scripts/set-homelab-password.sh` (re-key the vault to a password you choose),
 `scripts/make-recovery-bundle.sh` (encrypted controller bundle, run by the playbook),

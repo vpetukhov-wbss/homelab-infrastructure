@@ -3,7 +3,7 @@
 > The owner's own to-do list, in Bulgarian, with the exact steps. Claude Code keeps it up
 > to date; a box is ticked only after the result was checked on the running machines.
 
-Обновено: **2026-12-06**. Всичко останало (commit-и, сливане в `main`, Ansible) го прави
+Обновено: **2026-12-07**. Всичко останало (commit-и, сливане в `main`, Ansible) го прави
 Claude Code. Пълният план с находките от одита:
 [audit-remediation-plan.md](audit-remediation-plan.md).
 
@@ -122,7 +122,9 @@ push и триене. На node4 стои deploy ключ с право за з�
 - [x] Cloudflare (7.12): домейнът е там, записите за пощата (Zoho) са пренесени и
   проверени, nameserver-ите в SmarterASP са сменени, токенът е записан криптиран.
 - [ ] Портове 443 и 80 в рутера към node1 (`192.168.0.101`), за публичните имена
-  (Pulse). Стъпките ги дава Claude.
+  (Pulse). Стъпките ги дава Claude. Pulse работи от 7.12: през WireGuard на
+  `http://10.44.0.4:8088`, а публичното име чака тази стъпка. Описанието на правило в
+  рутера е най-много 14 знака, иначе той пише „Error converting one or more entries“.
 
 ## Когато си вкъщи
 
