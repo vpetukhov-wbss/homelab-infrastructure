@@ -28,7 +28,7 @@ One owner, four machines:
 | node1 | Caddy, Vault, SFTP, RabbitMQ, Sentinel, backup job | + TLS at the edge |
 | node2 | PostgreSQL primary, Redis, Sentinel | unchanged |
 | node3 | PostgreSQL standby, Redis, Sentinel, app host, Gitea + runner, SFTP mirror, backup copy | unchanged |
-| node4 | reinstalled headless 2026-11-22: controller on Wi-Fi, firewall, Fail2Ban and `wg1` since 2026-11-24; LocalStack since 2026-12-06, HomeLab Pulse since 2026-12-07 | headless server on `wg1` (10.44.0.4): controller + MongoDB 8, Vaultwarden, LocalStack, monitoring |
+| node4 | reinstalled headless 2026-11-22: controller on Wi-Fi, firewall, Fail2Ban and `wg1` since 2026-11-24; LocalStack since 2026-12-06, HomeLab Pulse and the company's site (behind the edge) since 2026-12-07 | headless server on `wg1` (10.44.0.4): controller + MongoDB 8, Vaultwarden, LocalStack, monitoring |
 
 Every node is also a WireGuard endpoint for the owner's devices (M4).
 
@@ -44,8 +44,9 @@ the password manager never shares a host with CI jobs.
 | LocalStack (capped at 1.5 GB; 96 MB idle on 2026-12-06) | ~1 GB |
 | HomeLab Pulse receiver and dashboard (budget, capped at 384 + 64 MB; idle on 2026-12-07 with four agents: receiver ~93 MB, nginx ~3 MB) | ~0.7 GB |
 | Vaultwarden | ~0.1 GB |
+| The company's site (its own kit, five containers; ~330 MB measured as the development server) | ~0.35 GB |
 | OS, Docker, Claude Code, Ansible | ~1.5 GB |
-| **Headroom** | **~2.5 GB** |
+| **Headroom** | **~2.2 GB** |
 
 ## Order agreed with the owner (2026-12-06)
 
@@ -67,9 +68,11 @@ from every machine; nothing from the LAN or the Internet unless named public bel
 | 9 | Backups onto a USB stick in every machine (M8) | buys the sticks, plugs them in, types `/usb-backup` | each stick holds recent archives with bounded retention; a restore from one tested |
 | 10 | The rest of the audit plan: Gitea upgrade and the owner's account, CI off the databases, first secrets in Vault, one sudo password per server, port 2345 closed, an off-site copy, a full rebuild test | „да“ for the Gitea upgrade; WireGuard on the Mac | as in the [audit plan](audit-remediation-plan.md) |
 
-node4 also runs the owner's own `wbss` stack (four containers and a PostgreSQL, from
-`~/wbss/deploy`, since 2026-12-04). It is not managed by this repository, holds node4's
-LAN ports 80 and 443, and comes out of node4's RAM budget above.
+node4 also runs the company's site: the owner's own `wbss` deployment kit (its Caddy,
+three ASP.NET sites and PostgreSQL 18, from `~/wbss`), not managed by this repository. It
+ran there as a development server on the LAN from 2026-12-04; since 2026-12-07 it is
+published on the overlay address only and carried by node1's Caddy
+([runbook](runbooks/company-site.md)). Its RAM is in the budget above.
 
 **Progress.** Stage 1: Vault restarted on 2026-12-06 and the browser fix proven; the
 paper-key drill did not pass on its first run and stays open (M7).
@@ -84,6 +87,14 @@ by the owner; Caddy with two listeners and a Let's Encrypt wildcard; `vault.`, `
 `rabbitmq.homelab.<domain>` answer over WireGuard with a valid certificate (19 of 19 from
 the devices' range), and the public listener closes the connection for them; Gitea moved
 to its name. Waits for the router forward of TCP 443 and 80, then the check from outside.
+The company's site joined the edge the same day ([runbook](runbooks/company-site.md)):
+`<domain>` and `portal.<domain>` proxied over the overlay to the kit's own Caddy on node4,
+`www.<domain>` a redirect, `admin.homelab.<domain>` on the private listener only;
+`homelab-ddns` now keeps the apex too. Checked on node1's LAN listener (the apex's page,
+`www` 308, `portal`'s page, the administration no answer, and its sign-in over the overlay). Open: the same
+router forward; the kit's database dump into the nightly archive and off node4, with a
+restore tested; the kit's own launch gates; the owner's legal details; the first
+administration account.
 Stage 6, 2026-12-07: agents on all four, the receiver and dashboard on node4 on the overlay
 only ([runbook](runbooks/pulse.md)); all four nodes and 19 services report. Caddy serves
 `pulse.homelab.<domain>`, checked on node1's LAN listener. Waits for the same router
@@ -338,6 +349,9 @@ Each service goes through `/service-onboard`, which produces:
   name reaches the CT logs (HTTP-01 for the public names was dropped for this). Two
   listeners: public on the LAN address (public names, HSTS, 80 only redirects), private
   on the overlay address. Gitea at `https://git.homelab.<domain>`; `/git/` redirects.
+- [x] The company's site behind the edge (2026-12-07, [runbook](runbooks/company-site.md)):
+  the apex, `portal` and `www` public, the administration private. Its backup, the kit's
+  launch gates and the first administration account are still open.
 - [ ] Router: TCP 443 and 80 to node1. Then, from outside without WireGuard: the public
   names load over HTTPS, and the private names and every administrative port do not
   answer. On 2026-12-07 the router's web UI hung after a scripted login, and it accepts a

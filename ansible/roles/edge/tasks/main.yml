@@ -144,6 +144,35 @@
 # that is the only way to apply it — see handlers/main.yml. The new file is checked
 # by the new build first, so a broken one never replaces a working one. The plugin checks
 # the token's form while loading, hence the real env file; with no network it calls nothing.
+# The company's Caddy signs its certificates with an authority of its own; only that
+# authority's root (a public certificate, never its key) comes here, to check them.
+- name: Read the root of the company proxy's authority
+  ansible.builtin.command:
+    argv: [docker, exec, "{{ edge_company_proxy_container }}", cat, /data/caddy/pki/authorities/local/root.crt]
+  register: edge_company_root
+  changed_when: false
+  check_mode: false
+  become: true
+  delegate_to: "{{ edge_company_host }}"
+  when: edge_company_site
+
+- name: Require a CA certificate
+  ansible.builtin.assert:
+    that:
+      - edge_company_root.stdout is match('-----BEGIN CERTIFICATE-----')
+      - edge_company_root.stdout is not search('PRIVATE KEY')
+    fail_msg: "{{ edge_company_proxy_container }} on {{ edge_company_host }} gave no root certificate."
+    quiet: true
+  when: edge_company_site
+
+- name: Store it for Caddy
+  ansible.builtin.copy:
+    content: "{{ edge_company_root.stdout }}\n"
+    dest: "{{ stack_dir }}/company-root.crt"
+    mode: "0644"
+  when: edge_company_site
+  notify: Restart caddy
+
 - name: Template the Caddyfile
   ansible.builtin.template:
     src: Caddyfile.j2
@@ -152,6 +181,7 @@
     validate: >-
       docker run --rm --network none --env-file {{ stack_dir }}/cloudflare.env
       -v %s:/etc/caddy/Caddyfile:ro -v {{ stack_dir }}/vault-tls/vault.crt:/etc/caddy/vault.crt:ro
+      {{ ('-v ' ~ stack_dir ~ '/company-root.crt:/etc/caddy/company-root.crt:ro') if edge_company_site else '' }}
       {{ edge_caddy_image }} caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
   notify: Restart caddy
 

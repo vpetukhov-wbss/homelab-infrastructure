@@ -18,6 +18,24 @@
 	# Docker publishes TCP only, so HTTP/3 (UDP) is not offered.
 	servers {
 		protocols h1 h2
+		# A visitor who sends the headers one byte at a time is cut off. Bodies and answers
+		# have no limit here: Gitea pushes and the dashboard's live connection are long, and
+		# the company's own proxy behind this one limits its bodies itself.
+		timeouts {
+			read_header 10s
+			idle 2m
+		}
+	}
+	# Caddy's own messages, a failed request among them, carry no address: the company's
+	# invitation and document addresses hold their tokens. The access logs below are
+	# separate loggers, and the company's sites have none.
+	log {
+		format filter {
+			wrap console
+			fields {
+				request>uri delete
+			}
+		}
 	}
 }
 
@@ -35,6 +53,23 @@
 	header_up X-Forwarded-For {remote_host}
 	header_up X-Forwarded-Proto {scheme}
 }
+{% if edge_company_site %}
+
+# To the company's own Caddy, under the name asked for: it serves each name with a
+# certificate of its own authority, checked here against that authority's root. Host is
+# set: to an https upstream Caddy sends the upstream's address as Host, which the company
+# proxy does not serve, and it answers that with an empty 200.
+(company_upstream) {
+	reverse_proxy {{ edge_company_upstream }} {
+		import proxy_headers
+		header_up Host {args[0]}
+		transport http {
+			tls_trust_pool file /etc/caddy/company-root.crt
+			tls_server_name {args[0]}
+		}
+	}
+}
+{% endif %}
 
 # --- Private: the overlay only ----------------------------------------------------------
 *.{{ homelab_names }}:8443 {
@@ -45,6 +80,11 @@
 {% for site in edge_private_sites %}
 	@{{ site.name }} host {{ site.name }}.{{ homelab_names }}
 	handle @{{ site.name }} {
+{% if site.company | default(false) %}
+		import company_upstream {{ site.name }}.{{ homelab_names }}
+	}
+
+{% else %}
 		reverse_proxy {{ site.upstream }} {
 			import proxy_headers
 {% if site.vault_tls | default(false) %}
@@ -58,13 +98,15 @@
 		}
 	}
 
+{% endif %}
 {% endfor %}
 	handle {
 		abort
 	}
 	import hardening
-	# ">" sets it after the upstream answers: Gitea sends its own, and two would clash.
-	header >X-Frame-Options "SAMEORIGIN"
+	# "?" sets it only when the upstream sent none: Gitea sends its own, and the company's
+	# administration a stricter DENY, which this must not loosen.
+	header ?X-Frame-Options "SAMEORIGIN"
 }
 
 http://:8080 {
@@ -89,7 +131,21 @@ http://:8080 {
 
 # --- Public: the Internet, through the router -------------------------------------------
 {% for site in edge_public_sites %}
-{{ site.name }}.{{ homelab_names }} {
+{% if site.redirect is defined %}
+{{ site.fqdn }} {
+	redir https://{{ site.redirect }}{uri} 308
+}
+
+{% elif site.company | default(false) %}
+# The company's proxy sends its own security headers and compresses; it is not logged
+# here (see the global log).
+{{ site.fqdn }} {
+	header -Server
+	import company_upstream {{ site.fqdn }}
+}
+
+{% else %}
+{{ site.fqdn }} {
 	import hardening
 	# ">" sets it after the upstream answers, replacing the one the dashboard sends.
 	header >X-Frame-Options "DENY"
@@ -107,6 +163,7 @@ http://:8080 {
 	}
 }
 
+{% endif %}
 {% endfor %}
 # Any other name on the public listener: no answer at all.
 https:// {
@@ -114,7 +171,7 @@ https:// {
 }
 
 http://:80 {
-	@public host{% for site in edge_public_sites %} {{ site.name }}.{{ homelab_names }}{% endfor %}
+	@public host{% for site in edge_public_sites %} {{ site.fqdn }}{% endfor %}
 
 	redir @public https://{host}{uri} 308
 	abort
