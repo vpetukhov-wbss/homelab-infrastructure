@@ -90,6 +90,7 @@ sudo rm /var/lib/homelab-deploy/pulse/refused && sudo systemctl start homelab-de
 cat /var/lib/homelab-deploy/pulse/status      # deployed <commit>
 ```
 
+The second, `02ff22f` (a dashboard fix), deployed by itself at 11:51 UTC the same day.
 The first deploy, on 2026-12-07, failed at sudo: the checkout lacked node4's own
 `host_vars` (its sudo password), now linked too. Its rollback failed as well, because the
 commit running then predates `pulse-server.yml`; both stopped before changing anything,
