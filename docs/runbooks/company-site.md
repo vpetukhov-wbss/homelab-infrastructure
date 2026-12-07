@@ -1,13 +1,13 @@
 # The company's site behind the edge
 
-> **Status: live behind the edge since 2026-12-07, not yet reachable from the Internet.**
+> **Status: live behind the edge since 2026-12-07, and public since the same day.**
 > The kit runs on node4 in `TLS_MODE=upstream`, published on the overlay address only, and
-> node1's Caddy carries its names (`edge_company_site: true`). The router does not forward
-> TCP 443 and 80 to node1 yet, so only the overlay and node1's LAN listener reach it.
-> Still open:
+> node1's Caddy carries its names (`edge_company_site: true`). The router forwards TCP 443
+> and 80 to node1 (the owner's step, 2026-12-07), so the apex, `www` and the portal are on
+> the Internet; the administration stays on the private listener. Checked through the
+> forward from inside the home, not yet from a network outside it. Still open:
 >
-> - the router forward of TCP 443 and 80 to node1 (the owner's step), then the check from
->   outside;
+> - the check from outside the home, the kit's `scripts/check.sh` among it (step 6);
 > - the kit's database dump into the homelab's nightly archive and off node4, with one
 >   restore tested (go-live step 5);
 > - the kit's own "Before launch" gates (step 6);
@@ -79,7 +79,8 @@ Every step needs the owner's go-ahead; the switch changes the company's public n
    machine, and one restore is done before the names are announced. Today the kit's
    `scripts/backup.sh` writes dumps into its `backups/` on node4 only, with no daily timer.
 6. [ ] **The kit's own gates** (its `docs/deployment.md`, "Before launch"), then
-   `scripts/check.sh` from outside against the real names. Needs the router forward.
+   `scripts/check.sh` from outside against the real names. The router forwards 443 and 80
+   since 2026-12-07; the check from a network outside the home is still to do.
 
 ## Checks
 
@@ -90,7 +91,11 @@ Every step needs the owner's go-ahead; the switch changes the company's public n
 - The kit sees the visitor's address, not `10.44.0.1`.
 
 On 2026-12-07 the first two passed as listed (the public listener checked from the LAN,
-since the router does not forward 443 yet). For the third, node4's LAN address answers
+before the router forwarded 443). After the router's forward the same day the first passed
+again through it, from inside the home (the router loops its public address back): the apex
+200 with its page, `www` 308 to the apex, `portal` 404 with its page at `/`, 80 a 308 to
+HTTPS for each, and the administration no answer (`000`) on 443 and 80. Not yet from a
+network outside the home. For the third, node4's LAN address answers
 neither 80 nor 443, and from node3 along a LAN route to `10.44.0.4` both got no answer
 (`000`), so the guard holds. For the fourth: the kit's proxy
 sees node1's connections as `10.44.0.1` (Docker keeps the source), and in a throwaway copy

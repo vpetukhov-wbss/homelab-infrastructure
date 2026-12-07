@@ -322,6 +322,10 @@ primary still writes the other parts, node1's key cannot delete on node3 (done
   `443:443` on every address, IPv6 included, and nothing listens behind 443. If the ISP
   turns on IPv6, the edge could answer from the Internet without a forward. Check
   before applying that Compose recreates Caddy only: a recreated Vault re-seals.
+  Note, 2026-12-07: the description above is out of date. The edge role's Compose file
+  publishes 80 and 443 on node1's LAN address and its overlay address only, both IPv4,
+  with Caddy listening behind each, and the router forwards TCP 443 and 80 to the LAN one
+  since that day (M6).
 - [x] R4.7 Fail2Ban on node1, node2 and node3 sees sshd through `_COMM=sshd` only (the
   unit there is `ssh.service`). After an upgrade to OpenSSH 9.8 or later it would see
   nothing. Use the same journal match on all four and repeat the failed-login test.

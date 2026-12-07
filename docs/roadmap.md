@@ -61,7 +61,7 @@ from every machine; nothing from the LAN or the Internet unless named public bel
 | 2 | Kernel reboots: node3 (the Redis master moves to node2 first), node2, then node4 last | go-ahead given 2026-12-06 („рестартирай машините ти“); the Windows stick out of node2; at home for node4 | each node on its new kernel; replication, quorum, firewall, guard and WireGuard up after boot |
 | 3 | Every service from the owner's devices and between the machines (PostgreSQL's `pg_hba` admits only `10.44.0.0/24` today); a connection sheet in Bulgarian | runs one test script on the Windows laptop | every port answers from `10.44.1.11` and from each node; none along the LAN route |
 | 4 | LocalStack on node4: the last community image, pinned by digest and frozen, overlay only; Lambda, EventBridge and SQS (the owner's ask) | — | S3, SQS, Lambda and EventBridge round trips from another node |
-| 5 | Domain: public names (Pulse, apps) on the home address, kept current by an updater; private names on the overlay address; one wildcard certificate by DNS-01 for all (M6) | the domain and its DNS host; an API token typed into ansible-vault in their own window; router TCP 443 and 80 to node1 | from mobile data: public names HTTPS-only, private names do not answer |
+| 5 | Domain: public names (Pulse, apps) on the home address, kept current by an updater; private names on the overlay address; one wildcard certificate by DNS-01 for all (M6) | the domain and its DNS host; an API token typed into ansible-vault in their own window; router TCP 443 and 80 to node1 (done 2026-12-07) | from mobile data: public names HTTPS-only, private names do not answer |
 | 6 | HomeLab Pulse: agents on all four, receiver on node4, dashboard public through Caddy (M5) | — | the dashboard loads from mobile data; disk, backup age, replication, quorum and SMART alerts reach the phone |
 | 7 | Vaultwarden on node4, on a private name with HTTPS (M5) | creates their account | login over WireGuard; backup and restore drill |
 | 8 | MongoDB 8 on node4, after its reboot (M5) | — | backup and restore drill |
@@ -86,19 +86,25 @@ with node4's reboot in stage 2. Stage 5, 2026-12-07: DNS at Cloudflare, the toke
 by the owner; Caddy with two listeners and a Let's Encrypt wildcard; `vault.`, `git.` and
 `rabbitmq.homelab.<domain>` answer over WireGuard with a valid certificate (19 of 19 from
 the devices' range), and the public listener closes the connection for them; Gitea moved
-to its name. Waits for the router forward of TCP 443 and 80, then the check from outside.
+to its name. The owner added the router forwards of TCP 443 and 80 to node1 the same day
+(in the router's web page, over WireGuard through a temporary relay on node4, since its
+web page does not take a scripted login reliably). Through that forward, from inside the
+home (the router loops the public address back), the public names answered and the
+private ones did not. Left: the check from outside, for example from mobile data.
 The company's site joined the edge the same day ([runbook](runbooks/company-site.md)):
 `<domain>` and `portal.<domain>` proxied over the overlay to the kit's own Caddy on node4,
 `www.<domain>` a redirect, `admin.homelab.<domain>` on the private listener only;
 `homelab-ddns` now keeps the apex too. Checked on node1's LAN listener (the apex's page,
-`www` 308, `portal`'s page, the administration no answer, and its sign-in over the overlay). Open: the same
-router forward; the kit's database dump into the nightly archive and off node4, with a
-restore tested; the kit's own launch gates; the owner's legal details; the first
-administration account.
+`www` 308, `portal`'s page, the administration no answer, and its sign-in over the overlay),
+and then through the router's forward from inside the home with the same result, so it is
+public since 2026-12-07. Open: the check from outside; the kit's database dump into the
+nightly archive and off node4, with a restore tested; the kit's own launch gates; the
+owner's legal details; the first administration account.
 Stage 6, 2026-12-07: agents on all four, the receiver and dashboard on node4 on the overlay
 only ([runbook](runbooks/pulse.md)); all four nodes and 19 services report. Caddy serves
-`pulse.homelab.<domain>`, checked on node1's LAN listener. Waits for the same router
-forward, then the check from mobile data. The alerts in its "done when" reach the phone
+`pulse.homelab.<domain>`, checked on node1's LAN listener and then through the router's
+forward from inside the home (200, and 308 to HTTPS on 80), so it is public since
+2026-12-07. Left: the check from mobile data. The alerts in its "done when" reach the phone
 from the `alerts` role; Pulse sends none yet.
 The connection sheet: [connect.md](connect.md).
 
@@ -311,8 +317,10 @@ Each service goes through `/service-onboard`, which produces:
     node in ansible-vault. The LAN-route test from node3 gets no answer on either port.
   - [x] Agents on all four through `playbooks/pulse.yml` (2026-12-07): host metrics,
     temperature, hardware profile and SMART on each, 19 services, all "available".
-  - [ ] Public through Caddy: served on node1's public listener and checked there from
-    the LAN; waits for the router forward of TCP 443 and 80 (M6).
+  - [ ] Public through Caddy: served on node1's public listener; since 2026-12-07 the
+    router forwards TCP 443 and 80 there, and through that forward, from inside the home,
+    the dashboard answered 200 and 80 redirected to HTTPS. Left: the check from mobile
+    data (M6).
   - [ ] Collectors for backup age, Vault's seal, quorum and replication lag, and probes
     for PostgreSQL, Redis and RabbitMQ (they need monitoring accounts in the data roles).
   - [ ] A sender. Until then the `alerts` role covers these.
@@ -352,10 +360,16 @@ Each service goes through `/service-onboard`, which produces:
 - [x] The company's site behind the edge (2026-12-07, [runbook](runbooks/company-site.md)):
   the apex, `portal` and `www` public, the administration private. Its backup, the kit's
   launch gates and the first administration account are still open.
-- [ ] Router: TCP 443 and 80 to node1. Then, from outside without WireGuard: the public
-  names load over HTTPS, and the private names and every administrative port do not
-  answer. On 2026-12-07 the router's web UI hung after a scripted login, and it accepts a
-  rule description of at most 14 characters; the owner's step.
+- [x] Router: TCP 443 and 80 to node1 (2026-12-07, the owner's step). A scripted login
+  to the router's web page hung twice that day, so the owner, away from home, added the two
+  rules in a browser over WireGuard, through a temporary relay of the page on node4's
+  overlay address that was removed right after. Checked through the forward from inside
+  the home (the router loops its public address back): `<domain>` 200 with its page,
+  `www` 308 to the apex, `portal` 404 with its page at `/`, `pulse.homelab.<domain>` 200,
+  80 redirecting each to HTTPS; `admin.`, `vault.`, `git.` and `rabbitmq.homelab.<domain>`
+  no answer on 443 or 80.
+- [ ] From outside without WireGuard (for example mobile data): the public names load over
+  HTTPS, and the private names and every administrative port do not answer. Not done yet.
 
 **Done when** every public route is HTTPS-only with a valid certificate and HSTS, and
 nothing administrative answers from the Internet.
@@ -422,7 +436,8 @@ password alone.
 They live in [owner-checklist.md](owner-checklist.md), in Bulgarian and with exact steps:
 the first Gitea account, node4's reboot, WireGuard on the owner's devices, and the
 physical tasks (the USB stick in node2, the 100 Mb/s links, BIOS power-on after AC loss,
-a longer Wi-Fi password). The router forwards and fixed addresses were done on 2026-12-04;
+a longer Wi-Fi password). The router forwards and fixed addresses were done on 2026-12-04,
+the TCP 443 and 80 forwards to node1 on 2026-12-07;
 the router cannot reserve DHCP addresses, so that task was dropped.
 
 ## Backlog (no milestone)

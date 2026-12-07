@@ -4,8 +4,9 @@
 `playbooks/pulse.yml`, also the last entry of `site.yml`). All four nodes report, and all
 19 services read "available". The dashboard answers over WireGuard at
 `http://10.44.0.4:8088`. The public name `pulse.homelab.<domain>` is served by Caddy on
-node1, but it is **not reachable from the Internet yet**: the router does not forward TCP
-443 and 80 to node1 (roadmap M6, the owner's step).
+node1, and since 2026-12-07 the router forwards TCP 443 and 80 to node1, so it is
+**public**. Checked through that forward from inside the home; **not yet from a network
+outside it** (roadmap M6).
 
 Pulse sends no alerts. Alerts to the phone stay with the `alerts` role
 ([alerts](alerts.md)). The code and how it works: [`apps/homelab-pulse/`](../../apps/homelab-pulse/README.md).
@@ -96,7 +97,7 @@ curl -s http://10.44.0.4:8088/api/v1/overview.json |
 curl -s -o /dev/null -w '%{http_code}\n' http://10.44.0.4:8088/health/ready      # 404
 ~~~
 
-The public listener, from the LAN until the router forwards 443:
+The public listener, straight on node1's LAN address:
 
 ~~~bash
 curl -sI --resolve pulse.homelab.<domain>:443:192.168.0.101 https://pulse.homelab.<domain>/
@@ -105,6 +106,18 @@ curl -sI --resolve pulse.homelab.<domain>:443:192.168.0.101 https://pulse.homela
 ~~~
 
 Checked on 2026-12-07 with these results.
+
+Through the router's forward. The name resolves to the home address; from inside the home
+the router loops it back through the same forward rules, from outside it is the visitor's
+own path:
+
+~~~bash
+curl -s -o /dev/null -w '%{http_code}\n' https://pulse.homelab.<domain>/   # 200
+curl -s -o /dev/null -w '%{http_code}\n' http://pulse.homelab.<domain>/    # 308 to https
+~~~
+
+Checked on 2026-12-07 from inside the home with these results. Not yet from a network
+outside it (for example a phone on mobile data, without WireGuard).
 
 **The attacker's path**, from a LAN host, as root. Done from node3 on 2026-12-07: 5080,
 8088 and 4566 got no answer (the overlay guard). node3's agent queues its samples while
