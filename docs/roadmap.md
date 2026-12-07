@@ -436,6 +436,64 @@ been drilled.
 **Done when** the whole platform can be restored from the off-site copy and the paper
 password alone.
 
+## M9 — Deploy after merge (planned, owner's ask 2026-12-07)
+
+The owner's ask: once a change is merged and GitHub has built and tested it, it goes live
+by itself. Their decisions the same day: the company's site and HomeLab Pulse; the site
+goes live from its repository's `main`, work keeps being merged into `dev`, and a release
+is a merge of `dev` into `main`.
+
+**Design: node4 pulls; nothing pushes into the homelab.** A timer on node4 looks every
+five minutes at each app's live branch. For a new commit it:
+
+1. checks that the commit is signed by node4's release key (`git verify-commit` against an
+   allowed-signers file holding that key only), and refuses it otherwise;
+2. asks GitHub, with a read-only token, whether every required workflow on that exact
+   commit succeeded: still running, it waits for the next look; failed, it refuses;
+3. deploys from a clean checkout of its own (never a working tree), checks the result, and
+   on a failed check goes back to the previous version.
+
+| App | Live branch | Deploys when | Deploy, check, rollback |
+|---|---|---|---|
+| Company site | its repository's `main` | any new commit; CI `Build` and `Validate setup` passed | the kit's `scripts/deploy.sh` (dump first, migrations, its own check), then `scripts/check.sh`; on failure `scripts/rollback.sh` (the database is not rolled back: the kit's rule is that a migration leaves the previous version working) |
+| HomeLab Pulse | this repository's `main` | the commit changes `apps/homelab-pulse/` or `ansible/roles/pulse_server/`; a new GitHub workflow for Pulse passed | `playbooks/pulse.yml --limit controller` (receiver and dashboard only; the agents on the four nodes stay a manual run), whose role asserts health; on failure the same at the previous commit |
+
+**Why the signature.** The deploy runs code from the repository as root on node4, the
+controller that holds every secret. Without the check, anyone who got into the GitHub
+account (a stolen browser session is enough) would own the homelab five minutes later.
+With it they also need node4's key. Merges into `main` are made and signed on node4 (the
+owner does not use pull requests); a merge in GitHub's web page is not deployed, and the
+journal says why.
+
+**Credentials, all on node4.** A fine-grained GitHub token, Actions read-only, on the two
+repositories only, one year (ansible-vault, then `/etc/homelab-deploy/`, root 0600). A
+read-only deploy key for the company repository, root's, apart from the working key. The
+release signing key in the owner's account; its public half in the allowed-signers file
+and, for GitHub's "Verified" mark, on the owner's GitHub account.
+
+**Exposure and cost.** No new port, no CI runner, no homelab credential in GitHub; only
+outbound HTTPS from node4 to GitHub. A build only on a new commit: minutes of CPU and
+1–2 GB of RAM at peak on node4 (7 GB). Two API calls per app per look.
+
+**Hold points (the owner's go-ahead):** moving the kit's live directory from `~/wbss/deploy`
+into a clean checkout under `/srv/deploy/` (the sites restart once, for seconds); the first
+release, `dev` into `main` of the company repository (its PR #153 into `dev` first, once its
+CI passed).
+
+- [ ] The deployer role on node4, tested against a local repository and a stubbed GitHub:
+  unsigned refused, failed CI refused, running CI waits, failed check rolled back.
+- [ ] A GitHub workflow for Pulse in this repository (backend restore, build and test in
+  locked mode; frontend build and test), on push to `main` and on pull requests.
+- [ ] The owner's steps: the token, typed in a window; the read-only deploy key; the
+  signing key on their GitHub account (optional).
+- [ ] The company site from `/srv/deploy/` and its first release from `main`.
+- [ ] One real Pulse change deployed by itself, and a docs-only commit that is not.
+- [ ] Later: an alert in Pulse on a refused or failed deploy (Pulse watches no units yet).
+
+**Done when** a signed merge into either `main` is live within ten minutes of its CI
+passing, an unsigned or red one never is, and a failing check leaves the previous version
+running.
+
 ## The owner's tasks
 
 They live in [owner-checklist.md](owner-checklist.md), in Bulgarian and with exact steps:
