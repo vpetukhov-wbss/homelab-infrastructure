@@ -258,6 +258,33 @@ Its compensating controls (`pulse-docker.service`):
 
 It takes no input from the network; what it reads comes from Docker's own API.
 
+On node2 and node3 the agent also reads its node's PostgreSQL and Redis over the overlay,
+as `pulse-monitor` (2026-12-07, role `pulse_monitoring`, created without a restart):
+- on PostgreSQL a login in `pg_monitor`, statistics only, at most 3 connections, no
+  superuser; created on the primary, the standby has it by replication;
+- on each Redis a user with `-@all +info`: the role asserts that it reads `INFO` and that
+  `GET` and `CONFIG GET` are refused. Redis keeps only the password's SHA-256 in
+  `redis.conf`; ACL users do not replicate, so each node has its own, and a Sentinel
+  failover keeps them (it rewrites the file, users included).
+
+### Deploy after merge (node4)
+
+Since 2026-12-07 `homelab-deploy@pulse.timer` on node4 deploys the Pulse receiver and
+dashboard from GitHub's `main` by itself ([runbook](../runbooks/deploy-after-merge.md)).
+Nothing pushes into the homelab: no inbound port, no runner with a key to the servers, no
+homelab credential in GitHub. A commit deploys only if:
+- it descends from the one running;
+- it carries an SSH signature by node4's release key, which signs release merges only
+  (`commit.gpgsign` is off, so moving `main` on GitHub to some pushed commit deploys
+  nothing; GnuPG and X.509 signatures are not even checked);
+- its own push run of every required workflow passed.
+
+**Accepted:** the release key has no passphrase, so any process running as the owner on
+node4 can sign a release. That account already has sudo and the vault password, so it is
+no escalation. The deploy runs as the owner (Pulse) or root (the company site, not on yet).
+The GitHub token can read Actions on the two repositories and nothing else.
+A security review on 2026-12-07 found no critical or high issue; its findings are applied.
+
 ### Vault
 
 Initialised with **one unseal key** (single owner), the current one on 2026-12-06. The key

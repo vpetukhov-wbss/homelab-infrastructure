@@ -2,7 +2,11 @@
 
 **State:** deployed on 2026-12-07 (roles `pulse_agent` and `pulse_server`,
 `playbooks/pulse.yml`, also the last entry of `site.yml`). All four nodes report, and all
-19 services read "available". The dashboard answers over WireGuard at
+28 services read "available" (2026-12-07): with PostgreSQL and Redis on both data nodes,
+read as `pulse-monitor` (role `pulse_monitoring`), and the company site's five containers.
+Since the same day node4 deploys the receiver and the dashboard by itself after a signed
+merge into `main` whose CI passed ([deploy after merge](deploy-after-merge.md)); the agents
+stay this manual run. The dashboard answers over WireGuard at
 `http://10.44.0.4:8088`. The public name `pulse.homelab.<domain>` is served by Caddy on
 node1, and since 2026-12-07 the router forwards TCP 443 and 80 to node1, so it is
 **public**. Checked through that forward from inside the home; **not yet from a network
@@ -48,13 +52,21 @@ per node a day and keeps raw samples for 7 days.
 
 ## Deploy
 
-Commit first. The images are built from the commit, not from the working tree.
+Commit first. The images are built from the commit, not from the working tree. Stop the
+deployer's timer around a manual run, so the two never replace the receiver at once:
 
 ~~~bash
 cd ~/Projects/homelab-infrastructure/ansible
+sudo systemctl stop homelab-deploy@pulse.timer
 ~/homelab/.venv/bin/ansible-playbook playbooks/pulse.yml
+sudo systemctl start homelab-deploy@pulse.timer
 # Expect: no failures; a second run reports no changes
 ~~~
+
+The first play (`pulse_monitoring`, on the data nodes) creates the agents' account
+`pulse-monitor` without a restart: a `pg_monitor` login on PostgreSQL's primary and, on
+each Redis, a user that may run `INFO` only. It asserts the login, `INFO`, and that `GET`
+and `CONFIG GET` are refused.
 
 Play 1 runs on every node (group `homelab`):
 - finds the LAN interface and the CPU temperature sensor (hwmon `coretemp`, else

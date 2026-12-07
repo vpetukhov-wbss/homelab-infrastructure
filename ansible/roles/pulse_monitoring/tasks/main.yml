@@ -14,24 +14,32 @@
   check_mode: false
   become: true
 
-- name: Create the monitoring login on the primary (once)
+# Creates the login, or sets its password when the vault's no longer logs in (a rotation).
+- name: Create the monitoring login on the primary, or set its password
   ansible.builtin.shell:
     cmd: |
       set -euo pipefail
       c={{ pulse_monitoring_pg.stdout.split()[0] }}
+      pw=$(cat)
       q() { docker exec -i "$c" psql -U postgres -v ON_ERROR_STOP=1 -At; }
       if [ "$(echo "select count(*) from pg_roles where rolname = '{{ pulse_monitoring_user }}'" | q)" = 1 ]; then
-        echo present; exit 0
+        if PGPASSWORD=$pw docker exec -e PGPASSWORD "$c" psql -h 127.0.0.1 -U {{ pulse_monitoring_user }} \
+             -d postgres -w -At -c 'select 1' > /dev/null 2>&1; then
+          echo present; exit 0
+        fi
+        verb="alter role \"{{ pulse_monitoring_user }}\" password '%s';"; done=password-set
+      else
+        verb="create role \"{{ pulse_monitoring_user }}\" login password '%s' connection limit 3 in role pg_monitor;"; done=created
       fi
       # Never logged: the slow-statement log is off for this session.
       { echo "set log_min_duration_statement = -1;"
-        printf "create role \"%s\" login password '%s' connection limit 3 in role pg_monitor;\n" \
-          '{{ pulse_monitoring_user }}' "$(cat)"; } | q > /dev/null
-      echo created
+        # shellcheck disable=SC2059
+        printf "$verb\n" "$pw"; } | q > /dev/null
+      echo "$done"
     executable: /bin/bash
     stdin: "{{ vault_pulse_monitor_password }}"
   register: pulse_monitoring_pg_role
-  changed_when: "'created' in pulse_monitoring_pg_role.stdout"
+  changed_when: pulse_monitoring_pg_role.stdout in ['created', 'password-set']
   become: true
   no_log: true
   when: pulse_monitoring_pg.stdout.split()[1] == 'f'

@@ -324,9 +324,10 @@ containers are configured without the Docker socket, and no job has run yet.
   public names, is on the Internet. It was checked through that forward from inside the
   home (the router loops its public address back): the public names answered and the
   private ones did not. The check from a network outside the home is not done yet.
-- **Monitoring, the rest.** Pulse has no PostgreSQL, Redis or RabbitMQ probes yet (they
-  need monitoring accounts), no Gitea Actions, app-host nginx or LocalStack readings, and
-  it sends no alerts: those stay with the `alerts` role.
+- **Monitoring, the rest.** Since 2026-12-07 Pulse reads PostgreSQL and Redis on both
+  data nodes (account `pulse-monitor`, statistics and `INFO` only) and the company site's
+  containers. It has no RabbitMQ probe (no queue exists yet), no Gitea Actions, app-host
+  nginx or LocalStack readings, and it sends no alerts: those stay with the `alerts` role.
 
 Order, dependencies and acceptance criteria: [`../roadmap.md`](../roadmap.md).
 
