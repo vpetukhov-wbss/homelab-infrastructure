@@ -158,7 +158,10 @@ flowchart TB
 A standby and a mirror copy a `DROP TABLE` within milliseconds, so only the encrypted
 archives count as backups. The current archive format was restored in full, into throwaway
 containers, on 2026-11-29, and a monthly timer repeats that (`restore-drill.yml`); there is
-no off-site copy (roadmap M8).
+no off-site copy (roadmap M8). The company site's database on node4 has its own nightly
+encrypted copy on node3, kept 14 days as its privacy notice states, and its own step in
+the same drill (since 2026-12-07,
+[runbook](docs/runbooks/backup-restore.md#the-company-sites-database)).
 
 ## When a machine dies
 
@@ -251,7 +254,8 @@ flowcharts: [apps/homelab-pulse/README.md](apps/homelab-pulse/README.md).
 - the company's site (its own deployment kit) on node4 behind the edge (since
   2026-12-07): the site, `www` and the recipients' portal public, the administration on
   the overlay only; checked from inside the home through the router's forward, not yet
-  from outside it; its database is not in the nightly backup yet.
+  from outside it; its database copied to node3 every night, encrypted, with the restore
+  drilled (since 2026-12-07).
 
 **node4** was reinstalled headless on 2026-11-22 and is the controller again. Since
 2026-11-24 it has the firewall, the overlay guard and Fail2Ban, and it is on wg1;

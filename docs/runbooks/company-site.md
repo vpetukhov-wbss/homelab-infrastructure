@@ -5,12 +5,14 @@
 > node1's Caddy carries its names (`edge_company_site: true`). The router forwards TCP 443
 > and 80 to node1 (the owner's step, 2026-12-07), so the apex, `www` and the portal are on
 > the Internet; the administration stays on the private listener. Checked through the
-> forward from inside the home, not yet from a network outside it. Still open:
+> forward from inside the home, not yet from a network outside it. Its database is copied
+> off node4 every night since the same day, and its restore was drilled (step 5). Still open:
 >
 > - the check from outside the home, the kit's `scripts/check.sh` among it (step 6);
-> - the kit's database dump into the homelab's nightly archive and off node4, with one
->   restore tested (go-live step 5);
 > - the kit's own "Before launch" gates (step 6);
+> - the kit's secrets (`settings.env`) into ansible-vault or the recovery bundle: losing
+>   node4's disk loses them, though the database comes back from node3;
+> - an alert when a night's database copy is missing (Pulse does not watch it yet);
 > - the company's legal details that the privacy notice shows: the registered legal form
 >   with the name, and the full address (the owner's to confirm);
 > - the first administration account (none exists yet).
@@ -75,9 +77,18 @@ Every step needs the owner's go-ahead; the switch changes the company's public n
    overlay the administration 302 to its sign-in. The first run answered an empty 200: to an
    https upstream Caddy sends the upstream's address as `Host`, which the kit does not serve,
    so the edge now sets `Host`, and its check refuses an empty 200. A second run changed nothing.
-5. [ ] **Backup:** the kit's daily dump goes into the homelab's nightly archive and off the
-   machine, and one restore is done before the names are announced. Today the kit's
-   `scripts/backup.sh` writes dumps into its `backups/` on node4 only, with no daily timer.
+5. [x] **Backup:** the kit's daily dump goes off the machine, and one restore is done
+   before the names are announced. *Done 2026-12-07* (role `company_backup`,
+   `playbooks/company-backup.yml`; [backup-restore](backup-restore.md#the-company-sites-database)).
+   At 23:20 UTC node4 runs the kit's own `scripts/backup.sh`, encrypts the newest dump with
+   the backup passphrase, checks it decrypts back byte for byte, and pushes it to node3 as
+   `company-drop` (key from `10.44.0.4` only, `rrsync -wo`). node3 moves it at once into
+   `/srv/company-backups` (root only) and prunes after 14 days, the privacy notice's period;
+   that is why it is not in node1's nightly archive, which keeps 30 days. Tested: the key
+   gets no shell, cannot list, read or leave its directory, a badly named file is refused
+   and an old-dated copy pruned. The restore drill's `company` step restored the copy into
+   a throwaway PostgreSQL 18 and matched the live database (schemas 15/15, tables 26/26,
+   migrations 31/31); a wrong passphrase and a cut-off copy each failed it.
 6. [ ] **The kit's own gates** (its `docs/deployment.md`, "Before launch"), then
    `scripts/check.sh` from outside against the real names. The router forwards 443 and 80
    since 2026-12-07; the check from a network outside the home is still to do.

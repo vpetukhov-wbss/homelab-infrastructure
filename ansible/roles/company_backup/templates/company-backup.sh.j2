@@ -1,0 +1,23 @@
+#!/bin/bash
+# Managed by Ansible (homelab), role company_backup. Started by company-backup.timer.
+# The kit dumps its database; the newest dump goes to node3 encrypted, checked first.
+set -euo pipefail
+umask 077
+KIT="{{ company_backup_kit_dir }}"
+PASS_FILE="{{ company_backup_pass_file }}"
+DEST="{{ company_backup_drop_user }}@{{ hostvars[company_backup_target_host].wg_overlay_ip }}"
+SSH="ssh -i {{ company_backup_key }} -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10"
+
+cd "$KIT"
+scripts/backup.sh
+newest="$(find backups -maxdepth 1 -name 'wbss-*.dump' | sort | tail -n 1)"
+[ -n "$newest" ] || { echo "no dump in $KIT/backups" >&2; exit 1; }
+name="company-$(basename "$newest").enc"
+
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass "file:$PASS_FILE" -in "$newest" -out "$work/$name"
+# A copy that does not decrypt to the dump is not a copy.
+openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass "file:$PASS_FILE" -in "$work/$name" | cmp -s - "$newest"
+rsync -t -e "$SSH" "$work/$name" "$DEST:"
+echo "sent $name, $(stat -c %s "$work/$name") bytes"

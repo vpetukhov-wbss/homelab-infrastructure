@@ -1,0 +1,50 @@
+#!/bin/bash
+# Managed by Ansible (homelab), role company_backup. Started by company-backup-intake.path
+# when a copy arrives, and daily by its timer for the pruning.
+# node4 pushes the company database's encrypted dumps into {{ company_backup_drop_root }}/in.
+# Each one moves at once into {{ company_backup_store }}, which that account cannot reach, so
+# root on node4 can neither delete nor overwrite a copy that has arrived.
+set -euo pipefail
+IN="{{ company_backup_drop_root }}/in"
+STORE="{{ company_backup_store }}"
+shopt -s nullglob
+# Names that start with a dot are rsync's own while a copy is on its way: left alone.
+for f in "$IN"/*; do
+  name=${f##*/}
+  if [[ ! "$name" =~ ^company-wbss-[0-9]{8}T[0-9]{6}Z\.dump\.enc$ ]]; then
+    rm -rf "$f"
+    echo "refused $name: not the name of a dump"
+    continue
+  fi
+  if [ -e "$STORE/$name" ] || [ -L "$STORE/$name" ]; then
+    rm -rf "$f"
+    echo "refused $name: the store already holds it"
+    continue
+  fi
+  # A rename on one filesystem. The checks come after it, where the account can no longer
+  # swap the file for a link.
+  tmp="$STORE/.intake-$name"
+  rm -rf "$tmp"
+  mv "$f" "$tmp"
+  if [ -L "$tmp" ] || [ ! -f "$tmp" ] || [ "$(stat -c %h "$tmp")" -ne 1 ]; then
+    rm -rf "$tmp"
+    echo "refused $name: not a regular file with a single link"
+    continue
+  fi
+  chown root:root "$tmp"
+  chmod 0600 "$tmp"
+  mv "$tmp" "$STORE/$name"
+  echo "stored $name"
+done
+
+# The kit's privacy notice keeps a backup {{ company_backup_keep_days }} days. A copy goes by the
+# date in its name, which node4 cannot change once the copy is here.
+cutoff="$(date -u -d "-{{ company_backup_keep_days }} days" +%Y%m%dT%H%M%SZ)"
+for f in "$STORE"/company-wbss-*.dump.enc; do
+  stamp=${f##*/company-wbss-}
+  stamp=${stamp%.dump.enc}
+  if [[ "$stamp" < "$cutoff" ]]; then
+    rm -f "$f"
+    echo "pruned ${f##*/}"
+  fi
+done

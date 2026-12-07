@@ -6,6 +6,7 @@
 |---|---|
 | Primary | node1 `/home/vpetukhov/backups/homelab-YYYYMMDD-HHMMSS.tar.gz.enc` (newest 21; pruned only by a complete run) |
 | Second disk | node3 `/srv/homelab-backups/`, root only (node3 prunes copies older than 30 days, and always keeps the newest 14) |
+| The company site's database | node3 `/srv/company-backups/company-wbss-YYYYMMDDTHHMMSSZ.dump.enc`, root only, 14 days; node4 keeps the kit's own dumps, unencrypted, in `~/wbss/deploy/backups/` (14 days). Not in node1's archive: [below](#the-company-sites-database) |
 
 node1 pushes each copy into the drop box `/srv/homelab-sync/data/backups/`.
 `homelab-backup-intake.path` moves it out at once into `/srv/homelab-backups/`, which node1's
@@ -60,8 +61,9 @@ it with `-pass stdin` rather than putting it on a command line.
 Run every restore into the **current primary/master** — discover them first
 (`redis-failover-and-reboots.md`), never assume node2.
 
-Not in the archive, on purpose: LocalStack (disposable) and HomeLab Pulse's SQLite on
-node4 (telemetry that rebuilds itself; restore means redeploy, [pulse.md](pulse.md#data)).
+Not in the archive, on purpose: LocalStack (disposable), HomeLab Pulse's SQLite on
+node4 (telemetry that rebuilds itself; restore means redeploy, [pulse.md](pulse.md#data)),
+and the company site's database, which has copies of its own ([below](#the-company-sites-database)).
 
 ## MongoDB
 
@@ -81,6 +83,57 @@ rm -f "$C"
 Expect `N document(s) restored successfully. 0 document(s) failed to restore.` Add `--drop`
 to replace existing collections. For the whole instance at the dump's end point, leave out
 `--nsInclude` and add `--oplogReplay`; that variant has not been tried.
+
+## The company site's database
+
+Since 2026-12-07 (role `company_backup`, `playbooks/company-backup.yml`). The site's privacy
+notice keeps a backup 14 days, so these copies live 14 days and stay out of node1's
+archive, which keeps 30 days and more copies.
+
+- **node4, 23:20 UTC** (`company-backup.timer`, `/usr/local/sbin/company-backup`): the kit's
+  own `scripts/backup.sh` (`pg_dump` custom format, checked with `pg_restore --list`, 14
+  days in `~/wbss/deploy/backups/`). The newest dump is encrypted with the backup passphrase
+  (`/etc/homelab-company-backup/passphrase`, root 0600; the same cipher as the archive),
+  decrypted back and compared byte for byte, then pushed to node3.
+- **node3**: node4's key logs in only as `company-drop`, only from `10.44.0.4`, and only as
+  `rrsync -wo` into `/srv/company-drop/in`: it can write there and nothing else.
+  `company-backup-intake.path` moves each arrival at once into `/srv/company-backups` (root,
+  0700), refusing any other name, a name the store holds, links and hard links
+  (`journalctl -u company-backup-intake`). On each arrival and daily at 06:00 UTC it prunes
+  copies older than 14 days by the date in the name. Root on node4 can neither delete nor
+  overwrite a copy that has arrived.
+
+Check: `systemctl status company-backup` on node4; `ls /srv/company-backups` on node3. A
+file left in `/srv/company-drop/in` means the intake is not running. Nothing alerts on a
+missed night yet.
+
+**Restore.** From `ansible/` on node4, the newest copy, still encrypted:
+
+~~~bash
+~/homelab/.venv/bin/ansible node3-data -b -m shell -a 'ls /srv/company-backups | tail -n 1'
+~/homelab/.venv/bin/ansible node3-data -b -m fetch \
+  -a 'src=/srv/company-backups/company-wbss-<stamp>.dump.enc dest=/var/tmp/ flat=true'
+~~~
+
+Then as root on node4 (the passphrase file is there; elsewhere it is
+`vault_backup_passphrase`, fed with `-pass stdin`), in the kit's directory:
+
+~~~bash
+cd /home/vpetukhov/wbss/deploy
+openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass file:/etc/homelab-company-backup/passphrase \
+  -in /var/tmp/company-wbss-<stamp>.dump.enc -out backups/wbss-<stamp>.dump
+chmod 600 backups/wbss-<stamp>.dump && rm /var/tmp/company-wbss-<stamp>.dump.enc
+scripts/restore.sh backups/wbss-<stamp>.dump
+~~~
+
+The kit's `scripts/restore.sh` stops the sites, replaces the database, carries over the
+revocations made since the dump, and leaves the recipients' site stopped until the owner
+has checked what changed since (the kit's `docs/deployment.md`). On a new machine run the
+kit's `scripts/deploy.sh` first. The kit's own secrets (`settings.env`) are **not** in any
+backup yet: if node4's disk is lost the database comes back, but the keys it depends on
+do not ([secrets-management](../security/secrets-management.md)). These steps have not been
+run against the live site: the drill below proves the copy, its decryption and
+`pg_restore`, and `scripts/restore.sh` is the kit's own, rehearsed in its CI (it asks before it replaces anything).
 
 ## Drill (about monthly; an untested backup is a guess)
 
@@ -134,6 +187,16 @@ included (Raft index 160), in 23 s. The backup's Vault part and the drill's step
 tested first on throwaway Vaults: a sealed Vault and a wrong secret ID are reported as a
 missing part, the AppRole token is revoked and no snapshot is left in the container, a
 truncated snapshot fails the step, and a restored snapshot opens only with the original key.
+
+**The company site's database** has its own step (`tasks/company.yml`, tag `company`,
+`restore_drill_company: true`; alone with `--tags company`). It takes the newest copy from
+node3, which must be younger than 26 h, and decrypts it straight into `pg_restore` (never
+written in clear) inside a throwaway `postgres:18.6-alpine3.24` with no network and its
+data in memory (`--no-owner --no-privileges --exit-on-error`). Then it asks the restored
+copy and the live database the same questions: schemas, tables and the EF migrations
+applied. **2026-12-07:** schemas 15/15, tables 26/26, migrations 31/31. A wrong passphrase
+and a cut-off copy each failed it, and no container was left. The database is still almost
+empty, so this proves the path, not a recovery time.
 
 Not covered: MongoDB (not deployed; its dump will fail the drill until it gets a step),
 and rebuilding a machine. A database whose

@@ -1,0 +1,65 @@
+---
+# The company site's database (role company_backup): its copies live on node3 only, and
+# its 14-day limit keeps them out of the nightly archive.
+- name: List the company database copies on node3
+  ansible.builtin.find:
+    paths: "{{ restore_drill_company_store }}"
+    patterns: 'company-wbss-*.dump.enc'
+  delegate_to: "{{ restore_drill_company_host }}"
+  register: restore_drill_company_found
+
+- name: Assert that a recent copy exists
+  ansible.builtin.assert:
+    that:
+      - restore_drill_company_found.files | length > 0
+      - (now(utc=true) - (restore_drill_company_latest | regex_replace('^company-wbss-(\\d{8}T\\d{6}Z)\\.dump\\.enc$', '\\1')
+         | to_datetime('%Y%m%dT%H%M%SZ'))).total_seconds() < restore_drill_max_age_hours * 3600
+    fail_msg: "No company database copy on node3 younger than {{ restore_drill_max_age_hours }} h."
+    quiet: true
+  vars: &restore_drill_company_vars
+    restore_drill_company_latest: >-
+      {{ (restore_drill_company_found.files | map(attribute='path') | map('basename') | sort | last) | default('') }}
+
+- name: Install the company drill
+  ansible.builtin.template:
+    src: company-restore-drill.sh.j2
+    dest: /usr/local/sbin/homelab-company-restore-drill
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Restore the company database
+  vars: *restore_drill_company_vars
+  block:
+    - name: Copy the newest company copy (still encrypted)
+      ansible.builtin.fetch:
+        src: "{{ restore_drill_company_store }}/{{ restore_drill_company_latest }}"
+        dest: "/var/tmp/{{ restore_drill_company_latest }}"
+        flat: true
+      delegate_to: "{{ restore_drill_company_host }}"
+      changed_when: false
+
+    - name: Run the company drill
+      ansible.builtin.command:
+        cmd: "timeout -k 30 600 /usr/local/sbin/homelab-company-restore-drill /var/tmp/{{ restore_drill_company_latest }}"
+        stdin: "{{ vault_backup_passphrase }}"
+      register: restore_drill_company_run
+      changed_when: false
+      failed_when: false
+      no_log: true
+  always:
+    - name: Remove the company copy
+      ansible.builtin.file:
+        path: "/var/tmp/{{ restore_drill_company_latest }}"
+        state: absent
+      changed_when: false
+
+- name: Report the company drill
+  ansible.builtin.debug:
+    msg: "{{ restore_drill_company_run.stdout_lines + restore_drill_company_run.stderr_lines }}"
+
+- name: Assert that the company database was restored
+  ansible.builtin.assert:
+    that: restore_drill_company_run.rc == 0
+    fail_msg: The company drill failed; see the report above.
+    quiet: true

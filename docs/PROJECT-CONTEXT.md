@@ -885,7 +885,8 @@ alert the owner saw dates from before the init. Its "recovered" came at 10:05 on
   kit's proxy sees node1 as `10.44.0.1`; in a throwaway copy of it a visitor's address from
   node1 was passed on and one forged from node3 was ignored. A second edge run changes
   nothing. Public since the router's forward the same day (below); not yet checked from a
-  network outside the home, and its database is not in the nightly backup.
+  network outside the home. Its database is backed up off node4 since the same day
+  (below).
 - **The router forwards TCP 443 and 80 to node1, 2026-12-07.** The owner added the two
   rules in the router's web page, in a browser over WireGuard (the scripted login hung; see
   §7, "Smaller ones"). Through the forward, from inside the home (the router loops its
@@ -898,6 +899,18 @@ alert the owner saw dates from before the init. Its "recovered" came at 10:05 on
   refusing names it already holds. With the sync key, as root on node1, an overwrite and
   a `--delete` changed nothing in the store. A backup run landed its copy there, and the
   restore drill restored from that store in 22 s.
+- **The company site's database off node4, 2026-12-07** (role `company_backup`,
+  [runbook](runbooks/backup-restore.md#the-company-sites-database)). At 23:20 UTC node4
+  runs the kit's own dump, encrypts it with the backup passphrase, checks it decrypts back
+  to the dump byte for byte, and pushes it to node3 as `company-drop`, an account its key
+  reaches only from `10.44.0.4` and only as `rrsync -wo`. node3 moves each copy at once into
+  `/srv/company-backups` (root only) and prunes after 14 days, the privacy notice's period,
+  which is why it stays out of node1's 30-day archive. Tested as root on node4 with that
+  key: no shell, no listing, no reading, no `..`; a badly named file was refused by the
+  intake and an old-dated copy pruned. The restore drill's new `company` step restored the
+  copy into a throwaway PostgreSQL 18 with no network and matched the live database:
+  schemas 15/15, tables 26/26, migrations 31/31; a wrong passphrase and a cut-off copy each
+  failed it. A second role run changes only its deliberate run.
 
 ### Outstanding
 
@@ -910,7 +923,7 @@ alert the owner saw dates from before the init. Its "recovered" came at 10:05 on
 | **100 Mb/s links, BIOS power-on-after-AC-loss** | Physical/BIOS. |
 | **node4 converged (roadmap M3)** | Only the reboot onto kernel -44 is left, which also proves that the firewall comes back. Its SSH (2345, key-only) stays open to any source until M4. |
 | **TLS at the edge** | Certificates and both Caddy listeners since 2026-12-07, and the router forward of TCP 443 and 80 to node1 the same day (the owner's step), checked through it from inside the home. Left: the check from a network outside the home (for example mobile data). |
-| **The company's site** | Live behind the edge since 2026-12-07, public through the router's forward the same day, the administration on the overlay only ([runbook](runbooks/company-site.md)). Left: the kit's check from outside the home; its database dump into the nightly archive and off node4, with a restore tested (today the dumps stay on node4, with no daily timer); the kit's own "Before launch" gates; the owner's confirmation of the legal form and full address; the first administration account. |
+| **The company's site** | Live behind the edge since 2026-12-07, public through the router's forward the same day, the administration on the overlay only ([runbook](runbooks/company-site.md)). Left: the kit's check from outside the home; the kit's own "Before launch" gates; its secrets (`settings.env`) into ansible-vault or the recovery bundle; an alert on its backup's age; the owner's confirmation of the legal form and full address; the first administration account. |
 | **Remote access over WireGuard** | Works for the Windows laptop and the iPhone (2026-12-05, tested from outside the house); the Mac's file is made, not imported ([runbook](runbooks/remote-access.md)). Port 2345 stays open until the owner decides to close it. |
 | **node1 stops on its own** | Five stops without a shutdown since 2026-11-05, the last on 11-30. netconsole records the next one (2026-12-04); memtest86+ and the power supply are the owner's (plan R2.6). |
 | **Backup key offline (`age`), off-site copy** | Design decision on where the key and the off-site copy live. |
@@ -967,6 +980,7 @@ $V/ansible-playbook playbooks/rabbitmq.yml      # node1
 $V/ansible-playbook playbooks/gitea.yml         # node3
 $V/ansible-playbook playbooks/sftp-mirror.yml   # node3 sync account + exports, then node1 mirror
 $V/ansible-playbook playbooks/backup.yml        # after every service: snapshots what they create
+$V/ansible-playbook playbooks/company-backup.yml # node4 → node3: the company site's database (needs the kit on node4)
 $V/ansible-playbook playbooks/controller.yml    # node4: persistent tmux session, monthly drill timer
 $V/ansible-playbook playbooks/pulse.yml         # Pulse agents on all four, then the receiver and dashboard on node4
 ```
