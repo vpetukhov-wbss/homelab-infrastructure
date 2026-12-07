@@ -109,7 +109,7 @@ reachable only over WireGuard.
 
 | Service | Node | Version | Listens on | State lives in | Backed up | Failover / runbook |
 |---|---|---|---|---|---|---|
-| Caddy (edge) | node1 | 2.11.9, local build with the Cloudflare DNS plugin | public: LAN address `:443`, `:80` (redirect only), the router's target; `pulse.homelab.<domain>` → `10.44.0.4:8088`; `<domain>` and `portal.<domain>` → `https://10.44.0.4:443` (the company's Caddy, checked against its own root); `www.<domain>` → 308 to the apex; private: overlay `:443` for `vault.`, `git.`, `rabbitmq.`, `admin.homelab.<domain>` (the last → `https://10.44.0.4:443`), overlay `:80` (`/health`, redirects). Certificates by DNS-01 (since 2026-12-07) | `caddy_data` volume (ACME account and certificates) | config in this repo; certificates are issued again if lost | — |
+| Caddy (edge) | node1 | 2.11.9, local build with the Cloudflare DNS plugin | public: LAN address `:443`, `:80` (redirect only), the router's target; `pulse.homelab.<domain>` → `10.44.0.4:8088`; `<domain>` and `portal.<domain>` → `https://10.44.0.4:443` (the company's Caddy, checked against its own root); `www.<domain>` → 308 to the apex; private: overlay `:443` for `vault.`, `git.`, `rabbitmq.`, `bulgaria.`, `admin.homelab.<domain>` (the last → `https://10.44.0.4:443`; `bulgaria.` → `http://10.44.0.4:8095`), overlay `:80` (`/health`, redirects). Certificates by DNS-01 (since 2026-12-07) | `caddy_data` volume (ACME account and certificates) | config in this repo; certificates are issued again if lost | — |
 | Vault | node1 | 2.2.2 | overlay `:8200` (initialised and set up 2026-12-06; re-seals on restart, the owner unseals it) | Raft data dir | nightly Raft snapshot (`vault.snap`, since 2026-12-06), checked by the monthly drill | [vault-init](../runbooks/vault-init.md) |
 | SFTP | node1 | atmoz/sftp (digest-pinned) | overlay `:2022` | `~/stacks/edge/sftp_data` | nightly tree + live mirror on node3 | promote the mirror (`chown 1001:1001`) |
 | RabbitMQ | node1 | 3.13.7 | overlay `:5672`, `:15672` (UI) | volume | definitions nightly (not messages) | — |
@@ -128,10 +128,11 @@ reachable only over WireGuard.
 | HomeLab Pulse dashboard | node4 | nginx 1.30.8 (digest-pinned) serving the Angular build | overlay `:8088`: `/`, `/api/`, `/hubs/`; 404 for `/internal/*` and `/health/*`. Public through Caddy since 2026-12-07 (checked through the router's forward from inside the home, not yet from outside) | — | — | as above |
 | Pulse agents | all four | this repository's Python code; systemd timers (15 s host, 60 s SMART and Docker) | — (they post to `10.44.0.4:5080` over `wg1`) | outbox `/var/lib/pulse-agent` | — | [pulse](../runbooks/pulse.md) |
 | Company site | node4 | the company's own deployment kit (a private repository, not managed here), since 2026-12-07; it deploys its `main` by itself after a signed release (the [deployer](../runbooks/deploy-after-merge.md), commit `772571a` since 16:02 UTC that day), from the clean checkout `/srv/deploy/company` with its settings in `/var/lib/wbss`: its own Caddy (`TLS_MODE=upstream`, certificates of its own authority), three ASP.NET sites (public site, administration, recipients' portal), PostgreSQL 18 | overlay `:80`, `:443`, the kit's Caddy; the Internet and the devices reach the public names through node1's Caddy, the administration only on the private listener | its PostgreSQL volume; dumps in `/var/lib/wbss/backups` on node4 (14 days) | since 2026-12-07: nightly dump, encrypted, to node3's `/srv/company-backups` (14 days, out of node4's reach; not in node1's archive, on purpose); restore drilled the same day ([backup-restore](../runbooks/backup-restore.md#the-company-sites-database)) | [company-site](../runbooks/company-site.md); the kit's `scripts/rollback.sh` |
+| MongoDB | node4 | 8.0.38 (digest-pinned), a single-node replica set `homelab`, authentication on, WiredTiger cache 1 GB, since 2026-12-07 | overlay and loopback `:27017` | volume | nightly `mongodump` in node1's archive; restored in the drill the same day | no HA; redeploy: `mongodb.yml`, [backup-restore](../runbooks/backup-restore.md#mongodb) |
+| TheBulgariaWeLost | node4 | the owner's community archive from its public repository at a pinned commit, in the project's staging mode, since 2026-12-07: seven containers with its own MongoDB 8, OpenSearch and SFTP store | overlay `:8095` (its Caddy, plain HTTP); `https://bulgaria.homelab.<domain>` via node1, from the overlay and the owner's devices only | its own volumes | nightly copy to node3's `/srv/company-backups` (14 days); restored into a throwaway stack the same day | [bulgaria-archive](../runbooks/bulgaria-archive.md) |
 | Backup job | node1 (+ copy on node3) | — | — | `~/backups` (21 complete), node3 30 days and always the newest 14 | monthly restore drill from node4 | [backup-restore](../runbooks/backup-restore.md) |
 
-Planned on node4 (not deployed): MongoDB 8, Vaultwarden —
-see the [roadmap](../roadmap.md).
+Planned on node4 (not deployed): Vaultwarden — see the [roadmap](../roadmap.md).
 
 ## Data resiliency
 
@@ -230,8 +231,8 @@ data node does not take the backups with it — and **copied to node3's disk** a
 run, so node1's single old HDD never holds the only copy.
 
 The job covers `pg_dump` of every database on the PostgreSQL primary plus its roles
-(`pg_dumpall --globals-only`), a Redis RDB snapshot, RabbitMQ definitions, the SFTP tree and node1's
-WireGuard configuration. node3 snapshots its own SQLite databases and Gitea (`gitea
+(`pg_dumpall --globals-only`), a Redis RDB snapshot, RabbitMQ definitions, a `mongodump` of node4's
+MongoDB with its oplog, the SFTP tree and node1's WireGuard configuration. node3 snapshots its own SQLite databases and Gitea (`gitea
 dump`) at 23:40 and the job pulls them through the rrsync-confined `homelab-sync`
 account. Archives are **AES-256 encrypted at rest**, because none of these disks are
 encrypted and the hardware is second-hand. A part that cannot be read costs only itself:
@@ -247,6 +248,10 @@ write-only drop box. node3 moves it out of reach as it lands (`/srv/company-back
 prunes after 14 days, the period the site's privacy notice states. That is why it is not
 in node1's archive, which keeps 30 days and more copies. Restore and drill:
 [backup-restore](../runbooks/backup-restore.md#the-company-sites-database).
+TheBulgariaWeLost has a job of its own too (role `bulgaria_backup`, since 2026-12-07): at
+23:40 UTC its database, files and journal of deleted accounts go, encrypted, through the
+same drop box, with the same 14 days
+([bulgaria-archive](../runbooks/bulgaria-archive.md#backup)).
 
 Two properties matter more than the schedule:
 
@@ -309,9 +314,12 @@ containers are configured without the Docker socket, and no job has run yet.
   consumers are roadmap M7.
 - **node4.** Reinstalled headless on 2026-11-22 (installer in `installer/`) and the
   controller again, with the firewall, overlay guard and Fail2Ban since 2026-11-24;
-  Docker, smartd and the watchdog since the same day (roadmap M3). LocalStack since 2026-12-06,
-  HomeLab Pulse and the company's site since 2026-12-07; then MongoDB 8 (the only AVX
-  machine) and Vaultwarden (M5). On `wg1` since 2026-11-24.
+  Docker, smartd and the watchdog since the same day (roadmap M3). LocalStack since 2026-12-06;
+  HomeLab Pulse, the company's site, MongoDB 8 (on the only AVX machine) and
+  TheBulgariaWeLost since 2026-12-07; then Vaultwarden (M5). On `wg1` since 2026-11-24.
+- **TheBulgariaWeLost, the rest.** The first administrator account; a restore onto the
+  live stack has not been run; whether it ever becomes public is the owner's open decision
+  ([bulgaria-archive](../runbooks/bulgaria-archive.md)).
 - **The company's site, the rest.** The kit's own launch gates; the owner's legal details;
   the first administration account; its secrets (`settings.env`) into ansible-vault or the
   recovery bundle; an alert on its backup's age ([company-site](../runbooks/company-site.md)).
@@ -337,7 +345,7 @@ These appear in older revisions of this repository and are **not** part of the
 platform. They were removed to fit 3.7 GB of RAM per node, or for lack of a use:
 
 - **MongoDB on the servers** — WiredTiger's memory appetite, the 4.4 series is
-  end-of-life, and none of the three servers has AVX (required by 5.0+). Planned on
+  end-of-life, and none of the three servers has AVX (required by 5.0+). It runs on
   node4 only.
 - **Microsoft SQL Server** — does not fit alongside PostgreSQL and Redis.
 - **Jenkins** — a JVM controller plus agents did not fit beside the data services;

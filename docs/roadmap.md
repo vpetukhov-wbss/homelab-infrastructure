@@ -28,7 +28,7 @@ One owner, four machines:
 | node1 | Caddy, Vault, SFTP, RabbitMQ, Sentinel, backup job | + TLS at the edge |
 | node2 | PostgreSQL primary, Redis, Sentinel | unchanged |
 | node3 | PostgreSQL standby, Redis, Sentinel, app host, Gitea + runner, SFTP mirror, backup copy | unchanged |
-| node4 | reinstalled headless 2026-11-22: controller on Wi-Fi, firewall, Fail2Ban and `wg1` since 2026-11-24; LocalStack since 2026-12-06, HomeLab Pulse and the company's site (behind the edge) since 2026-12-07 | headless server on `wg1` (10.44.0.4): controller + MongoDB 8, Vaultwarden, LocalStack, monitoring |
+| node4 | reinstalled headless 2026-11-22: controller on Wi-Fi, firewall, Fail2Ban and `wg1` since 2026-11-24; LocalStack since 2026-12-06; HomeLab Pulse, the company's site (behind the edge), MongoDB 8 and TheBulgariaWeLost (private) since 2026-12-07 | headless server on `wg1` (10.44.0.4): controller + MongoDB 8, Vaultwarden, LocalStack, monitoring |
 
 Every node is also a WireGuard endpoint for the owner's devices (M4).
 
@@ -36,17 +36,19 @@ Every node is also a WireGuard endpoint for the owner's devices (M4).
 requires. It also has the only SSD and the most RAM (7.3 GB). CI stays on node3 so that
 the password manager never shares a host with CI jobs.
 
-**Planning estimate for node4's RAM, to be measured:**
+**Planning budget for node4's RAM.** Measured on 2026-12-07 with everything below but
+Vaultwarden running: 2.8 GB of 7.3 available.
 
 | Service | RAM |
 |---|---|
-| MongoDB (WiredTiger cache capped at 1 GB) | ~1.5 GB |
+| MongoDB (WiredTiger cache capped at 1 GB, container at 1.5 GB; ~140 MB idle on 2026-12-07) | ~1.5 GB |
+| TheBulgariaWeLost (seven containers, ~1.5 GB idle on 2026-12-07, two thirds of it OpenSearch; ceilings add up to 5 GB) | ~1.5 GB |
 | LocalStack (capped at 1.5 GB; 96 MB idle on 2026-12-06) | ~1 GB |
 | HomeLab Pulse receiver and dashboard (budget, capped at 384 + 64 MB; idle on 2026-12-07 with four agents: receiver ~93 MB, nginx ~3 MB) | ~0.7 GB |
 | Vaultwarden | ~0.1 GB |
 | The company's site (its own kit, five containers; ~330 MB measured as the development server) | ~0.35 GB |
 | OS, Docker, Claude Code, Ansible | ~1.5 GB |
-| **Headroom** | **~2.2 GB** |
+| **Headroom** | **~0.7 GB** |
 
 ## Order agreed with the owner (2026-12-06)
 
@@ -113,6 +115,11 @@ only ([runbook](runbooks/pulse.md)); all four nodes and 19 services report. Cadd
 forward from inside the home (200, and 308 to HTTPS on 80), so it is public since
 2026-12-07. Left: the check from mobile data. The alerts in its "done when" reach the phone
 from the `alerts` role; Pulse sends none yet.
+Stage 8, 2026-12-07: MongoDB 8 on node4 (M5), in the nightly backup and restored in the
+drill. The same day, at the owner's request, their community archive TheBulgariaWeLost
+went up on node4 in the project's staging mode, private behind the edge
+([runbook](runbooks/bulgaria-archive.md)); it is copied to node3 every night and its copy
+was restored into a throwaway stack. It has no account yet.
 The connection sheet: [connect.md](connect.md).
 
 ## Done
@@ -291,13 +298,19 @@ Each service goes through `/service-onboard`, which produces:
 - a backup and a restore runbook;
 - a row in the service catalog.
 
-- [ ] **MongoDB 8**: a single-node replica set, so transactions and change streams work.
-  The role and the backup step are written and were tried on node4 with MongoDB 7.0 and
-  throwaway passwords (2026-11-24): idempotent, authentication enforced, a dump, drop and
-  restore returned 500 of 500 documents. Unblocked: node4 runs kernel -44 (upstream 7.0.14) since 2026-12-07.
-  No HA is claimed. WiredTiger cache capped; `mongodump` in the nightly backup. Order: the
-  reboot, both passwords into the vault, `mongodb.yml`, `backup.yml`, then a drill step.
-  With the backup password but no MongoDB, every nightly backup fails.
+- [x] **MongoDB 8**: a single-node replica set (`homelab`), so transactions and change
+  streams work. Deployed on 2026-12-07 on kernel -44: 8.0.38, loopback and overlay
+  `:27017`, authentication enforced, WiredTiger cache capped at 1 GB, no HA claimed.
+  `mongodump` is in node1's nightly archive, and the restore drill's `mongodb` step
+  restored it into a throwaway server the same day (users and their passwords intact).
+  It answers from the devices' range and nothing along the LAN route. With the backup
+  password in the vault but no MongoDB, every nightly backup would fail.
+- [x] **TheBulgariaWeLost** (the owner's ask, 2026-12-07): their community archive, from
+  its public repository at a pinned commit, in the project's own staging mode, with its
+  own MongoDB, search and file storage. Private: `bulgaria.<homelab_names>` over
+  WireGuard only ([runbook](runbooks/bulgaria-archive.md)). The project's staging check
+  passed through the edge; a nightly copy goes to node3 and was restored into a throwaway
+  stack. Left: the first administrator, which is the owner's step.
 - [x] **LocalStack**: decided 2026-12-06: the last community image, pinned by digest and
   frozen (no auth token, no updates). Its state is disposable and not backed up. Deployed
   the same day: 4.14.0 (2026-02-26; `community-archive` is a later dev build), overlay
@@ -335,7 +348,8 @@ Each service goes through `/service-onboard`, which produces:
   WireGuard-only). Signups off, admin token in ansible-vault. Its SQLite database and
   attachments go into the backup.
 
-`pulse.yml` joined `site.yml` on 2026-12-07; `mongodb.yml` joins it when deployed.
+`pulse.yml`, `mongodb.yml`, `bulgaria.yml` and `bulgaria-backup.yml` joined `site.yml` on
+2026-12-07.
 
 **Done when** each service has passed its restore drill, not only its health check.
 
@@ -543,6 +557,7 @@ The audit added more, with recommendations, in
 | ~~LocalStack~~ | decided 2026-12-06: the last community image, pinned and frozen | — |
 | Off-site backups | where they go (a cloud bucket or a second location) and who holds the key. On 2026-12-06 the owner answered: onto a USB stick in every machine. Those stay in the house, so this stays open | M8 |
 | ~~Who sees the Pulse dashboard~~ | decided 2026-12-06: public behind Caddy with TLS (its anonymous read endpoints are written for it), so after M6 | — |
+| TheBulgariaWeLost in public | today private over WireGuard, in staging mode. Going public needs a public name, the project's own launch gates and the owner's word; node4's RAM budget would be revisited with it | nothing today |
 
 ## Not doing
 

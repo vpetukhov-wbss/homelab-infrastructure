@@ -7,6 +7,7 @@
 | Primary | node1 `/home/vpetukhov/backups/homelab-YYYYMMDD-HHMMSS.tar.gz.enc` (newest 21; pruned only by a complete run) |
 | Second disk | node3 `/srv/homelab-backups/`, root only (node3 prunes copies older than 30 days, and always keeps the newest 14) |
 | The company site's database | node3 `/srv/company-backups/company-wbss-YYYYMMDDTHHMMSSZ.dump.enc`, root only, 14 days; node4 keeps the kit's own dumps, unencrypted, in `/var/lib/wbss/backups/` (14 days; linked from the kit's `deploy/backups`). Not in node1's archive: [below](#the-company-sites-database) |
+| TheBulgariaWeLost (database, files, journal of deleted accounts) | node3 `/srv/company-backups/archive-bulgaria-YYYYMMDDTHHMMSSZ.tar.enc`, root only, 14 days. Backup, drill and restore: [bulgaria-archive](bulgaria-archive.md#backup) |
 
 node1 pushes each copy into the drop box `/srv/homelab-sync/data/backups/`.
 `homelab-backup-intake.path` moves it out at once into `/srv/homelab-backups/`, which node1's
@@ -53,7 +54,7 @@ it with `-pass stdin` rather than putting it on a command line.
 | `rabbitmq-definitions.json` | Copy it into the container, then `rabbitmqctl import_definitions <file>` (topology only, not messages). From a file: on standard input it waits forever |
 | `node3-exports/sqlite/*` | Stop the app, copy into `~/stacks/apphost/sqlite/` on node3 |
 | `node3-exports/gitea-dump.zip` | Gitea's own dump: repositories, database, `app.ini` (holds the Actions secret key). Into an empty `/data`: the zip's `data/` becomes `/data/gitea`, `app.ini` goes to `/data/gitea/conf/`, `repos/` to `/data/git/repositories/`; delete the copied `gitea.db` and load `gitea-db.sql` into a new one; `chown -R 1000:1000`. The drill does exactly this |
-| `mongodb.archive.gz` | Once MongoDB is deployed; see [below](#mongodb) |
+| `mongodb.archive.gz` | The whole of node4's MongoDB with its oplog (since 2026-12-07); see [below](#mongodb) |
 | `sftp-tree.tar` | Into node1's `~/stacks/edge/sftp_data/` (owner 1001:1001) |
 | `etc-wireguard.tar` | node1's `/etc/wireguard` (private keys) — only when rebuilding node1 |
 | `vault.snap` | Vault's Raft snapshot (since 2026-12-06), taken by the AppRole `backup` from inside the Vault container. Still sealed by Vault's barrier: it opens only with the owner's paper unseal key. Restore: [vault-init.md](vault-init.md#restore-from-a-snapshot). No snapshot while Vault is sealed, so after a restart of node1 the night's run is incomplete until the owner unseals |
@@ -63,12 +64,13 @@ Run every restore into the **current primary/master** — discover them first
 
 Not in the archive, on purpose: LocalStack (disposable), HomeLab Pulse's SQLite on
 node4 (telemetry that rebuilds itself; restore means redeploy, [pulse.md](pulse.md#data)),
-and the company site's database, which has copies of its own ([below](#the-company-sites-database)).
+and two with copies of their own: the company site's database ([below](#the-company-sites-database))
+and TheBulgariaWeLost, which runs its own MongoDB ([bulgaria-archive](bulgaria-archive.md#backup)).
 
 ## MongoDB
 
-Not deployed yet; this was tried with MongoDB 7.0 on node4 (2026-11-24). Run as root on
-node4, from the directory that holds the decrypted archive. The password goes in a file,
+Deployed on 2026-12-07 (role `mongodb`, 8.0.38). Run as root on node4, from the directory
+that holds the decrypted archive. The password goes in a file,
 never on the command line, and `--entrypoint` matters: the image's own drops to uid 999.
 
 ~~~bash
@@ -81,8 +83,9 @@ rm -f "$C"
 ~~~
 
 Expect `N document(s) restored successfully. 0 document(s) failed to restore.` Add `--drop`
-to replace existing collections. For the whole instance at the dump's end point, leave out
-`--nsInclude` and add `--oplogReplay`; that variant has not been tried.
+to replace existing collections. This one-database form was tried with MongoDB 7.0
+(2026-11-24). For the whole instance at the dump's end point, leave out `--nsInclude` and
+add `--oplogReplay`, into a server without users yet; the drill restores that way.
 
 ## The company site's database
 
@@ -158,6 +161,7 @@ and `RESULT: everything restored`; any other result fails the play.
 | `sqlite` | `integrity_check` of every database |
 | `gitea` | starts from the SQL dump and is healthy; users and repositories as in the dump; `git fsck` of every repository |
 | `sftp` | unpacks, owned by 1001:1001 |
+| `mongodb` | restores with its oplog into a throwaway server with no failed document; the root and backup users come back, the vault's root password works and a wrong one does not |
 | `wireguard` | the archived private key belongs to the peer node1 uses now |
 | `vault` | Vault's own check of the snapshot (`raft snapshot inspect`: checksums, Raft index), offline. Opening it needs the paper key, so the full restore is a separate drill with the owner ([vault-init.md](vault-init.md#restore-drill-with-the-paper-key)) |
 
@@ -198,6 +202,10 @@ applied. **2026-12-07:** schemas 15/15, tables 26/26, migrations 31/31. A wrong 
 and a cut-off copy each failed it, and no container was left. The database is still almost
 empty, so this proves the path, not a recovery time.
 
-Not covered: MongoDB (not deployed; its dump will fail the drill until it gets a step),
-and rebuilding a machine. A database whose
+**2026-12-07**, the first with MongoDB: every step `ok`, `mongodb` included, both users with
+their passwords. The server was still empty, so this proves the path, not a recovery time.
+**TheBulgariaWeLost** has its own step too (tag `bulgaria`,
+[bulgaria-archive](bulgaria-archive.md#restore-drill)).
+
+Not covered: rebuilding a machine. A database whose
 name has other characters than letters, digits, `_` and `-` fails the backup.

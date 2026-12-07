@@ -19,7 +19,7 @@ What each machine listens on, and from where it can be reached.
 | node1-gateway | 2222 SSH (LAN subnet only); 443 + 80 Caddy's public listener on the LAN address only (router: TCP 443 and 80 since 2026-12-07, so from the Internet too; public names, today `pulse.homelab.<domain>` and the company's `<domain>`, `portal.<domain>` and `www.<domain>`, the last only a redirect; 80 only redirects them); 51821/udp WireGuard (router: 51821) | 443 + 80 Caddy's private listener (the private names, the company's `admin.homelab.<domain>` among them), 2022 SFTP, 8200 Vault, 26379 Sentinel, 5672 + 15672 RabbitMQ | — |
 | node2-data-replica | 22 SSH (LAN subnet only); 51821/udp WireGuard (router: 51822) | 5432 PostgreSQL, 6379 Redis, 26379 Sentinel | — |
 | node3-data | 22 SSH (LAN subnet only); 51821/udp WireGuard (router: 51823); 6666 + 6667/udp netconsole, each from one sender's address (node1, node2) | 5432 PostgreSQL, 6379 Redis, 26379 Sentinel, 8080 nginx, 3000 + 2223 Gitea | — |
-| node4 (laptop) | 2345 SSH from any source, including the router forward (the tracked exception), 51821/udp WireGuard (router: 51824) | 4566 LocalStack (since 2026-12-06; no authentication: WireGuard is its only gate; rootless Docker, so ufw applies); 5080 Pulse receiver (ingest needs a per-node token; the API and `/health/*` are open) and 8088 Pulse dashboard (since 2026-12-07; Docker-published, so the guard keeps them off the LAN); 443 + 80 the company site's own Caddy (since 2026-12-07; Docker-published, so the guard keeps them off the LAN; the public names reach it through node1's Caddy) | — |
+| node4 (laptop) | 2345 SSH from any source, including the router forward (the tracked exception), 51821/udp WireGuard (router: 51824) | 4566 LocalStack (since 2026-12-06; no authentication: WireGuard is its only gate; rootless Docker, so ufw applies); 5080 Pulse receiver (ingest needs a per-node token; the API and `/health/*` are open) and 8088 Pulse dashboard (since 2026-12-07; Docker-published, so the guard keeps them off the LAN); 443 + 80 the company site's own Caddy (since 2026-12-07; Docker-published, so the guard keeps them off the LAN; the public names reach it through node1's Caddy); 8095 TheBulgariaWeLost's Caddy (since 2026-12-07; plain HTTP inside WireGuard, Docker-published, so the guard keeps it off the LAN); 27017 MongoDB (since 2026-12-07; password; on the host network, so ufw applies too) | 27017 MongoDB, also on the overlay |
 
 node4 was reinstalled on 2026-11-22. Since 2026-11-24 it has `ufw` (default deny),
 Fail2Ban, the overlay guard with its unreachable route, and the same sshd hardening as
@@ -114,9 +114,19 @@ LAN address 80 and 443 do not answer, and from node3 along a LAN route to `10.44
 did. The kit's
 database has no copy off node4 yet (Known gaps), and no administration account exists.
 
+**MongoDB and TheBulgariaWeLost on node4** (2026-12-07). MongoDB requires a password and
+binds loopback and `10.44.0.4` on the host network; ufw admits the owner's devices to
+27017, as the servers already were. The archive ([runbook](../runbooks/bulgaria-archive.md))
+publishes only its own Caddy, on `10.44.0.4:8095`; its database (no password), search and
+file store are on internal Docker networks. `bulgaria.homelab.<domain>` exists on node1's
+private listener only, under the wildcard. Tested the same day: from node3 along a LAN route
+to `10.44.0.4`, 27017 and 8095 got no answer, and over `wg1` both answered;
+`scripts/probe-as-device.sh` passed 21 of 21 from the devices' range, these two among them;
+node1's public listener does not serve the name.
+
 **The owner's devices** (the Windows laptop and the iPhone since 2026-12-05; the Mac's key is
 in, its tunnel not yet) come in on `wg1` from their own range,
-`10.44.1.0/24`. On the hosts, ufw lets them reach SSH, and on node4 LocalStack, and nothing else. The
+`10.44.1.0/24`. On the hosts, ufw lets them reach SSH, and on node4 LocalStack and MongoDB, and nothing else. The
 Docker-published overlay ports bypass ufw, so a device reaches them as a server would,
 and only each service's login stops it. Since 2026-12-06 that includes PostgreSQL, whose
 `pg_hba` admits `10.44.1.0/24` too (below). A lost device must be removed at once
@@ -383,9 +393,11 @@ restrict,from="10.44.0.4",command="/usr/bin/rrsync -wo /srv/company-drop/in" ssh
 `authorized_keys` is root's and outside the rrsync root. node4 trusts node3's host key as
 Ansible read it from node3's own file, not as scanned over the network.
 `company-backup-intake.path` moves each arrival at once into `/srv/company-backups` (root,
-0700, the same filesystem), refusing any name but `company-wbss-<UTC stamp>.dump.enc`, a
-name the store already holds, links and hard links; it prunes after 14 days by the date in
-the name. Tested along the attacker's path, as root on node4 with that key:
+0700, the same filesystem), refusing any name but `company-wbss-<UTC stamp>.dump.enc` and
+TheBulgariaWeLost's `archive-bulgaria-<UTC stamp>.tar.enc`, a name the store already holds,
+links and hard links; it prunes both after 14 days by the date in the name. TheBulgariaWeLost
+uses the same drop box and key (since 2026-12-07; wrong names and an old date were re-tested
+against the changed intake). Tested along the attacker's path, as root on node4 with that key:
 
 - a shell command is refused (`SSH_ORIGINAL_COMMAND does not run rsync`);
 - listing and reading are refused (`reading from write-only server is not allowed`);
@@ -405,6 +417,7 @@ already holds every ansible-vault secret, so this adds no new holder.
 | **Cloudflare token on node1** | Since 2026-12-07 Caddy (DNS-01) and `homelab-ddns` hold a token that can edit every record of the company's zone. Whoever owns node1 can repoint the mail (MX) or any name, or get certificates for the zone. Cloudflare cannot scope a token to some records only | Move `_acme-challenge` for `homelab.` to a zone of its own (CNAME delegation) and give node1 a token for that zone only; the DDNS records would then need the same. Until then: node1 is already the security boundary, and the token is in the leak runbook |
 | **Public ingress not yet checked from outside** | Changed 2026-12-07: the router forwards TCP 443 and 80 to node1, so the public names (the Pulse dashboard with HSTS, and the company's apex, `www` and portal with the kit's own headers) are on the Internet. Through that forward, from inside the home, they answered and the private names did not; the attacker's own path, from a network outside the home, has not been tested yet | The check from outside without WireGuard (for example mobile data): public names HTTPS-only, private names and every administrative port no answer (roadmap M6) |
 | **The company site's secrets have no backup** | Changed 2026-12-07: the site's database is copied to node3 every night and its restore was drilled ([above](#company-site-database-backup)), but the kit's `settings.env` (its database passwords, the keys for the administration's recovery codes and the portal's verification, the Zoho app password) is on node4's disk only. Losing that disk brings the data back without the keys it depends on. Nothing alerts on a missed night either | The kit's secrets into ansible-vault or the recovery bundle; a Pulse check on the newest copy's age ([runbook](../runbooks/company-site.md)) |
+| **TheBulgariaWeLost holds the company's mail password** | It sends through the company's Zoho account (the owner's choice, 2026-12-07), so a flaw in the younger application could send mail as the company | An app password of its own in Zoho, so that it can be revoked without touching the site |
 | **Backup key next to the archives** | Whoever takes node1's disk can decrypt its archives | Encrypt to an `age` public key; keep the identity offline |
 | **No off-site backup** | Both copies are in the same building | Weekly copy off site |
 | **No disk is encrypted** | Whoever takes node4's disk gets the vault password file and three SSH keys without a passphrase | Owner's decision: disk encryption at a reinstall, a typed vault password, or accept it |

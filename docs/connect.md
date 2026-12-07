@@ -30,7 +30,8 @@ cd ~/Projects/homelab-infrastructure/ansible
 ~/homelab/.venv/bin/ansible-vault view ../inventory/group_vars/homelab/db_secrets.yml | grep ИМЕ
 ~~~
 
-`ИМЕ` е името от колоната „Парола“ по-долу, например `vault_pg_password`.
+`ИМЕ` е името от колоната „Парола“ по-долу, например `vault_pg_password`. Паролата на
+MongoDB е в друг файл: в командата горе напиши `mongodb.yml` вместо `db_secrets.yml`.
 
 ## Работят сега
 
@@ -45,6 +46,8 @@ cd ~/Projects/homelab-infrastructure/ansible
 | Vault | `https://vault.homelab.<домейна>/ui` (или `https://10.44.0.1:8200/ui`), метод „Username“ | `vpetukhov` | твоята, от инициализацията на 2026-12-06 (не е записана на node4) |
 | Gitea | `https://git.homelab.<домейна>`, SSH `10.44.0.3:2223` | още няма акаунт (етап 10) | — |
 | Хостинг за приложения | `http://10.44.0.3:8080` | — | — |
+| MongoDB 8 | `10.44.0.4:27017`, replica set `homelab` | `root` | `vault_mongodb_root_password` (файл `mongodb.yml`) |
+| TheBulgariaWeLost (твоят архив) | `https://bulgaria.homelab.<домейна>`, само през WireGuard | още няма акаунт: точка 13 в [owner-checklist.md](owner-checklist.md) | избираш я сам |
 | LocalStack (AWS за разработка) | `http://10.44.0.4:4566` | ключове `test` / `test` (приема всякакви) | — |
 | Pulse (табло за наблюдение) | `http://10.44.0.4:8088`; публично `https://pulse.homelab.<домейна>` (от 2026-12-07) | — (само за четене) | — |
 | Сайтът на фирмата | публично `https://<домейна>` и порталът за получатели `https://portal.<домейна>` (от 2026-12-07); `https://www.<домейна>` пренасочва към `https://<домейна>` | — | — |
@@ -59,6 +62,14 @@ cd ~/Projects/homelab-infrastructure/ansible
 **Vault:** по име браузърът не предупреждава. По IP адреса предупреждава веднъж, защото
 там сертификатът е самоподписан: Advanced, после Continue. Ако си забравил паролата,
 Claude я сменя с ключа от хартията.
+
+**MongoDB:** една машина, без резервна. Копира се всяка нощ с останалите бази. В Pulse
+се вижда дали работи и колко памет взима.
+
+**TheBulgariaWeLost:** пусната на 2026-12-07 на node4, в тестовия (staging) режим на самия
+проект, и засега е само за теб. Има своя собствена MongoDB, различна от горната. Писмата
+ѝ тръгват от пощата на фирмата (Zoho). Копие отива на node3 всяка нощ
+([runbook](runbooks/bulgaria-archive.md)).
 
 **LocalStack:** версия 4.14.0, последната безплатна, замразена. Регион по избор, например
 `eu-central-1`. За S3 включи path-style (`forcePathStyle` / `s3ForcePathStyle`), защото
@@ -90,16 +101,14 @@ Claude я сменя с ключа от хартията.
 | Услуга | Етап | Адрес | Вход |
 |---|---|---|---|
 | Vaultwarden | 7 | `https://vaultwarden.homelab.<домейна>`, само през WireGuard | правиш си акаунт |
-| MongoDB | 8 | `10.44.0.4:27017` | нова парола в ansible-vault |
 | Gitea, твоят акаунт | 10 | както горе | правиш си акаунт |
-
-MongoDB още не е пусната. Ядрото на node4 вече е новото (рестарт на 7.12.2026), остават паролите и самото пускане (етап 8).
 
 ## Примери
 
 ~~~text
 PostgreSQL:  postgresql://postgres:ПАРОЛА@10.44.0.2:5432/homelab
 RabbitMQ:    amqp://homelab:ПАРОЛА@10.44.0.1:5672/%2Fhomelab
+MongoDB:     mongodb://root:ПАРОЛА@10.44.0.4:27017/?authSource=admin&replicaSet=homelab
 Redis:       Sentinel 10.44.0.1:26379,10.44.0.2:26379,10.44.0.3:26379, master homelab-redis
 SFTP:        sftp -P 2022 homelab@10.44.0.1
 ~~~
@@ -108,6 +117,6 @@ SFTP:        sftp -P 2022 homelab@10.44.0.1
 
 Не е нужно ти да пускаш нищо. Claude проверява всяка услуга по нейния протокол от адрес
 в диапазона на твоите устройства (`scripts/probe-as-device.sh`), по същия WireGuard път
-като лаптопа ти, а имената и с проверка на сертификата. Последно: **2026-12-07, 19 от 19**.
+като лаптопа ти, а имената и с проверка на сертификата. Последно: **2026-12-07, 21 от 21**, с MongoDB и архива.
 Pulse и сайтът на фирмата още не са в тази проба. LocalStack има и проба за S3 и SQS:
 `scripts/localstack-smoke.py` (S3, SQS, Lambda и EventBridge).
