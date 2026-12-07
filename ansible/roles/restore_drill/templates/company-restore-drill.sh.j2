@@ -1,0 +1,41 @@
+#!/bin/bash
+# Managed by Ansible (homelab), role restore_drill. The company site's newest encrypted dump
+# into a throwaway PostgreSQL with no network and its data in memory. The passphrase comes
+# on stdin; the dump is decrypted straight into pg_restore and never written in clear.
+# Prints only counts.
+set -euo pipefail
+enc="$1"
+IFS= read -r pass
+name="company-restore-drill-$$"
+trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
+
+docker run -d --name "$name" --network none --tmpfs /var/lib/postgresql:rw,size=512m \
+  -e POSTGRES_PASSWORD=drill -e POSTGRES_DB=wbss {{ restore_drill_company_image }} >/dev/null
+# The image's first start runs a temporary server on the socket only; TCP answers once
+# the real one is up.
+ready=0
+for _ in $(seq 1 90); do
+  if docker exec "$name" pg_isready -h 127.0.0.1 -U postgres -d wbss -q 2>/dev/null; then ready=1; break; fi
+  sleep 1
+done
+[ "$ready" = 1 ] || { echo "FAILED: the throwaway PostgreSQL did not start"; exit 1; }
+start=$(date +%s)
+# The kit's own roles are not here, so ownership and grants are left out: the tables and
+# their rows are what is checked.
+openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass fd:3 -in "$enc" 3< <(printf '%s\n' "$pass") \
+  | docker exec -i "$name" pg_restore -U postgres -d wbss --no-owner --no-privileges --exit-on-error
+echo "restored in $(( $(date +%s) - start ))s"
+
+q() { docker exec "$1" psql -U postgres -d wbss -Atc "$2"; }
+# The same question to the restored copy and to the live database; both must agree.
+same() { # label, query
+  local restored live
+  restored=$(q "$name" "$2")
+  live=$(q {{ restore_drill_company_live }} "$2")
+  echo "$1: restored $restored, live $live"
+  [ "$restored" -gt 0 ] && [ "$restored" = "$live" ] || { echo "FAILED: $1 differ"; exit 1; }
+}
+same schemas "select count(*) from information_schema.schemata where schema_name not like 'pg\_%' and schema_name <> 'information_schema'"
+same tables "select count(*) from information_schema.tables where table_type = 'BASE TABLE' and table_schema not in ('pg_catalog', 'information_schema')"
+same migrations 'select count(*) from public."__EFMigrationsHistory"'
+echo "company database: restored and matches the live schema"

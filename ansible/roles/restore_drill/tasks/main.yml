@@ -106,3 +106,8 @@
     that: restore_drill_run.rc == 0
     fail_msg: The drill failed; see the report above.
     quiet: true
+
+- name: The company site's database
+  ansible.builtin.import_tasks: company.yml
+  when: restore_drill_company | bool
+  tags: [company]

@@ -97,9 +97,12 @@ The company's site joined the edge the same day ([runbook](runbooks/company-site
 `homelab-ddns` now keeps the apex too. Checked on node1's LAN listener (the apex's page,
 `www` 308, `portal`'s page, the administration no answer, and its sign-in over the overlay),
 and then through the router's forward from inside the home with the same result, so it is
-public since 2026-12-07. Open: the check from outside; the kit's database dump into the
-nightly archive and off node4, with a restore tested; the kit's own launch gates; the
-owner's legal details; the first administration account.
+public since 2026-12-07. Its database is backed up off node4 since the same day: nightly,
+encrypted, into a store on node3 that node4 cannot touch, 14 days, and restored in the
+drill with the live schema matched ([runbook](runbooks/backup-restore.md#the-company-sites-database)).
+Open: the check from outside; the kit's own launch gates; the owner's legal details; the
+first administration account; the kit's secrets into ansible-vault or the recovery
+bundle; an alert on the backup's age.
 Stage 6, 2026-12-07: agents on all four, the receiver and dashboard on node4 on the overlay
 only ([runbook](runbooks/pulse.md)); all four nodes and 19 services report. Caddy serves
 `pulse.homelab.<domain>`, checked on node1's LAN listener and then through the router's
@@ -358,8 +361,10 @@ Each service goes through `/service-onboard`, which produces:
   listeners: public on the LAN address (public names, HSTS, 80 only redirects), private
   on the overlay address. Gitea at `https://git.homelab.<domain>`; `/git/` redirects.
 - [x] The company's site behind the edge (2026-12-07, [runbook](runbooks/company-site.md)):
-  the apex, `portal` and `www` public, the administration private. Its backup, the kit's
-  launch gates and the first administration account are still open.
+  the apex, `portal` and `www` public, the administration private. Its database backup
+  off node4, with the restore drilled, since the same day (role `company_backup`). The
+  kit's launch gates, its secrets in a backup, and the first administration account are
+  still open.
 - [x] Router: TCP 443 and 80 to node1 (2026-12-07, the owner's step). A scripted login
   to the router's web page hung twice that day, so the owner, away from home, added the two
   rules in a browser over WireGuard, through a temporary relay of the page on node4's

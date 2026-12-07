@@ -1,0 +1,8 @@
+---
+# The company site's database, copied off node4 every night (roles/company_backup).
+# Needs the kit deployed on node4 and node3 reachable over the overlay.
+- name: Company site database backup
+  hosts: controller
+  gather_facts: false
+  roles:
+    - company_backup

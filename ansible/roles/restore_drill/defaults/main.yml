@@ -12,3 +12,11 @@ restore_drill_sftp_uid: "1001"
 restore_drill_wg_peer: "{{ hostvars['node1-gateway'].wg_overlay_ip }}"
 # The Vault step runs once the backup takes snapshots (backup_vault_enabled).
 restore_drill_vault: "{{ vault_backup_secret_id is defined }}"
+
+# The company site's database: its own copies on node3 (role company_backup), restored
+# into a throwaway PostgreSQL of the kit's version, with no network and no disk.
+restore_drill_company: true
+restore_drill_company_store: /srv/company-backups      # company_backup_store
+restore_drill_company_host: node3-data
+restore_drill_company_image: postgres:18.6-alpine3.24  # the kit's compose.yaml
+restore_drill_company_live: wbss-production-postgres-1

@@ -308,7 +308,8 @@ before the archive is given its name, and **copied to node3's disk** after every
 Credentials reach the tools through environment variables, never argv. Since 2026-11-29
 every PostgreSQL database is dumped, a missing part fails the run, and an incomplete run
 prunes nothing. A monthly timer on node4 restores the newest archive (see
-[the runbook](../runbooks/backup-restore.md)).
+[the runbook](../runbooks/backup-restore.md)). The company site's database has copies of
+its own on node3 since 2026-12-07, kept 14 days ([below](#company-site-database-backup)).
 
 ### Sync key (SFTP mirror and backup)
 
@@ -341,6 +342,33 @@ single link. Tested along the attacker's path, as root on node1 with the sync ke
 The same key can still tamper with `sftp-mirror/` and `exports/` (node3's SQLite and
 Gitea snapshots, pulled into the next archive).
 
+### Company site database backup
+
+Since 2026-12-07 (role `company_backup`). node4 pushes the site's encrypted dump to node3
+with a key of its own, `/root/.ssh/company-drop`. On node3 that key is accepted only for
+the system account `company-drop` (no password, no `docker`, no `sudo`), only from
+`10.44.0.4`, and only as a write-only rrsync into the drop box:
+
+~~~
+restrict,from="10.44.0.4",command="/usr/bin/rrsync -wo /srv/company-drop/in" ssh-ed25519 …
+~~~
+
+`authorized_keys` is root's and outside the rrsync root. node4 trusts node3's host key as
+Ansible read it from node3's own file, not as scanned over the network.
+`company-backup-intake.path` moves each arrival at once into `/srv/company-backups` (root,
+0700, the same filesystem), refusing any name but `company-wbss-<UTC stamp>.dump.enc`, a
+name the store already holds, links and hard links; it prunes after 14 days by the date in
+the name. Tested along the attacker's path, as root on node4 with that key:
+
+- a shell command is refused (`SSH_ORIGINAL_COMMAND does not run rsync`);
+- listing and reading are refused (`reading from write-only server is not allowed`);
+- `../.ssh/authorized_keys` is refused by rrsync, and the file is unchanged;
+- a file pushed under another name was refused by the intake.
+
+The copies are encrypted with the homelab backup passphrase, now also in
+`/etc/homelab-company-backup/passphrase` on node4 (root, 0600). node4 is the controller and
+already holds every ansible-vault secret, so this adds no new holder.
+
 ## Known gaps
 
 | Gap | Risk | Fix |
@@ -349,7 +377,7 @@ Gitea snapshots, pulled into the next archive).
 | **Vault holds nothing yet** | Secrets still sit in ansible-vault files. Since 2026-12-05 the paper unseal key alone can make a new root token: anyone on the overlay can start or cancel a `generate-root` attempt, and only the key finishes it | The restore drill with the paper key, then the first consumers (roadmap M7). The nightly Raft snapshot runs since 2026-12-06 |
 | **Cloudflare token on node1** | Since 2026-12-07 Caddy (DNS-01) and `homelab-ddns` hold a token that can edit every record of the company's zone. Whoever owns node1 can repoint the mail (MX) or any name, or get certificates for the zone. Cloudflare cannot scope a token to some records only | Move `_acme-challenge` for `homelab.` to a zone of its own (CNAME delegation) and give node1 a token for that zone only; the DDNS records would then need the same. Until then: node1 is already the security boundary, and the token is in the leak runbook |
 | **Public ingress not yet checked from outside** | Changed 2026-12-07: the router forwards TCP 443 and 80 to node1, so the public names (the Pulse dashboard with HSTS, and the company's apex, `www` and portal with the kit's own headers) are on the Internet. Through that forward, from inside the home, they answered and the private names did not; the attacker's own path, from a network outside the home, has not been tested yet | The check from outside without WireGuard (for example mobile data): public names HTTPS-only, private names and every administrative port no answer (roadmap M6) |
-| **The company site's database has no backup off node4** | Since 2026-12-07 the company's site keeps its PostgreSQL 18 on node4. The kit's `scripts/backup.sh` writes dumps on node4 only, with no daily timer; the nightly archive does not include it, and no restore has been tested. Losing node4's disk loses the site's data | The kit's daily dump into the nightly archive and its copy on node3, then a restore drill, before the names are announced ([runbook](../runbooks/company-site.md), go-live step 5) |
+| **The company site's secrets have no backup** | Changed 2026-12-07: the site's database is copied to node3 every night and its restore was drilled ([above](#company-site-database-backup)), but the kit's `settings.env` (its database passwords, the keys for the administration's recovery codes and the portal's verification, the Zoho app password) is on node4's disk only. Losing that disk brings the data back without the keys it depends on. Nothing alerts on a missed night either | The kit's secrets into ansible-vault or the recovery bundle; a Pulse check on the newest copy's age ([runbook](../runbooks/company-site.md)) |
 | **Backup key next to the archives** | Whoever takes node1's disk can decrypt its archives | Encrypt to an `age` public key; keep the identity offline |
 | **No off-site backup** | Both copies are in the same building | Weekly copy off site |
 | **No disk is encrypted** | Whoever takes node4's disk gets the vault password file and three SSH keys without a passphrase | Owner's decision: disk encryption at a reinstall, a typed vault password, or accept it |

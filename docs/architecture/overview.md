@@ -127,7 +127,7 @@ reachable only over WireGuard.
 | HomeLab Pulse receiver | node4 | this repository's .NET code on ASP.NET Core 10.0.15; image built on node4 from the commit | overlay `:5080`: the agents' ingest, the API, `/health/*`; never behind a public name | SQLite, `/opt/homelab/pulse/data/pulse.db`, raw samples 7 days | — (telemetry that rebuilds itself; config in Git and ansible-vault) | redeploy: `pulse.yml`, [pulse](../runbooks/pulse.md) |
 | HomeLab Pulse dashboard | node4 | nginx 1.30.8 (digest-pinned) serving the Angular build | overlay `:8088`: `/`, `/api/`, `/hubs/`; 404 for `/internal/*` and `/health/*`. Public through Caddy since 2026-12-07 (checked through the router's forward from inside the home, not yet from outside) | — | — | as above |
 | Pulse agents | all four | this repository's Python code; systemd timers (15 s host, 60 s SMART and Docker) | — (they post to `10.44.0.4:5080` over `wg1`) | outbox `/var/lib/pulse-agent` | — | [pulse](../runbooks/pulse.md) |
-| Company site | node4 | the company's own deployment kit (a private repository, not managed here), commit `a774698`, since 2026-12-07: its own Caddy (`TLS_MODE=upstream`, certificates of its own authority), three ASP.NET sites (public site, administration, recipients' portal), PostgreSQL 18 | overlay `:80`, `:443`, the kit's Caddy; the Internet and the devices reach the public names through node1's Caddy, the administration only on the private listener | its PostgreSQL volume; dumps in the kit's `backups/` on node4 | **not yet**: not in the nightly archive, no copy off node4, no restore tested | [company-site](../runbooks/company-site.md); the kit's `scripts/rollback.sh` |
+| Company site | node4 | the company's own deployment kit (a private repository, not managed here), commit `a774698`, since 2026-12-07: its own Caddy (`TLS_MODE=upstream`, certificates of its own authority), three ASP.NET sites (public site, administration, recipients' portal), PostgreSQL 18 | overlay `:80`, `:443`, the kit's Caddy; the Internet and the devices reach the public names through node1's Caddy, the administration only on the private listener | its PostgreSQL volume; dumps in the kit's `backups/` on node4 (14 days) | since 2026-12-07: nightly dump, encrypted, to node3's `/srv/company-backups` (14 days, out of node4's reach; not in node1's archive, on purpose); restore drilled the same day ([backup-restore](../runbooks/backup-restore.md#the-company-sites-database)) | [company-site](../runbooks/company-site.md); the kit's `scripts/rollback.sh` |
 | Backup job | node1 (+ copy on node3) | — | — | `~/backups` (21 complete), node3 30 days and always the newest 14 | monthly restore drill from node4 | [backup-restore](../runbooks/backup-restore.md) |
 
 Planned on node4 (not deployed): MongoDB 8, Vaultwarden —
@@ -240,8 +240,13 @@ pruned only by a complete run, and 30 days on node3, which always keeps the newe
 node3 moves each copy out of the sync account's reach as it lands (`/srv/homelab-backups`),
 so root on node1 can neither delete nor overwrite the copies already there.
 Restore: [`docs/runbooks/backup-restore.md`](../runbooks/backup-restore.md).
-The company site's database on node4 is **not** in the job yet: its dumps stay in the
-kit's own directory on node4 ([company-site](../runbooks/company-site.md), go-live step 5).
+The company site's database on node4 has a job of its own (role `company_backup`, since
+2026-12-07): at 23:20 UTC node4 runs the kit's own dump, encrypts it with the same
+passphrase, checks that it decrypts back to the dump, and pushes it to node3 through a
+write-only drop box. node3 moves it out of reach as it lands (`/srv/company-backups`) and
+prunes after 14 days, the period the site's privacy notice states. That is why it is not
+in node1's archive, which keeps 30 days and more copies. Restore and drill:
+[backup-restore](../runbooks/backup-restore.md#the-company-sites-database).
 
 Two properties matter more than the schedule:
 
@@ -307,9 +312,10 @@ containers are configured without the Docker socket, and no job has run yet.
   Docker, smartd and the watchdog since the same day (roadmap M3). LocalStack since 2026-12-06,
   HomeLab Pulse and the company's site since 2026-12-07; then MongoDB 8 (the only AVX
   machine) and Vaultwarden (M5). On `wg1` since 2026-11-24.
-- **The company's site, the rest.** Its database dump into the nightly archive and off
-  node4, with a restore tested; the kit's own launch gates; the owner's legal details; the
-  first administration account ([company-site](../runbooks/company-site.md)).
+- **The company's site, the rest.** The kit's own launch gates; the owner's legal details;
+  the first administration account; its secrets (`settings.env`) into ansible-vault or the
+  recovery bundle; an alert on its backup's age ([company-site](../runbooks/company-site.md)).
+  Its database backup off node4 and the restore drill are done (2026-12-07).
 - **Remote access over WireGuard, the rest.** The Windows laptop and the iPhone are peers
   since 2026-12-05; the Mac is not yet. SSH to node4 through a router forward (port 2345)
   is still open, a tracked gap that closes once the owner agrees.

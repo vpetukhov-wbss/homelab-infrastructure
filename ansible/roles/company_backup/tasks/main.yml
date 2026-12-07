@@ -1,0 +1,274 @@
+---
+# Runs on node4 (the controller). node3's side is delegated.
+
+- name: Require the kit and its settings
+  ansible.builtin.stat:
+    path: "{{ company_backup_kit_dir }}/{{ item }}"
+  loop: [scripts/backup.sh, settings.env]
+  register: company_backup_kit
+  become: true
+
+- name: Refuse to go on without them
+  ansible.builtin.assert:
+    that: company_backup_kit.results | map(attribute='stat.exists') | min
+    fail_msg: "The company kit is not at {{ company_backup_kit_dir }}."
+    quiet: true
+
+# --- node3: the drop box and the store ---------------------------------------------
+- name: Create the drop account on node3 (no docker, no sudo)
+  ansible.builtin.user:
+    name: "{{ company_backup_drop_user }}"
+    system: true
+    shell: /bin/sh
+    home: "{{ company_backup_drop_root }}"
+    create_home: false
+    password: "!"
+  become: true
+  delegate_to: "{{ company_backup_target_host }}"
+
+- name: Create its directories and the store
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner | default('root') }}"
+    group: "{{ item.owner | default('root') }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: "{{ company_backup_drop_root }}", mode: "0755"}
+    - {path: "{{ company_backup_drop_root }}/.ssh", mode: "0755"}
+    - {path: "{{ company_backup_drop_root }}/in", owner: "{{ company_backup_drop_user }}", mode: "0750"}
+    - {path: "{{ company_backup_store }}", mode: "0700"}
+  loop_control:
+    label: "{{ item.path }}"
+  become: true
+  delegate_to: "{{ company_backup_target_host }}"
+
+- name: Generate node4's key for the drop box (once)
+  community.crypto.openssh_keypair:
+    path: "{{ company_backup_key }}"
+    type: ed25519
+    comment: "company-backup {{ inventory_hostname }}->{{ company_backup_target_host }}"
+    mode: "0600"
+  become: true
+  register: company_backup_keypair
+
+# Root-owned and outside the rrsync root, so the key cannot rewrite its own limits.
+- name: Authorize it on node3, write-only into in/, from node4's overlay address only
+  ansible.builtin.copy:
+    dest: "{{ company_backup_drop_root }}/.ssh/authorized_keys"
+    content: |
+      # Managed by Ansible (homelab), role company_backup
+      restrict,from="{{ wg_overlay_ip }}",command="/usr/bin/rrsync -wo {{ company_backup_drop_root }}/in" {{ company_backup_keypair.public_key }}
+    owner: root
+    group: root
+    mode: "0644"
+  become: true
+  delegate_to: "{{ company_backup_target_host }}"
+
+- name: Install the intake script on node3
+  ansible.builtin.template:
+    src: company-backup-intake.sh.j2
+    dest: /usr/local/sbin/company-backup-intake
+    owner: root
+    group: root
+    mode: "0755"
+  become: true
+  delegate_to: "{{ company_backup_target_host }}"
+
+- name: Install the intake's service, path unit and timer on node3
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/{{ item.name }}"
+    content: "{{ item.content }}"
+    mode: "0644"
+  loop:
+    - name: company-backup-intake.service
+      content: |
+        # Managed by Ansible (homelab), role company_backup
+        [Unit]
+        Description=Move node4's company database copies out of its reach, prune after {{ company_backup_keep_days }} days
+        [Service]
+        Type=oneshot
+        ExecStart=/usr/local/sbin/company-backup-intake
+        NoNewPrivileges=yes
+        PrivateNetwork=yes
+        PrivateTmp=yes
+        ProtectHome=yes
+        ProtectSystem=strict
+        ReadWritePaths={{ company_backup_drop_root }}/in {{ company_backup_store }}
+    - name: company-backup-intake.path
+      content: |
+        # Managed by Ansible (homelab), role company_backup
+        [Unit]
+        Description=Watch the drop box for node4's company database copies
+        [Path]
+        PathExistsGlob={{ company_backup_drop_root }}/in/*
+        Unit=company-backup-intake.service
+        [Install]
+        WantedBy=paths.target
+    - name: company-backup-intake.timer
+      content: |
+        # Managed by Ansible (homelab), role company_backup
+        [Unit]
+        Description=Prune the company database copies daily, even when none arrives
+        [Timer]
+        OnCalendar=*-*-* 06:00:00
+        Persistent=true
+        [Install]
+        WantedBy=timers.target
+  loop_control:
+    label: "{{ item.name }}"
+  become: true
+  delegate_to: "{{ company_backup_target_host }}"
+  register: company_backup_intake_units
+
+- name: Enable the path unit and the timer on node3
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    enabled: true
+    state: "{{ 'restarted' if company_backup_intake_units.changed else 'started' }}"
+    daemon_reload: "{{ company_backup_intake_units.changed }}"
+  loop: [company-backup-intake.path, company-backup-intake.timer]
+  become: true
+  delegate_to: "{{ company_backup_target_host }}"
+  when: not ansible_check_mode
+
+# --- node4: the job ------------------------------------------------------------------
+- name: Read node3's host key
+  ansible.builtin.slurp:
+    src: /etc/ssh/ssh_host_ed25519_key.pub
+  register: company_backup_hostkey
+  become: true
+  delegate_to: "{{ company_backup_target_host }}"
+
+# Read from node3 itself, not scanned over the network, so nothing is trusted on first use.
+- name: Trust it for root on node4
+  ansible.builtin.known_hosts:
+    path: /root/.ssh/known_hosts
+    name: "{{ hostvars[company_backup_target_host].wg_overlay_ip }}"
+    key: >-
+      {{ hostvars[company_backup_target_host].wg_overlay_ip }}
+      {{ (company_backup_hostkey.content | b64decode).split()[:2] | join(' ') }}
+  become: true
+
+- name: Create the passphrase's directory
+  ansible.builtin.file:
+    path: "{{ company_backup_pass_file | dirname }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  become: true
+
+# The homelab backup passphrase, so one secret opens every archive (secrets-management.md).
+- name: Store the passphrase for root only
+  ansible.builtin.copy:
+    content: "{{ vault_backup_passphrase }}"
+    dest: "{{ company_backup_pass_file }}"
+    owner: root
+    group: root
+    mode: "0600"
+  become: true
+  no_log: true
+
+- name: Install the job
+  ansible.builtin.template:
+    src: company-backup.sh.j2
+    dest: /usr/local/sbin/company-backup
+    owner: root
+    group: root
+    mode: "0755"
+  become: true
+
+- name: Install its service and timer
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/{{ item.name }}"
+    content: "{{ item.content }}"
+    mode: "0644"
+  loop:
+    - name: company-backup.service
+      content: |
+        # Managed by Ansible (homelab), role company_backup
+        [Unit]
+        Description=Dump the company site's database and copy it to {{ company_backup_target_host }}, encrypted
+        After=docker.service network-online.target
+        Wants=network-online.target
+        [Service]
+        Type=oneshot
+        ExecStart=/usr/local/sbin/company-backup
+        NoNewPrivileges=yes
+        PrivateTmp=yes
+    - name: company-backup.timer
+      content: |
+        # Managed by Ansible (homelab), role company_backup
+        [Unit]
+        Description=Nightly copy of the company site's database
+        [Timer]
+        OnCalendar={{ company_backup_on_calendar }}
+        Persistent=true
+        RandomizedDelaySec=5m
+        [Install]
+        WantedBy=timers.target
+  loop_control:
+    label: "{{ item.name }}"
+  become: true
+  register: company_backup_units
+
+- name: Enable the timer
+  ansible.builtin.systemd_service:
+    name: company-backup.timer
+    enabled: true
+    state: started
+    daemon_reload: "{{ company_backup_units.changed }}"
+  become: true
+  when: not ansible_check_mode
+
+# --- Effect ---------------------------------------------------------------------------
+# Once now: a dump, its encrypted copy checked against it, and the push.
+- name: Run the job once
+  ansible.builtin.systemd_service:
+    name: company-backup.service
+    state: started
+  become: true
+  changed_when: true
+  when: not ansible_check_mode
+
+- name: Read what arrived on node3
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      echo "waiting=$(find {{ company_backup_drop_root }}/in -mindepth 1 -name '[!.]*' | wc -l)"
+      echo "store=$(stat -c '%U:%G %a' {{ company_backup_store }})"
+      echo "newest=$(find {{ company_backup_store }} -maxdepth 1 -name 'company-wbss-*.dump.enc' -printf '%f %s\n' | sort | tail -n 1)"
+      echo "path=$(systemctl is-active company-backup-intake.path)"
+      echo "same_fs=$([ "$(stat -c %d {{ company_backup_drop_root }}/in)" = "$(stat -c %d {{ company_backup_store }})" ] && echo yes || echo no)"
+    executable: /bin/bash
+  register: company_backup_remote
+  changed_when: false
+  become: true
+  delegate_to: "{{ company_backup_target_host }}"
+  when: not ansible_check_mode
+
+- name: Read the copy sent from node4
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      journalctl -u company-backup.service -n 20 --no-pager -o cat | grep -o 'sent company-wbss-[^,]*, [0-9]* bytes' | tail -n 1
+    executable: /bin/bash
+  register: company_backup_sent
+  changed_when: false
+  become: true
+  when: not ansible_check_mode
+
+- name: Assert that the newest copy arrived whole, in a store only root can touch
+  ansible.builtin.assert:
+    that:
+      - "'waiting=0' in company_backup_remote.stdout_lines"
+      - "'store=root:root 700' in company_backup_remote.stdout_lines"
+      - "'path=active' in company_backup_remote.stdout_lines"
+      - "'same_fs=yes' in company_backup_remote.stdout_lines"
+      - >-
+        ('newest=' ~ (company_backup_sent.stdout | regex_replace('^sent (\\S+), (\\d+) bytes$', '\\1 \\2')))
+        in company_backup_remote.stdout_lines
+    fail_msg: "{{ company_backup_remote.stdout_lines + [company_backup_sent.stdout] }}"
+    quiet: true
+  when: not ansible_check_mode

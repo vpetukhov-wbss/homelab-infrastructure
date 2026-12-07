@@ -1,0 +1,22 @@
+---
+# The company site's database (the wbss kit on node4), copied off the machine every
+# night. The kit dumps it itself (its scripts/backup.sh, checked with pg_restore --list,
+# 14 days kept in its backups/ on node4); this role encrypts the newest dump with the
+# homelab backup passphrase and pushes it to node3, into a drop box that a store only
+# root can reach takes in at once. The kit's privacy notice keeps a backup 14 days, so
+# the copies on node3 go after 14 days too (docs/runbooks/company-site.md).
+company_backup_kit_dir: "/home/{{ ansible_user }}/wbss/deploy"
+company_backup_target_host: node3-data
+company_backup_keep_days: 14
+# UTC. Before node1's nightly job at 00:00, so the two do not share the disks.
+company_backup_on_calendar: "*-*-* 23:20:00"
+
+# On node4.
+company_backup_key: /root/.ssh/company-drop
+company_backup_pass_file: /etc/homelab-company-backup/passphrase
+
+# On node3. The account can only write into in/ (rrsync -wo), from node4's overlay
+# address; ~/.ssh is root's, outside that root, so the key cannot change its own limits.
+company_backup_drop_user: company-drop
+company_backup_drop_root: /srv/company-drop
+company_backup_store: /srv/company-backups

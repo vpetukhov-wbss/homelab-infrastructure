@@ -43,6 +43,8 @@
   ansible.builtin.import_playbook: sftp-mirror.yml
 - name: Nightly backup
   ansible.builtin.import_playbook: backup.yml
+- name: Company site database backup
+  ansible.builtin.import_playbook: company-backup.yml
 - name: Controller environment
   ansible.builtin.import_playbook: controller.yml
 - name: LocalStack on node4
