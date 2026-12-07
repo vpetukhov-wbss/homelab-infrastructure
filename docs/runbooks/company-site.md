@@ -120,4 +120,5 @@ names (no answer) and node1 stops trusting the kit's root. On the command line p
 JSON, `-e '{"edge_company_site": false}'`: `-e edge_company_site=false` is the string
 `"false"`, which the role's conditions refuse. The A records stay until they
 are deleted in Cloudflare; they lead to a listener that does not answer for them. On
-node4, `scripts/rollback.sh` in `~/wbss` returns the kit to its previous version.
+node4, `scripts/rollback.sh` in `/srv/deploy/company/deploy` (the live directory since
+2026-12-07; it was `~/wbss/deploy` before) returns the kit to its previous version.

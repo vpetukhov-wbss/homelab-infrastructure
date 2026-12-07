@@ -69,20 +69,24 @@ from every machine; nothing from the LAN or the Internet unless named public bel
 | 10 | The rest of the audit plan: Gitea upgrade and the owner's account, CI off the databases, first secrets in Vault, one sudo password per server, port 2345 closed, an off-site copy, a full rebuild test | „да“ for the Gitea upgrade; WireGuard on the Mac | as in the [audit plan](audit-remediation-plan.md) |
 
 node4 also runs the company's site: the owner's own `wbss` deployment kit (its Caddy,
-three ASP.NET sites and PostgreSQL 18, from `~/wbss`), not managed by this repository. It
+three ASP.NET sites and PostgreSQL 18; since 2026-12-07 from a clean checkout in
+`/srv/deploy/company`, before that from `~/wbss`), not managed by this repository. It
 ran there as a development server on the LAN from 2026-12-04; since 2026-12-07 it is
 published on the overlay address only and carried by node1's Caddy
 ([runbook](runbooks/company-site.md)). Its RAM is in the budget above.
 
 **Progress.** Stage 1: Vault restarted on 2026-12-06 and the browser fix proven; the
 paper-key drill did not pass on its first run and stays open (M7).
-Stage 2: node3 done on 2026-12-06; node2 waits for its USB stick to come out, node4 for
-the owner at home. Stage 3: done on 2026-12-06. PostgreSQL admits the devices' range, SFTP the
+Stage 2: node3 done on 2026-12-06; node4 on 2026-12-07 (13:11 UTC, kernel 7.0.0-44, all
+of it back on its own: ufw deny inbound, Fail2Ban, `wg1` with fresh handshakes, the guard,
+sshd on 2345 by `sshd -T`, Wi-Fi power saving off, the watchdog; node1's full TCP scan of
+node4's LAN address found only 2345; from node3 along a LAN route 80, 443, 4566, 5080 and
+8088 got no answer). node2 waits for its USB stick to come out. Stage 3: done on 2026-12-06. PostgreSQL admits the devices' range, SFTP the
 owner's laptop key with stable host keys. 15 of 15 services answer from every node and from
 the devices' range itself (`scripts/probe-as-device.sh`), 0 of 15 along the LAN route. The
 owner's laptop, iPhone and all four nodes had fresh handshakes at the time.
-Stage 4: done on 2026-12-06 (M5, LocalStack). That it comes back after a reboot is proven
-with node4's reboot in stage 2. Stage 5, 2026-12-07: DNS at Cloudflare, the token stored
+Stage 4: done on 2026-12-06 (M5, LocalStack). It came back by itself after node4's reboot
+on 2026-12-07: S3, SQS, Lambda and EventBridge round trips passed. Stage 5, 2026-12-07: DNS at Cloudflare, the token stored
 by the owner; Caddy with two listeners and a Let's Encrypt wildcard; `vault.`, `git.` and
 `rabbitmq.homelab.<domain>` answer over WireGuard with a valid certificate (19 of 19 from
 the devices' range), and the public listener closes the connection for them; Gitea moved
@@ -233,8 +237,8 @@ The connection sheet: [connect.md](connect.md).
 - [x] Make the `wireguard` role ready for a fourth peer that connects locally
   (2026-11-24): the endpoint no longer comes from `ansible_host`, the handler reloads
   instead of restarting, and the role asserts the live peers and pings each through `wg1`.
-- [ ] Reboot node4 onto kernel -44 (a reboot has been pending since 2026-11-23). It also
-  proves that `ufw`, Fail2Ban, `wg1` and the guard come back on their own.
+- [x] Reboot node4 onto kernel -44 (pending since 2026-11-23, done 2026-12-07): `ufw`,
+  Fail2Ban, `wg1` and the guard came back on their own (stage 2 above).
 
 **Done when:**
 
@@ -290,7 +294,7 @@ Each service goes through `/service-onboard`, which produces:
 - [ ] **MongoDB 8**: a single-node replica set, so transactions and change streams work.
   The role and the backup step are written and were tried on node4 with MongoDB 7.0 and
   throwaway passwords (2026-11-24): idempotent, authentication enforced, a dump, drop and
-  restore returned 500 of 500 documents. Blocked by node4's kernel until the M3 reboot.
+  restore returned 500 of 500 documents. Unblocked: node4 runs kernel -44 (upstream 7.0.14) since 2026-12-07.
   No HA is claimed. WiredTiger cache capped; `mongodump` in the nightly backup. Order: the
   reboot, both passwords into the vault, `mongodb.yml`, `backup.yml`, then a drill step.
   With the backup password but no MongoDB, every nightly backup fails.
@@ -436,7 +440,7 @@ been drilled.
 **Done when** the whole platform can be restored from the off-site copy and the paper
 password alone.
 
-## M9 — Deploy after merge (live for Pulse 2026-12-07; the company site at a hold point)
+## M9 — Deploy after merge (live for Pulse and the company site since 2026-12-07)
 
 The owner's ask: once a change is merged and GitHub has built and tested it, it goes live
 by itself. Their decisions the same day: the company's site and HomeLab Pulse; the site
@@ -461,9 +465,9 @@ five minutes at each app's live branch. For a new commit it:
 **Why the signature.** The deploy runs code from the repository as root on node4, the
 controller that holds every secret. Without the check, anyone who got into the GitHub
 account (a stolen browser session is enough) would own the homelab five minutes later.
-With it they also need node4's key. Merges into `main` are made and signed on node4 (the
-owner does not use pull requests); a merge in GitHub's web page is not deployed, and the
-journal says why.
+With it they also need node4's key. Merges into `main` are made and signed on node4; a merge
+in GitHub's web page is not deployed, and the journal says why. The company repository
+takes pull requests into `dev` in GitHub; its releases into `main` are made on node4.
 
 **Credentials, all on node4.** A fine-grained GitHub token, Actions read-only, on the two
 repositories only, one year (ansible-vault, then `/etc/homelab-deploy/`, root 0600). A
@@ -475,10 +479,9 @@ and, for GitHub's "Verified" mark, on the owner's GitHub account.
 outbound HTTPS from node4 to GitHub. A build only on a new commit: minutes of CPU and
 1–2 GB of RAM at peak on node4 (7 GB). Two API calls per app per look.
 
-**Hold points (the owner's go-ahead):** moving the kit's live directory from `~/wbss/deploy`
-into a clean checkout under `/srv/deploy/` (the sites restart once, for seconds); the first
-release, `dev` into `main` of the company repository (its PR #153 into `dev` first, once its
-CI passed).
+**Hold points (the owner's go-ahead), passed 2026-12-07:** moving the kit's live directory
+from `~/wbss/deploy` into a clean checkout under `/srv/deploy/` (the sites restart once, for
+seconds); the first release, `dev` into `main` of the company repository.
 
 - [x] The deployer role on node4 (2026-12-07), tested against a local repository and a
   stubbed GitHub in 14 cases ([runbook](runbooks/deploy-after-merge.md#tested-2026-12-07)),
@@ -487,9 +490,17 @@ CI passed).
   locked mode; dashboard format, test and build; the agent on Python 3.10, 3.12 and 3.14),
   on every push to `main` and on pull requests.
 - [x] The token, typed by the owner in a window (2026-12-07).
-- [ ] The owner's steps for the company site: the read-only deploy key; optionally the
-  release key's public half on their GitHub account, for GitHub's "Verified" mark.
-- [ ] The company site from `/srv/deploy/` and its first release from `main`.
+- [x] The owner's read-only deploy key on the company repository (2026-12-07). Still
+  optional: the release key's public half on their GitHub account, for the "Verified" mark.
+- [x] The company site from `/srv/deploy/` and its first release from `main` (2026-12-07).
+  The owner asked why `main` had not gone live: PRs #152 to #163 had been merged into
+  `main` in GitHub's web page, which the deployer does not take, and the company's deploy
+  was still off. After the owner's „деплойни main“ the live directory moved at `a774698`
+  (the kit's check 18 of 18; the nightly copy to node3 from the new place), then the signed
+  release `772571a` on top of `7eabc91` went live by itself at 16:02 UTC, once `Build` and
+  `Validate setup` had passed on it; the kit's check passed again. `/company` shows the
+  work history. The projects are not public yet: they are stored as private drafts by
+  the kit's `add-draft-projects` and published by the owner in the administration.
 - [x] The first signed merge (`025d9ec`) deployed by itself once its CI passed, after one
   fix (the checkout lacked node4's own `host_vars`); the unsigned tip before it was refused.
 - [x] A dashboard change deployed by itself: the signed merge `02ff22f` (the

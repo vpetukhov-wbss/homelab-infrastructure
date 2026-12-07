@@ -415,7 +415,7 @@ already holds every ansible-vault secret, so this adds no new holder.
 | **CI job containers reach overlay services** | A job can open connections to PostgreSQL, Redis and RabbitMQ; only passwords stop it | Rules in `DOCKER-USER` before the first pipeline (plan R4.8) |
 | **Reused sudo password** | node1–3 share one sudo password (node4 has its own) | Per-host passwords, kept in Vault (initialised, still empty) |
 | **PostgreSQL superuser over the overlay** | Every user incl. superuser may connect from `10.44.0.0/24` | A `pg_read_all_data` role for backups; superuser local-only |
-| **Kernel updates wait for reboots** | node2 and node4 run older kernels than installed (node3 rebooted 2026-12-06) | Plan R5 |
+| **Kernel updates wait for reboots** | node2 runs an older kernel than installed (node3 rebooted 2026-12-06, node4 2026-12-07) | Plan R5 |
 | **Docker Engine is not updated automatically** | Four different versions; unattended-upgrades skips Docker's repository | One pinned version, a monthly window (plan R6.5, R6.6) |
 | **End-of-life versions** | Gitea 1.22, RabbitMQ 3.13 and nginx 1.27 no longer receive fixes (Vault went to 2.2.2 on 2026-12-05); Ubuntu 22.04 (node1, node3) leaves standard support in 2027 | Planned upgrades, after a backup (plan R6) |
 

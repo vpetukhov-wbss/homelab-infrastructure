@@ -363,12 +363,16 @@ node is down at a time. All three windows are *disruptive*.
   11-01 came while the link was flapping, so nothing was changed. If the next boot ends
   degraded again, restrict `wait-online` to `enp0s25`. Its boot of 2026-12-06 ended
   `running`, `wait-online` succeeded.
-- [ ] R5.2 Window 1, node4 (the owner is at home; checklist step 2). Impact: the
+- [x] R5.2 Window 1, node4 (the owner is at home; checklist step 2). Impact: the
   controller and the only remote path are gone for about three minutes, and the tmux
   session ends. Afterwards: kernel -44; sshd on 2345; ufw; the Fail2Ban jail; three
   `wg1` handshakes; the guard and the unreachable route; Wi-Fi power saving off; the
   watchdog loader active. From node1: a port scan of node4, and the LAN-route test
   against `10.44.0.4` with a test listener. This ticks M3's last box.
+  *Done 2026-12-07, 13:11 UTC:* each of these as listed (`sshd -T`: 2345, keys only; six
+  fresh `wg1` handshakes). node1's full TCP scan of `192.168.0.35` found 2345 open and
+  nothing else. The LAN-route test ran from node3 against the real listeners rather than
+  a test one: 80, 443, 4566, 5080 and 8088 on `10.44.0.4` got no answer.
 - [x] R5.3 Window 2, node3. First a controlled Redis failover to node2. It is the first
   since Sentinel owns its config directory: node2 must say `role:master`, node3's
   `redis.conf` must gain `replicaof`, and all three Sentinels must persist the new
