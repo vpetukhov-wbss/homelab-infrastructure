@@ -1,8 +1,8 @@
 # Deploy after merge
 
-> **Status: built and tested against a local repository and a stubbed GitHub; not yet live
-> on node4** (it waits for the GitHub token, M9 in the [roadmap](../roadmap.md)). The
-> company site joins after its live directory moves (a hold point, below).
+> **Status: live for HomeLab Pulse since 2026-12-07** (M9 in the [roadmap](../roadmap.md)).
+> Its first real deploy, the signed merge `025d9ec`, came after CI passed; the company site
+> joins after its live directory moves (a hold point, below).
 
 node4 looks at each app's live branch every five minutes and deploys a new commit by
 itself, but only one that it can trust. Nothing pushes into the homelab: there is no
@@ -82,6 +82,18 @@ cat /var/lib/homelab-deploy/pulse/status
 ```
 
 A deploy happens within about five minutes of the CI passing.
+
+To try a refused commit again (after fixing what made it fail):
+
+```sh
+sudo rm /var/lib/homelab-deploy/pulse/refused && sudo systemctl start homelab-deploy@pulse.service
+cat /var/lib/homelab-deploy/pulse/status      # deployed <commit>
+```
+
+The first deploy, on 2026-12-07, failed at sudo: the checkout lacked node4's own
+`host_vars` (its sudo password), now linked too. Its rollback failed as well, because the
+commit running then predates `pulse-server.yml`; both stopped before changing anything,
+and the retry deployed.
 
 ## Credentials (all on node4)
 

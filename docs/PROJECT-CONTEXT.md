@@ -541,6 +541,17 @@ booted without a watchdog. The role now asks which driver owns `watchdog0`.
 
 ### Smaller ones
 
+- **systemd 255 hands credentials over group-readable, and libpq then ignores a password
+  file.** On Ubuntu 24.04 (node2) a `LoadCredential` file is `root:root 0440` with an ACL
+  for the unit's user; on 22.04 it was the user's own `0400`. psql reads it, decides that
+  the group may read it, and silently sends no password ("fe_sendauth: no password
+  supplied"), so Pulse showed node2's PostgreSQL as "unavailable" while node3's worked
+  and the same file worked as root. The agent now gives psql a private `0600` copy.
+- **A clean deploy checkout needs every git-ignored input.** The deployer's Pulse checkout
+  had the inventory and the vault files but not node4's own `host_vars` (its sudo
+  password), so the first automatic deploy failed at sudo. Its rollback failed too: the
+  commit running then predated the playbook it rolls back with.
+
 - **An apostrophe in a `community.general.ufw` comment** fails the task with "Invalid
   command syntax in run_command", which names neither the comment nor the quote.
 - **`${#array[@]}` in a `.j2` bash template opens a Jinja comment** (`{#`): "Missing end
@@ -929,7 +940,7 @@ alert the owner saw dates from before the init. Its "recovered" came at 10:05 on
 | **Backup key offline (`age`), off-site copy** | Design decision on where the key and the off-site copy live. |
 | **Gitea has no user** | Registration is off and no admin was ever created, so nobody can sign in (found 2026-11-24). The owner creates the first one in their own terminal. |
 | **Alerts** | Deployed on 2026-12-04 ([runbook](runbooks/alerts.md)). The owner's iPhone is subscribed (test message received 2026-12-05). Left: an outside heartbeat (decision) for a whole-house outage. |
-| **Monitoring and metrics** | HomeLab Pulse deployed on 2026-12-07 ([runbook](runbooks/pulse.md)). Left: probes for PostgreSQL, Redis and RabbitMQ (they need monitoring accounts in the data roles), Gitea Actions, the app host's nginx and LocalStack; the public name, public since 2026-12-07, is not yet checked from outside the home. Pulse sends no alerts; the `alerts` role does. |
+| **Monitoring and metrics** | HomeLab Pulse deployed on 2026-12-07 ([runbook](runbooks/pulse.md)); the same day PostgreSQL and Redis on both data nodes (account `pulse-monitor`, role `pulse_monitoring`) and the company site's containers: 28 of 28 cards available. Since then node4 deploys its receiver and dashboard by itself after a signed merge whose CI passed ([deploy after merge](runbooks/deploy-after-merge.md)). Left: RabbitMQ (no queue yet), Gitea Actions, the app host's nginx and LocalStack; the public name, public since 2026-12-07, is not yet checked from outside the home. Pulse sends no alerts; the `alerts` role does. |
 
 ### The single largest risk
 
