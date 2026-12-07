@@ -60,7 +60,8 @@ def main():
         raise RuntimeError(f"the token sees {len(zones)} zones named {zone_name}")
     records_path = f"/zones/{zones[0]['id']}/dns_records"
     for name in names:
-        if not name.endswith("." + zone_name):
+        # The zone's own apex is in it too.
+        if name != zone_name and not name.endswith("." + zone_name):
             raise RuntimeError(f"{name} is not in {zone_name}")
         found = api("GET", records_path + "?" + urllib.parse.urlencode({"type": "A", "name": name}))
         if not found:

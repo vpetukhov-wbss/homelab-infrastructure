@@ -43,12 +43,12 @@ edge_homelab_public_sites:
   - {name: pulse, fqdn: "pulse.{{ homelab_names }}", upstream: "http://{{ hostvars['node4-laptop'].wg_overlay_ip }}:8088"}
 
 # The company's site: the wbss deployment kit on node4 in TLS_MODE=upstream, its own Caddy
-# on the overlay address. Off until its go-live (docs/runbooks/company-site.md): with it
-# off, nothing of it is published, resolved or trusted here.
+# on the overlay address (docs/runbooks/company-site.md). Live since 2026-12-07. With it
+# false, nothing of it is published, resolved or trusted here (the rollback).
 #   apex and portal  public, proxied to that Caddy over TLS checked against its own root
 #   www              public, a redirect to the apex
 #   admin            private, admin.<homelab_names>, the overlay only
-edge_company_site: false
+edge_company_site: true
 edge_company_host: node4-laptop
 edge_company_proxy_container: wbss-production-proxy-1
 edge_company_upstream: "https://{{ hostvars[edge_company_host].wg_overlay_ip }}:443"

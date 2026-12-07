@@ -152,6 +152,7 @@
   register: edge_company_root
   changed_when: false
   check_mode: false
+  become: true
   delegate_to: "{{ edge_company_host }}"
   when: edge_company_site
 
