@@ -12,6 +12,8 @@ restore_drill_sftp_uid: "1001"
 restore_drill_wg_peer: "{{ hostvars['node1-gateway'].wg_overlay_ip }}"
 # The Vault step runs once the backup takes snapshots (backup_vault_enabled).
 restore_drill_vault: "{{ vault_backup_secret_id is defined }}"
+# The MongoDB step runs once the backup dumps it (backup_mongodb_enabled).
+restore_drill_mongodb: "{{ vault_mongodb_backup_password is defined }}"
 
 # The company site's database: its own copies on node3 (role company_backup), restored
 # into a throwaway PostgreSQL of the kit's version, with no network and no disk.

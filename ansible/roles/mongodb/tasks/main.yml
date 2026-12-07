@@ -116,3 +116,16 @@
       - "'backup_write=refused' in mongodb_state.stdout_lines"
       - mongodb_sockets.stdout_lines == ([wg_overlay_ip ~ ':' ~ mongodb_port, '127.0.0.1:' ~ mongodb_port] | sort)
     fail_msg: "{{ mongodb_state.stdout_lines }} / {{ mongodb_sockets.stdout_lines }}"
+
+# Host networking, so ufw decides who connects. The servers' range is accepted on wg1
+# already; the owner's devices get this port as well.
+- name: Admit the owner's devices to MongoDB
+  community.general.ufw:
+    rule: allow
+    direction: in
+    interface: wg1
+    from_ip: "{{ wg_remote_cidr | default('10.44.1.0/24') }}"
+    to_ip: "{{ wg_overlay_ip }}"
+    to_port: "{{ mongodb_port | string }}"
+    proto: tcp
+    comment: MongoDB for the owner devices   # no apostrophe: the module passes it to a shell-like parser

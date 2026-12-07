@@ -61,7 +61,8 @@
   ansible.builtin.command: docker pull -q {{ item }}
   loop: >-
     {{ [image_postgres, image_redis, rabbitmq_image, gitea_image]
-       + ([image_vault] if restore_drill_vault | bool else []) }}
+       + ([image_vault] if restore_drill_vault | bool else [])
+       + ([mongodb_image] if restore_drill_mongodb | bool else []) }}
   register: restore_drill_pull
   changed_when: false
 
@@ -86,6 +87,7 @@
           {{ vault_pg_password }}
           {{ vault_rabbitmq_password }}
           {{ restore_drill_live_databases }}
+          {{ vault_mongodb_root_password | default('') }}
       register: restore_drill_run
       changed_when: false
       failed_when: false
