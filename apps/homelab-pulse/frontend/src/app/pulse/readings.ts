@@ -2,7 +2,15 @@ import { httpResource } from '@angular/common/http';
 import { DestroyRef, inject } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { interval } from 'rxjs';
-import { HealthSignal, ServiceStatus, ServiceKind, Services, serviceKinds } from './contracts';
+import {
+  HealthSignal,
+  ServiceKind,
+  ServiceMetric,
+  ServiceStatus,
+  Services,
+  ServiceValue,
+  serviceKinds,
+} from './contracts';
 
 export const repository = 'https://github.com/vpetukhov-wbss/homelab-infrastructure';
 
@@ -59,6 +67,35 @@ export function serviceRows(snapshot: Services | undefined) {
       ),
     ) ?? []
   );
+}
+
+function isServiceValue(value: unknown): value is ServiceValue {
+  return value === null || ['string', 'number', 'boolean'].includes(typeof value);
+}
+
+/**
+ * The readings a service card shows, in the receiver's order. A group of named values,
+ * such as a container's `usage`, is shown as its own readings; its `status` only when the
+ * group is not available. Lists are left out.
+ */
+export function serviceReadings(
+  metrics: Record<string, ServiceMetric> | null,
+): [string, ServiceValue][] {
+  const readings: [string, ServiceValue][] = [];
+  for (const [field, value] of Object.entries(metrics ?? {})) {
+    if (isServiceValue(value)) {
+      readings.push([field, value]);
+    } else if (!Array.isArray(value)) {
+      for (const [inner, innerValue] of Object.entries(value)) {
+        if (inner === 'status') {
+          if (innerValue !== 'available') readings.push([field, String(innerValue)]);
+        } else if (isServiceValue(innerValue)) {
+          readings.push([inner, innerValue]);
+        }
+      }
+    }
+  }
+  return readings;
 }
 
 export function ratio(

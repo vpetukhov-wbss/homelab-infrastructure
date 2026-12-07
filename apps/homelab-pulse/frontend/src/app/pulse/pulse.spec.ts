@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { Overview } from './contracts';
 import { historyPath } from './fleet-chart';
 import { newerOverview } from './overview-store';
-import { bytes, diskUsed, percent, ratio } from './readings';
+import { bytes, diskUsed, percent, ratio, serviceReadings } from './readings';
 
 function overview(revision: number, schemaVersion = 1): Overview {
   return { revision, schemaVersion, generatedAt: '2026-11-24T07:00:00Z', nodes: [] };
@@ -30,6 +30,25 @@ describe('Published readings', () => {
     expect(percent(ratio(0, 100))).toBe('0%');
     expect(diskUsed(0, 100)).toBe('100%');
     expect(bytes(0)).toBe('0 B');
+  });
+
+  it('shows a group of named values as readings, never as an object', () => {
+    const readings = serviceReadings({
+      state: 'running',
+      memoryLimitBytes: null,
+      usage: { status: 'available', cpuUsageCores: 0.5, memoryUsageBytes: 1024 },
+      volumeAttachments: [{ alias: 'data' }],
+    });
+    expect(readings).toEqual([
+      ['state', 'running'],
+      ['memoryLimitBytes', null],
+      ['cpuUsageCores', 0.5],
+      ['memoryUsageBytes', 1024],
+    ]);
+    expect(serviceReadings({ usage: { status: 'unavailable' } })).toEqual([
+      ['usage', 'unavailable'],
+    ]);
+    expect(serviceReadings(null)).toEqual([]);
   });
 
   it('breaks the graph at missing buckets instead of connecting invented points', () => {

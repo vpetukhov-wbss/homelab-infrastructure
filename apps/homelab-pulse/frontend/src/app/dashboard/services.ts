@@ -6,6 +6,7 @@ import {
   bytes,
   pulseResource,
   readingStatus,
+  serviceReadings,
   serviceRows,
   signalReading,
   signalTitle,
@@ -47,11 +48,7 @@ export class ServicesPage {
       .replace(/^./, (initial) => initial.toUpperCase());
   }
 
-  protected values(metrics: Record<string, ServiceValue | unknown[]> | null) {
-    return Object.entries(metrics ?? {}).filter(
-      (item): item is [string, ServiceValue] => !Array.isArray(item[1]),
-    );
-  }
+  protected readonly values = serviceReadings;
 
   protected format(field: string, value: ServiceValue): string {
     if (field === 'inRecovery' && typeof value === 'boolean') return value ? 'Replica' : 'Primary';
