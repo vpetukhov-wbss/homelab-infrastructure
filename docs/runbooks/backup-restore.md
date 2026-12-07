@@ -6,7 +6,7 @@
 |---|---|
 | Primary | node1 `/home/vpetukhov/backups/homelab-YYYYMMDD-HHMMSS.tar.gz.enc` (newest 21; pruned only by a complete run) |
 | Second disk | node3 `/srv/homelab-backups/`, root only (node3 prunes copies older than 30 days, and always keeps the newest 14) |
-| The company site's database | node3 `/srv/company-backups/company-wbss-YYYYMMDDTHHMMSSZ.dump.enc`, root only, 14 days; node4 keeps the kit's own dumps, unencrypted, in `~/wbss/deploy/backups/` (14 days). Not in node1's archive: [below](#the-company-sites-database) |
+| The company site's database | node3 `/srv/company-backups/company-wbss-YYYYMMDDTHHMMSSZ.dump.enc`, root only, 14 days; node4 keeps the kit's own dumps, unencrypted, in `/var/lib/wbss/backups/` (14 days; linked from the kit's `deploy/backups`). Not in node1's archive: [below](#the-company-sites-database) |
 
 node1 pushes each copy into the drop box `/srv/homelab-sync/data/backups/`.
 `homelab-backup-intake.path` moves it out at once into `/srv/homelab-backups/`, which node1's
@@ -92,7 +92,7 @@ archive, which keeps 30 days and more copies.
 
 - **node4, 23:20 UTC** (`company-backup.timer`, `/usr/local/sbin/company-backup`): the kit's
   own `scripts/backup.sh` (`pg_dump` custom format, checked with `pg_restore --list`, 14
-  days in `~/wbss/deploy/backups/`). The newest dump is encrypted with the backup passphrase
+  days in `/var/lib/wbss/backups/`, linked from the kit's `deploy/backups`). The newest dump is encrypted with the backup passphrase
   (`/etc/homelab-company-backup/passphrase`, root 0600; the same cipher as the archive),
   decrypted back and compared byte for byte, then pushed to node3.
 - **node3**: node4's key logs in only as `company-drop`, only from `10.44.0.4`, and only as
@@ -119,7 +119,7 @@ Then as root on node4 (the passphrase file is there; elsewhere it is
 `vault_backup_passphrase`, fed with `-pass stdin`), in the kit's directory:
 
 ~~~bash
-cd /home/vpetukhov/wbss/deploy
+cd /srv/deploy/company/deploy
 openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass file:/etc/homelab-company-backup/passphrase \
   -in /var/tmp/company-wbss-<stamp>.dump.enc -out backups/wbss-<stamp>.dump
 chmod 600 backups/wbss-<stamp>.dump && rm /var/tmp/company-wbss-<stamp>.dump.enc

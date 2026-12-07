@@ -10,7 +10,8 @@ SSH="ssh -i {{ company_backup_key }} -o BatchMode=yes -o StrictHostKeyChecking=y
 
 cd "$KIT"
 scripts/backup.sh
-newest="$(find backups -maxdepth 1 -name 'wbss-*.dump' | sort | tail -n 1)"
+# -H: backups/ is a link into /var/lib/wbss since the kit's live directory moved.
+newest="$(find -H backups -maxdepth 1 -name 'wbss-*.dump' | sort | tail -n 1)"
 [ -n "$newest" ] || { echo "no dump in $KIT/backups" >&2; exit 1; }
 name="company-$(basename "$newest").enc"
 

@@ -23,6 +23,10 @@ all:
     homelab_domain: example.com         # services are named <service>.homelab.<domain>; DNS at Cloudflare
     # GitHub repositories that node4 deploys after a merge (M9), as owner/name.
     deploy_company_repo: owner/company-site
+    # Once the kit's live directory is the clean checkout (docs/runbooks/deploy-after-merge.md):
+    # deploy_company_enabled: true
+    # deploy_company_version: <the full commit the kit runs, from its deploy/.state/current>
+    # company_backup_kit_dir: /srv/deploy/company/deploy
     deploy_homelab_repo: owner/homelab-infrastructure
     lan_cidr: "192.0.2.0/24"            # SSH is accepted from this subnet and from wg1 only
     lan_gateway: 192.0.2.1              # the router; used by the lan_address role

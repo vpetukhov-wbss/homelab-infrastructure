@@ -1,8 +1,9 @@
 # Deploy after merge
 
 > **Status: live for HomeLab Pulse since 2026-12-07** (M9 in the [roadmap](../roadmap.md)).
-> Its first real deploy, the signed merge `025d9ec`, came after CI passed; the company site
-> joins after its live directory moves (a hold point, below).
+> Its first real deploy, the signed merge `025d9ec`, came after CI passed. The company site
+> joined on 2026-12-07: its live directory moved (the hold point, below) and its first
+> release is the signed commit `772571a`.
 
 node4 looks at each app's live branch every five minutes and deploys a new commit by
 itself, but only one that it can trust. Nothing pushes into the homelab: there is no
@@ -71,7 +72,23 @@ git checkout main && git merge --no-ff -S <branch> && git push origin main
 git log -1 --show-signature          # Good "git" signature for homelab-release
 ```
 
-For the company site, work is merged into `dev`; a release is a merge of `dev` into `main`.
+For the company site, work is merged into `dev` (pull requests in GitHub are fine there);
+a release is a merge of `dev` into `main`, made on node4 in `~/wbss`:
+
+```sh
+cd ~/wbss && git fetch origin && git switch main && git merge --ff-only origin/main
+git merge --no-ff -S origin/dev && git push origin main
+```
+
+A merge into `main` made in GitHub's web page is signed by GitHub, not by the release key,
+so it is refused ("no SSH signature") and nothing deploys; this is what happened to PRs
+#152 to #163 on 2026-12-07. When `main` already holds everything (so there is nothing left
+to merge), release its tip with a signed commit on top, without touching the working tree:
+
+```sh
+c=$(git commit-tree -S -p origin/main -m "release: main at <short>" 'origin/main^{tree}')
+git verify-commit "$c" && git push origin "$c:refs/heads/main"
+```
 
 Then watch it:
 
@@ -107,11 +124,15 @@ and the retry deployed.
 GitHub's SSH host keys are pinned for root from GitHub's API over verified TLS, not
 scanned.
 
-## Hold point: the company site's live directory
+## Hold point: the company site's live directory (passed 2026-12-07)
 
-Today the kit runs from `~/wbss/deploy`, which is also a working tree. Before the company
-site deploys itself, its live directory moves into a clean checkout (the owner's go-ahead
-first; the sites restart once, for seconds):
+The kit ran from `~/wbss/deploy`, which is also a working tree. Before the company site
+deploys itself, its live directory moves into a clean checkout (the owner's go-ahead
+first; the sites restart once, for seconds). Done on 2026-12-07 at `a774698`, after the
+owner's „деплойни main“: the settings, `.state` and the dumps are in `/var/lib/wbss` (root
+0700), linked from `/srv/deploy/company/deploy`; the kit's own check passed 18 of 18 there,
+and the nightly copy to node3 ran from the new directory (it needed `find -H`, since
+`backups` is now a link). The copies in `~/wbss/deploy` stay until step 6.
 
 1. The owner adds root's public key (the role prints it) to the company repository as a
    deploy key, **without** write access.
