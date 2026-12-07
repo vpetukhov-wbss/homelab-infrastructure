@@ -178,7 +178,8 @@
 
 # --- Run --------------------------------------------------------------------------------
 # Builds the three images from the release (tagged with it) and waits for every health
-# check. Compose recreates only what changed.
+# check. Compose recreates only what changed. It prints "Built" even for a fully cached
+# build, so only containers, networks and volumes count as a change.
 - name: Build and start the stack
   ansible.builtin.command:
     argv: [docker, compose, -p, "{{ bulgaria_project }}", -f, compose.yaml, -f, compose.staging.yaml,
@@ -186,7 +187,7 @@
            up, -d, --build, --wait, --wait-timeout, "600"]
     chdir: "{{ bulgaria_dir }}"
   register: bulgaria_up
-  changed_when: bulgaria_up.stderr is search('(Started|Created|Recreated|Built)')
+  changed_when: bulgaria_up.stderr is search('(Started|Created|Recreated)')
   become: true
   timeout: 3600
   when: not ansible_check_mode
@@ -256,3 +257,13 @@
   ansible.builtin.debug:
     var: bulgaria_check.stdout_lines
   when: not ansible_check_mode
+
+# The one step that is the owner's: their address and their password.
+- name: Install the owner's first-administrator command
+  ansible.builtin.template:
+    src: bulgaria-first-admin.sh.j2
+    dest: /usr/local/sbin/bulgaria-first-admin
+    owner: root
+    group: root
+    mode: "0755"
+  become: true

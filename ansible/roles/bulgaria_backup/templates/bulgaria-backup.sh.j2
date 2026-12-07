@@ -1,0 +1,40 @@
+#!/bin/bash
+# Managed by Ansible (homelab), role bulgaria_backup. Started by bulgaria-backup.timer.
+# The project takes the snapshot itself (scripts/staging-restore.sh): the database and
+# the stored files. With them goes the journal of deleted accounts, which a restore
+# replays. Encrypted, checked, copied to node3 and then reported to the application,
+# whose admin panel raises an alarm when the reports stop.
+set -Eeuo pipefail
+umask 077
+PASS_FILE="{{ bulgaria_drop.company_backup_pass_file }}"
+DEST="{{ bulgaria_drop.company_backup_drop_user }}@{{ hostvars[bulgaria_drop.company_backup_target_host].wg_overlay_ip }}"
+SSH="ssh -i {{ bulgaria_drop.company_backup_key }} -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10"
+
+writers=("{{ bulgaria.bulgaria_project }}-api-1" "{{ bulgaria.bulgaria_project }}-media-1")
+
+started="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+work="$(mktemp -d)"
+# Whatever happens, nothing stays frozen.
+trap 'docker unpause "${writers[@]}" > /dev/null 2>&1 || true; rm -rf "$work"' EXIT
+mkdir "$work/set"
+cd "{{ bulgaria.bulgaria_dir }}"
+# The project wants the database and the files from one moment, with writes paused (its
+# docs/operations/staging-acceptance.md): its two writers are frozen while they are read.
+docker pause "${writers[@]}" > /dev/null
+scripts/staging-restore.sh snapshot "{{ bulgaria.bulgaria_etc }}/staging.env" "$work/set"
+docker unpause "${writers[@]}" > /dev/null
+docker exec "{{ bulgaria.bulgaria_project }}-api-1" npm run --silent account-deletion-journal -- export \
+  > "$work/set/account-deletions.json"
+tar -C "$work/set" -cf "$work/set.tar" mongo.gz sftp.tar account-deletions.json
+
+name="archive-bulgaria-$(date -u +%Y%m%dT%H%M%SZ).tar.enc"
+openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass "file:$PASS_FILE" -in "$work/set.tar" -out "$work/$name"
+# A copy that does not decrypt to the set is not a copy.
+openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass "file:$PASS_FILE" -in "$work/$name" | cmp -s - "$work/set.tar"
+rsync -t -e "$SSH" "$work/$name" "$DEST:"
+echo "sent $name, $(stat -c %s "$work/$name") bytes"
+
+finished="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+printf '{"archive":"%s","startedAtUtc":"%s","finishedAtUtc":"%s","verifiedAtUtc":"%s"}\n' \
+  "$name" "$started" "$finished" "$finished" > "{{ bulgaria_backup_state }}/last-run.json"
+/usr/local/sbin/bulgaria-backup-report "{{ bulgaria_backup_state }}/last-run.json"

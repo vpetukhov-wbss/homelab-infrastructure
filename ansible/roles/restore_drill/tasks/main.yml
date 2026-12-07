@@ -113,3 +113,8 @@
   ansible.builtin.import_tasks: company.yml
   when: restore_drill_company | bool
   tags: [company]
+
+- name: TheBulgariaWeLost
+  ansible.builtin.import_tasks: bulgaria.yml
+  when: restore_drill_bulgaria | bool
+  tags: [bulgaria]

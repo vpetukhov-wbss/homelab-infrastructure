@@ -1,7 +1,8 @@
 #!/bin/bash
 # Managed by Ansible (homelab), role company_backup. Started by company-backup-intake.path
 # when a copy arrives, and daily by its timer for the pruning.
-# node4 pushes the company database's encrypted dumps into {{ company_backup_drop_root }}/in.
+# node4 pushes encrypted copies into {{ company_backup_drop_root }}/in: the company database's
+# dumps, and TheBulgariaWeLost's database and files (role bulgaria_backup).
 # Each one moves at once into {{ company_backup_store }}, which that account cannot reach, so
 # root on node4 can neither delete nor overwrite a copy that has arrived.
 set -euo pipefail
@@ -11,7 +12,7 @@ shopt -s nullglob
 # Names that start with a dot are rsync's own while a copy is on its way: left alone.
 for f in "$IN"/*; do
   name=${f##*/}
-  if [[ ! "$name" =~ ^company-wbss-[0-9]{8}T[0-9]{6}Z\.dump\.enc$ ]]; then
+  if [[ ! "$name" =~ ^(company-wbss-[0-9]{8}T[0-9]{6}Z\.dump|archive-bulgaria-[0-9]{8}T[0-9]{6}Z\.tar)\.enc$ ]]; then
     rm -rf "$f"
     echo "refused $name: not the name of a dump"
     continue
@@ -40,9 +41,9 @@ done
 # The kit's privacy notice keeps a backup {{ company_backup_keep_days }} days. A copy goes by the
 # date in its name, which node4 cannot change once the copy is here.
 cutoff="$(date -u -d "-{{ company_backup_keep_days }} days" +%Y%m%dT%H%M%SZ)"
-for f in "$STORE"/company-wbss-*.dump.enc; do
-  stamp=${f##*/company-wbss-}
-  stamp=${stamp%.dump.enc}
+for f in "$STORE"/company-wbss-*.dump.enc "$STORE"/archive-bulgaria-*.tar.enc; do
+  stamp=${f##*-}
+  stamp=${stamp%%.*}
   if [[ "$stamp" < "$cutoff" ]]; then
     rm -f "$f"
     echo "pruned ${f##*/}"

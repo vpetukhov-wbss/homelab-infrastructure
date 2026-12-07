@@ -1,0 +1,32 @@
+#!/bin/bash
+# Managed by Ansible (homelab), role bulgaria_backup.
+#
+#   bulgaria-backup-report <run.json>
+#
+# Tells TheBulgariaWeLost about one backup run: once for its database and once for the
+# files of its built-in storage. Calling it again for the same run, with a
+# restoreTestedAtUtc added, records the restore test. The identifiers it reports under
+# are written back into the file. The token stays inside the application's container.
+set -Eeuo pipefail
+umask 077
+run="${1:?usage: bulgaria-backup-report <run.json>}"
+REPORT="$(cat "$run")" LOCATION="{{ bulgaria_backup_storage_location }}" \
+  docker exec -i -e REPORT -e LOCATION "{{ bulgaria.bulgaria_project }}-api-1" node - > "$run.new" <<'JS'
+const { uuidv7 } = require('uuidv7');
+const { archive, ids = { MongoDb: uuidv7(), SftpOriginals: uuidv7() }, ...times } = JSON.parse(process.env.REPORT);
+(async () => {
+  for (const [scope, id] of Object.entries(ids)) {
+    const body = { scope, status: 'Succeeded', ...times };
+    if (scope === 'SftpOriginals') body.storageLocationId = process.env.LOCATION;
+    const response = await fetch(`http://127.0.0.1:3000/internal/operations/v1/backups/${id}`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${process.env.OPERATIONS_BACKUP_REPORT_TOKEN}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (!response.ok) throw new Error(`the application refused the ${scope} report: HTTP ${response.status}`);
+  }
+  console.log(JSON.stringify({ archive, ids, ...times }));
+})().catch((error) => { console.error(error.message); process.exit(1); });
+JS
+mv "$run.new" "$run"
+echo "reported to the application"

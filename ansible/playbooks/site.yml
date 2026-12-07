@@ -52,6 +52,8 @@
   ansible.builtin.import_playbook: company-backup.yml
 - name: TheBulgariaWeLost on node4
   ansible.builtin.import_playbook: bulgaria.yml
+- name: TheBulgariaWeLost backup
+  ansible.builtin.import_playbook: bulgaria-backup.yml
 - name: Controller environment
   ansible.builtin.import_playbook: controller.yml
 - name: LocalStack on node4
