@@ -57,8 +57,9 @@ Nothing in this platform may depend on the LAN being private.
 
 The router cannot reserve DHCP addresses. Each server sets a static address itself
 (the `lan_address` role on node1–node3 since 2026-12-04; NetworkManager on node4), and the router's DHCP pool
-(.110–.254) holds none of them. It forwards only TCP 2345 to node4 and UDP 51821–51824 to
-the four `wg1` endpoints.
+(.110–.254) holds none of them. It forwards TCP 2345 to node4, UDP 51821–51824 to the
+four `wg1` endpoints and, since 2026-12-07, TCP 443 and 80 to node1's Caddy, and nothing
+else.
 
 ### Overlay
 
@@ -85,8 +86,9 @@ removed on 2026-12-04, with node4's restored copy of it.
 
 `node1-gateway` is the only machine that listens on a public port other than SSH.
 Caddy has two listeners on two host addresses, so a private name cannot be served to the
-Internet by a mistake in a matcher. The public one, on the LAN address that the router
-forwards to, serves only the public names and aborts any other name. Since 2026-12-07
+Internet by a mistake in a matcher. The public one, on the LAN address (the router's
+target for TCP 443 and 80), serves only the public names and aborts any other name. Since
+2026-12-07
 those are `pulse.homelab.<domain>`, proxied over the overlay to Pulse's dashboard on node4,
 and the company's site: `<domain>` and `portal.<domain>`, proxied over the overlay to the
 site's own Caddy on node4 with its certificates checked, and `www.<domain>`, a redirect to
@@ -123,7 +125,7 @@ reachable only over WireGuard.
 | netconsole receiver | node3, from node1 and node2 | kernel netconsole | LAN `192.168.0.103:6666`/`:6667` UDP, each from its sender only | node3's journal (`journalctl -t netconsole-<host>`) | — | — |
 | LocalStack | node4 | 4.14.0 (community, digest-pinned, frozen), on a rootless Docker daemon as user `localstack`; S3, SQS, Lambda, EventBridge tested | overlay `:4566` | memory; a restart empties it | — (disposable by design) | redeploy: `localstack.yml` |
 | HomeLab Pulse receiver | node4 | this repository's .NET code on ASP.NET Core 10.0.15; image built on node4 from the commit | overlay `:5080`: the agents' ingest, the API, `/health/*`; never behind a public name | SQLite, `/opt/homelab/pulse/data/pulse.db`, raw samples 7 days | — (telemetry that rebuilds itself; config in Git and ansible-vault) | redeploy: `pulse.yml`, [pulse](../runbooks/pulse.md) |
-| HomeLab Pulse dashboard | node4 | nginx 1.30.8 (digest-pinned) serving the Angular build | overlay `:8088`: `/`, `/api/`, `/hubs/`; 404 for `/internal/*` and `/health/*`. Public through Caddy once the router forwards 443 | — | — | as above |
+| HomeLab Pulse dashboard | node4 | nginx 1.30.8 (digest-pinned) serving the Angular build | overlay `:8088`: `/`, `/api/`, `/hubs/`; 404 for `/internal/*` and `/health/*`. Public through Caddy since 2026-12-07 (checked through the router's forward from inside the home, not yet from outside) | — | — | as above |
 | Pulse agents | all four | this repository's Python code; systemd timers (15 s host, 60 s SMART and Docker) | — (they post to `10.44.0.4:5080` over `wg1`) | outbox `/var/lib/pulse-agent` | — | [pulse](../runbooks/pulse.md) |
 | Company site | node4 | the company's own deployment kit (a private repository, not managed here), commit `a774698`, since 2026-12-07: its own Caddy (`TLS_MODE=upstream`, certificates of its own authority), three ASP.NET sites (public site, administration, recipients' portal), PostgreSQL 18 | overlay `:80`, `:443`, the kit's Caddy; the Internet and the devices reach the public names through node1's Caddy, the administration only on the private listener | its PostgreSQL volume; dumps in the kit's `backups/` on node4 | **not yet**: not in the nightly archive, no copy off node4, no restore tested | [company-site](../runbooks/company-site.md); the kit's `scripts/rollback.sh` |
 | Backup job | node1 (+ copy on node3) | — | — | `~/backups` (21 complete), node3 30 days and always the newest 14 | monthly restore drill from node4 | [backup-restore](../runbooks/backup-restore.md) |
@@ -311,9 +313,11 @@ containers are configured without the Docker socket, and no job has run yet.
 - **Remote access over WireGuard, the rest.** The Windows laptop and the iPhone are peers
   since 2026-12-05; the Mac is not yet. SSH to node4 through a router forward (port 2345)
   is still open, a tracked gap that closes once the owner agrees.
-- **Public ingress.** No router port-forward to node1's 80/443 exists yet, so the public
-  listener, and with it the Pulse dashboard's and the company site's public names, is
-  reachable on the LAN only.
+- **Public ingress, the rest.** Since 2026-12-07 the router forwards TCP 443 and 80 to
+  node1, so the public listener, and with it the Pulse dashboard and the company site's
+  public names, is on the Internet. It was checked through that forward from inside the
+  home (the router loops its public address back): the public names answered and the
+  private ones did not. The check from a network outside the home is not done yet.
 - **Monitoring, the rest.** Pulse has no PostgreSQL, Redis or RabbitMQ probes yet (they
   need monitoring accounts), no Gitea Actions, app-host nginx or LocalStack readings, and
   it sends no alerts: those stay with the `alerts` role.

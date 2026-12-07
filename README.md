@@ -115,11 +115,12 @@ flowchart LR
     lanhost(["any device on the LAN"])
     peer(["a wg1 peer"])
 
-    internet -- "TCP 2345<br/>the only TCP router forward" --> laptop["node4 SSH :2345<br/>keys only · Fail2Ban"]
+    internet -- "TCP 2345" --> laptop["node4 SSH :2345<br/>keys only · Fail2Ban"]
+    internet -- "TCP 443 and 80<br/>forwarded since 2026-12-07" --> caddy
     internet -. "UDP 51821–51824 forwarded (2026-12-04)<br/>the owner's devices since 2026-12-05<br/>then 2345 is closed" .-> peer
 
     lanhost -- "SSH, LAN subnet only" --> nodessh["node1 :2222<br/>node2 :22 · node3 :22<br/>keys only · Fail2Ban"]
-    lanhost -- "HTTPS" --> caddy["node1 Caddy, public listener<br/>public names only, HSTS<br/>no router forward yet"]
+    lanhost -- "HTTPS" --> caddy["node1 Caddy, public listener<br/>public names only<br/>Pulse · the company's site"]
     lanhost -- "adds a route<br/>to 10.44.0.x" --x guard{{"overlay guard<br/>raw table: drops overlay<br/>traffic not from wg1"}}
     peer --> guard
     guard --> svc["overlay-only services<br/>PostgreSQL · Redis<br/>Sentinel · RabbitMQ<br/>Vault · SFTP<br/>Gitea · app host<br/>private names: Caddy's private listener"]
@@ -223,7 +224,9 @@ samples on disk and delivers them to a private receiver, which keeps the history
 drives a live dashboard. The agent, its JSON contracts, the receiver and the dashboard are
 here with their tests, and a Compose file for local development. **Since 2026-12-07 it
 runs**: an agent on all four machines, the receiver and the dashboard on node4, over
-WireGuard only. The public dashboard waits for the router to forward 443 to the edge.
+WireGuard; since the same day the router forwards 443 and 80 to the edge, which serves
+the dashboard publicly (checked through the router's forward from inside the home; the
+check from a network outside it is still to do).
 It sends no alerts yet. Operating it: [docs/runbooks/pulse.md](docs/runbooks/pulse.md).
 How it works, with sequence diagrams and
 flowcharts: [apps/homelab-pulse/README.md](apps/homelab-pulse/README.md).
@@ -243,15 +246,18 @@ flowcharts: [apps/homelab-pulse/README.md](apps/homelab-pulse/README.md).
 - health checks every five minutes on every machine, which send alerts through ntfy
   (since 2026-12-04; a stopgap until Pulse);
 - HomeLab Pulse: an agent on every machine, the receiver and the dashboard on node4,
-  over WireGuard (since 2026-12-07; public once the router forwards 443);
-- the company's site (its own deployment kit) on node4, on the overlay only behind the
-  edge (since 2026-12-07; public once the router forwards 443; its database is not in
-  the nightly backup yet).
+  over WireGuard, the dashboard also public through the edge (since 2026-12-07; checked
+  from inside the home through the router's forward, not yet from outside it);
+- the company's site (its own deployment kit) on node4 behind the edge (since
+  2026-12-07): the site, `www` and the recipients' portal public, the administration on
+  the overlay only; checked from inside the home through the router's forward, not yet
+  from outside it; its database is not in the nightly backup yet.
 
 **node4** was reinstalled headless on 2026-11-22 and is the controller again. Since
 2026-11-24 it has the firewall, the overlay guard and Fail2Ban, and it is on wg1;
-Docker, smartd and the watchdog run there too. Its SSH (2345, keys only) is the one TCP port the router forwards;
-since 2026-12-04 it also forwards UDP 51821–51824 to the four WireGuard endpoints, which no device uses yet.
+Docker, smartd and the watchdog run there too. Its SSH (2345, keys only) is the router's one TCP forward
+to it; since 2026-12-04 the router also forwards UDP 51821–51824 to the four WireGuard endpoints, and
+since 2026-12-07 TCP 443 and 80 to node1's edge.
 
 **Next:** the fixes that an audit found, in
 [docs/audit-remediation-plan.md](docs/audit-remediation-plan.md), including pending

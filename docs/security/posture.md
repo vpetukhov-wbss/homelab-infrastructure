@@ -16,7 +16,7 @@ What each machine listens on, and from where it can be reached.
 
 | Host | Reachable from the LAN | Overlay only (`10.44.0.x`, via `wg1`) | Loopback only |
 |---|---|---|---|
-| node1-gateway | 2222 SSH (LAN subnet only); 443 + 80 Caddy's public listener on the LAN address only (public names, today `pulse.homelab.<domain>` and the company's `<domain>`, `portal.<domain>` and `www.<domain>`, the last only a redirect; 80 only redirects them); 51821/udp WireGuard (router: 51821) | 443 + 80 Caddy's private listener (the private names, the company's `admin.homelab.<domain>` among them), 2022 SFTP, 8200 Vault, 26379 Sentinel, 5672 + 15672 RabbitMQ | — |
+| node1-gateway | 2222 SSH (LAN subnet only); 443 + 80 Caddy's public listener on the LAN address only (router: TCP 443 and 80 since 2026-12-07, so from the Internet too; public names, today `pulse.homelab.<domain>` and the company's `<domain>`, `portal.<domain>` and `www.<domain>`, the last only a redirect; 80 only redirects them); 51821/udp WireGuard (router: 51821) | 443 + 80 Caddy's private listener (the private names, the company's `admin.homelab.<domain>` among them), 2022 SFTP, 8200 Vault, 26379 Sentinel, 5672 + 15672 RabbitMQ | — |
 | node2-data-replica | 22 SSH (LAN subnet only); 51821/udp WireGuard (router: 51822) | 5432 PostgreSQL, 6379 Redis, 26379 Sentinel | — |
 | node3-data | 22 SSH (LAN subnet only); 51821/udp WireGuard (router: 51823); 6666 + 6667/udp netconsole, each from one sender's address (node1, node2) | 5432 PostgreSQL, 6379 Redis, 26379 Sentinel, 8080 nginx, 3000 + 2223 Gitea | — |
 | node4 (laptop) | 2345 SSH from any source, including the router forward (the tracked exception), 51821/udp WireGuard (router: 51824) | 4566 LocalStack (since 2026-12-06; no authentication: WireGuard is its only gate; rootless Docker, so ufw applies); 5080 Pulse receiver (ingest needs a per-node token; the API and `/health/*` are open) and 8088 Pulse dashboard (since 2026-12-07; Docker-published, so the guard keeps them off the LAN); 443 + 80 the company site's own Caddy (since 2026-12-07; Docker-published, so the guard keeps them off the LAN; the public names reach it through node1's Caddy) | — |
@@ -34,10 +34,12 @@ probed from the Internet none answered (2345, open by design, was left out). The
 rules and Docker's published ports cover IPv6 too, so "LAN only" relies on the router and
 on the machines having no global IPv6 address.
 
-**The router** (read on 2026-12-04, Technicolor, 2015 firmware) forwards only TCP 2345 →
-node4 and UDP 51821–51824 → `wg1` on node1–node4. A stale UDP 51820 → node4 forward was
-removed that day. UPnP and remote management are off, and its IPv6 firewall is on; the
-provider assigns no global IPv6 address. WireGuard sends nothing to a packet that does not
+**The router** (Technicolor, 2015 firmware) forwards TCP 2345 → node4 and UDP 51821–51824 →
+`wg1` on node1–node4 (read on 2026-12-04, when a stale UDP 51820 → node4 forward was
+removed), and since 2026-12-07 TCP 443 and 80 → node1's LAN address, where only Caddy's
+public listener answers (added by the owner in its web page, over WireGuard; see
+[PROJECT-CONTEXT §7](../PROJECT-CONTEXT.md#7-traps-discovered-the-hard-way)). Nothing else.
+UPnP and remote management are off, and its IPv6 firewall is on; the provider assigns no global IPv6 address. WireGuard sends nothing to a packet that does not
 come from a known key, so the four UDP ports answer only the owner's device keys. On
 2026-12-05 the Windows laptop and the iPhone shook hands with all four nodes from outside
 the building. The router cannot reserve DHCP addresses:
@@ -67,12 +69,14 @@ ports on `10.44.0.4` only, and the role asserts both addresses on every run:
 
 Tested the same day: from node3 along a LAN route to `10.44.0.4`, 5080, 8088 and 4566 got
 no answer; over `wg1`, 8088 answered 200. On node1's public listener (from the LAN,
-because the router does not forward 443 yet) `/` answered 200 with a
+before the router forwarded 443) `/` answered 200 with a
 Content-Security-Policy, HSTS, `nosniff` and exactly one `X-Frame-Options: DENY`, while
-`/internal/v1/telemetry` and `/health/ready` answered 404. Once the router forwards 443,
-the dashboard is public by the owner's decision (2026-12-06). It shows node aliases
-(`gateway`, `data-1`, `data-2`, `controller`), metrics, hardware models and which services
-run and in what state; never host names or serial numbers. The nginx in front:
+`/internal/v1/telemetry` and `/health/ready` answered 404. Since the router's forward of
+443 and 80 the same day the dashboard is public, by the owner's decision (2026-12-06):
+through that forward, from inside the home, `pulse.homelab.<domain>` answered 200 and 80
+redirected (308) to HTTPS. Not yet checked from a network outside the home. It shows node
+aliases (`gateway`, `data-1`, `data-2`, `controller`), metrics, hardware models and which
+services run and in what state; never host names or serial numbers. The nginx in front:
 - trusts `X-Forwarded-For` only from private ranges;
 - limits each visitor to 10 requests/s (burst 40) on `/api/` and `/hubs/`, and to 10 hub
   connections;
@@ -105,7 +109,7 @@ second hop is encrypted and verified, not skipped.
 - **Timeouts**, for every site on node1: request headers within 10 s, idle connections
   closed after 2 m.
 
-Tested the same day: on node1's public listener (from the LAN, as for Pulse) the apex 200 with its page (6.9 KB and the kit's headers), `www` 308 to the apex, `portal` 404 with its page at `/` (its sign-in has its own path), the administration `000` on 443; over the overlay the administration answered 302 to its sign-in. On node4's
+Tested the same day: on node1's public listener (from the LAN, as for Pulse) the apex 200 with its page (6.9 KB and the kit's headers), `www` 308 to the apex, `portal` 404 with its page at `/` (its sign-in has its own path), the administration `000` on 443; over the overlay the administration answered 302 to its sign-in. After the router's forward, through it from inside the home: the apex 200 with its page, `www` 308 to the apex, `portal` 404 with its page at `/`, 80 redirecting each (308) to HTTPS, and `admin.`, `vault.`, `git.` and `rabbitmq.homelab.<domain>` no answer (`000`) on 443 and 80; from a network outside the home not yet. On node4's
 LAN address 80 and 443 do not answer, and from node3 along a LAN route to `10.44.0.4` neither
 did. The kit's
 database has no copy off node4 yet (Known gaps), and no administration account exists.
@@ -204,7 +208,8 @@ to "allow routed"). Inbound:
 - on `wg1`, SSH only from the devices' range `10.44.1.0/24`.
 
 Beyond that, node1 opens 80/443 through Docker's publishing (ufw does not decide them):
-the public listener on the LAN address, the private one on the overlay address. The legacy `wg0` port and its SSH rule were removed on
+the public listener on the LAN address, which the router forwards to since 2026-12-07, the
+private one on the overlay address. The legacy `wg0` port and its SSH rule were removed on
 2026-12-04.
 
 ### netconsole (node3)
@@ -343,7 +348,7 @@ Gitea snapshots, pulled into the next archive).
 | **No outside heartbeat** | Since 2026-12-04 every node sends alerts through ntfy, and a dead node is reported by the others. A power or Internet cut of the whole house sends nothing. Whoever learns the ntfy topic can read the alerts | An outside heartbeat (plan R2.1, owner's decision); later HomeLab Pulse |
 | **Vault holds nothing yet** | Secrets still sit in ansible-vault files. Since 2026-12-05 the paper unseal key alone can make a new root token: anyone on the overlay can start or cancel a `generate-root` attempt, and only the key finishes it | The restore drill with the paper key, then the first consumers (roadmap M7). The nightly Raft snapshot runs since 2026-12-06 |
 | **Cloudflare token on node1** | Since 2026-12-07 Caddy (DNS-01) and `homelab-ddns` hold a token that can edit every record of the company's zone. Whoever owns node1 can repoint the mail (MX) or any name, or get certificates for the zone. Cloudflare cannot scope a token to some records only | Move `_acme-challenge` for `homelab.` to a zone of its own (CNAME delegation) and give node1 a token for that zone only; the DDNS records would then need the same. Until then: node1 is already the security boundary, and the token is in the leak runbook |
-| **No public ingress yet** | Caddy serves the public names over HTTPS since 2026-12-07 (the Pulse dashboard with HSTS, and the company's site with the kit's own headers), but the router forwards neither 80 nor 443, so nothing is reachable from the Internet | The router forward of TCP 443 and 80 to node1, then the check from outside (roadmap M6) |
+| **Public ingress not yet checked from outside** | Changed 2026-12-07: the router forwards TCP 443 and 80 to node1, so the public names (the Pulse dashboard with HSTS, and the company's apex, `www` and portal with the kit's own headers) are on the Internet. Through that forward, from inside the home, they answered and the private names did not; the attacker's own path, from a network outside the home, has not been tested yet | The check from outside without WireGuard (for example mobile data): public names HTTPS-only, private names and every administrative port no answer (roadmap M6) |
 | **The company site's database has no backup off node4** | Since 2026-12-07 the company's site keeps its PostgreSQL 18 on node4. The kit's `scripts/backup.sh` writes dumps on node4 only, with no daily timer; the nightly archive does not include it, and no restore has been tested. Losing node4's disk loses the site's data | The kit's daily dump into the nightly archive and its copy on node3, then a restore drill, before the names are announced ([runbook](../runbooks/company-site.md), go-live step 5) |
 | **Backup key next to the archives** | Whoever takes node1's disk can decrypt its archives | Encrypt to an `age` public key; keep the identity offline |
 | **No off-site backup** | Both copies are in the same building | Weekly copy off site |
@@ -351,7 +356,7 @@ Gitea snapshots, pulled into the next archive).
 | **node4's account is root on every node** | The vault password file opens the sudo passwords; the account takes logins from the Internet | M4 removes the Internet path; plan R8.9 |
 | **`docker` group = root** | The admin SSH key alone is root on node1–3; node4's account is in neither `docker` nor `lxd` | Move compose tasks to `become`, drop the group |
 | **Pulse's Docker producer holds the `docker` group** | `pulse-docker.service` on every node runs with the `docker` group while it inspects containers, which is root on that host. A flaw in the producer could be used as root | Accepted (2026-12-07). Compensating: no network, no capabilities, a read-only system and an allowlist of container names ([above](#homelab-pulse-agents)) |
-| **node4 SSH is Internet-forwarded** | The one genuinely public attack surface; key-only auth and Fail2Ban stand in front of it, and the firewall has to let 2345 in from anywhere | M4: remove the forward and the exception (`inventory/group_vars/controller/firewall.yml`), use WireGuard for remote access |
+| **node4 SSH is Internet-forwarded** | Besides node1's Caddy (public by design since 2026-12-07), the one public attack surface; key-only auth and Fail2Ban stand in front of it, and the firewall has to let 2345 in from anywhere | M4: remove the forward and the exception (`inventory/group_vars/controller/firewall.yml`), use WireGuard for remote access |
 | **CI job containers reach overlay services** | A job can open connections to PostgreSQL, Redis and RabbitMQ; only passwords stop it | Rules in `DOCKER-USER` before the first pipeline (plan R4.8) |
 | **Reused sudo password** | node1–3 share one sudo password (node4 has its own) | Per-host passwords, kept in Vault (initialised, still empty) |
 | **PostgreSQL superuser over the overlay** | Every user incl. superuser may connect from `10.44.0.0/24` | A `pg_read_all_data` role for backups; superuser local-only |

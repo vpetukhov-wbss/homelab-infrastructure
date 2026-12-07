@@ -203,9 +203,11 @@ records on the overlay address: they say which services exist, nothing more.
 `homelab-ddns` (a systemd timer on node1, every five minutes) keeps the public names on the
 home address, which it reads from Cloudflare's own trace endpoint.
 
-**No router port-forward to node1's 80/443 exists yet**, so the public listener is
-LAN-reachable only. That includes the Pulse dashboard (over WireGuard it answers at
-`http://10.44.0.4:8088`) and the company's site.
+**Since 2026-12-07 the router forwards TCP 443 and 80 to node1**, so the public listener,
+and with it the Pulse dashboard and the company's site, is on the Internet. Through that
+forward, from inside the home (the router loops its public address back), the public names
+answered and the private names did not (no answer on 443 or 80). A check from a network
+outside the home has not been made yet.
 
 **The company's site** (2026-12-07, [runbook](runbooks/company-site.md)) is a deployment
 kit of its own, not managed by this repository. Its Caddy on node4 serves the names with
@@ -221,11 +223,13 @@ devices (plan R4.5), and since 2026-12-07 at `https://git.homelab.<domain>`; the
 `http://10.44.0.1/git/` redirects there. The app host no longer gets unknown names from
 Caddy: each deployed application will get its own public name.
 
-The router forwards, as of 2026-12-04:
+The router forwards, as of 2026-12-07:
 
 | External | To | Purpose |
 |---|---|---|
 | TCP 2345 | node4 :2345 | SSH, the tracked exception until WireGuard remote access works |
+| TCP 443 | node1 :443 | Caddy's public listener (since 2026-12-07) |
+| TCP 80 | node1 :80 | Caddy's public listener, redirects to HTTPS only (since 2026-12-07) |
 | UDP 51821 | node1 :51821 | WireGuard `wg1` |
 | UDP 51822 | node2 :51821 | WireGuard `wg1` |
 | UDP 51823 | node3 :51821 | WireGuard `wg1` |
@@ -234,8 +238,8 @@ The router forwards, as of 2026-12-04:
 A stale UDP 51820 → node4 forward (nothing listened there) was removed the same day.
 UPnP and remote management are off, and the IPv6 firewall is on; the provider assigns no
 global IPv6 address. WireGuard answers only peers whose keys it holds: since 2026-12-05 the owner's Windows
-laptop and iPhone, and the Mac's key. The one genuinely
-Internet-facing service is SSH on node4 (2345).
+laptop and iPhone, and the Mac's key. The Internet-facing services are Caddy's public
+listener on node1 (443 and 80, public names only) and SSH on node4 (2345).
 
 ---
 
@@ -636,8 +640,17 @@ booted without a watchdog. The role now asks which driver owns `watchdog0`.
   answers. A `header` block that deletes a field is deferred on its own, which is why the
   hardening block never doubled anything.
 - **The router rejects a forwarding rule whose description is over 14 characters,** with
-  only "Error converting one or more entries". Its web UI can also hang for minutes after
-  a scripted login.
+  only "Error converting one or more entries".
+- **The router's web page does not take a scripted login reliably.** One scripted login
+  had worked; on 2026-12-07 the login POST timed out after 60 s twice, and each time the
+  web page then refused connections for about a minute. The owner was away from home, so
+  a throwaway Caddy container on node4's overlay address (`10.44.0.4:8091`; `Host`,
+  `Referer`, `Origin` and `Location` rewritten; every capability dropped except
+  `NET_BIND_SERVICE`; read-only) relayed the page to the owner's browser over WireGuard.
+  It did not answer from the LAN, and it was removed right after (the container gone, no
+  rule for 8091 left). From the browser the TCP 443 and 80 forwards went in at once. For
+  the router, use the owner's browser, through such a relay when they are away, not a
+  script.
 - **hwmon numbers follow probe order,** so a temperature path such as `hwmon2` can change
   at a reboot. `pulse.yml` finds the sensor by name at deploy time; after a kernel or
   hardware change, run it again.
@@ -826,8 +839,9 @@ alert the owner saw dates from before the init. Its "recovered" came at 10:05 on
   node3 now reads netplan's file. Replication kept streaming, no Sentinel logged a down
   event, the containers kept running and Caddy still answers. The router's DHCP pool is
   .110–.254. It forwards UDP 51821–51824 to the four `wg1` endpoints and TCP 2345 to
-  node4, and nothing else. A UDP probe from node4 to the public address on 51822 reached
-  node2's `eno1` on 51821 through the router's NAT. That is not yet a test from outside,
+  node4, and nothing else (TCP 443 and 80 to node1 followed on 2026-12-07). A UDP probe
+  from node4 to the public address on 51822 reached node2's `eno1` on 51821 through the
+  router's NAT. That is not yet a test from outside,
   and no server's static address is proven by a reboot yet.
 - **Kernel messages from node1 and node2 reach node3, 2026-12-04.** netconsole sends
   unicast to node3's MAC on UDP 6666 and 6667. node3's ufw accepts each port from its own
@@ -859,7 +873,9 @@ alert the owner saw dates from before the init. Its "recovered" came at 10:05 on
   all four nodes report. 19 of 19 services read "available". From node3 along a LAN
   route to `10.44.0.4`, 5080, 8088 and 4566 got no answer. Caddy's public listener serves
   `pulse.homelab.<domain>` with CSP, HSTS and one `X-Frame-Options`, checked on the LAN
-  listener; not from the Internet yet (no router forward). A second run changes nothing.
+  listener, and since the router's forward the same day through it from inside the home
+  (200, and 308 to HTTPS on 80); not yet from a network outside the home. A second run
+  changes nothing.
 - **The company's site behind the edge, 2026-12-07** ([runbook](runbooks/company-site.md)).
   The kit (commit `a774698`, its own Caddy, three ASP.NET sites, PostgreSQL 18) runs on
   node4 in `TLS_MODE=upstream`, on `10.44.0.4:80` and `:443` only; node4's LAN address
@@ -868,8 +884,15 @@ alert the owner saw dates from before the init. Its "recovered" came at 10:05 on
   checked from the LAN: the apex 200 with its page (6.9 KB and the kit's headers), `www` 308 to the apex, `portal` 404 with its page at `/` (its sign-in has its own path), the administration no answer; over the overlay the administration 302 to its sign-in, Pulse still 200. The
   kit's proxy sees node1 as `10.44.0.1`; in a throwaway copy of it a visitor's address from
   node1 was passed on and one forged from node3 was ignored. A second edge run changes
-  nothing. Not from the Internet yet (no router forward), and its database is not in the
-  nightly backup.
+  nothing. Public since the router's forward the same day (below); not yet checked from a
+  network outside the home, and its database is not in the nightly backup.
+- **The router forwards TCP 443 and 80 to node1, 2026-12-07.** The owner added the two
+  rules in the router's web page, in a browser over WireGuard (the scripted login hung; see
+  §7, "Smaller ones"). Through the forward, from inside the home (the router loops its
+  public address back): `<domain>` 200 with its page, `www` 308 to the apex, `portal` 404
+  with its page at `/`, `pulse.homelab.<domain>` 200, and 80 a 308 to HTTPS for each;
+  `admin.`, `vault.`, `git.` and `rabbitmq.homelab.<domain>` no answer on 443 or 80. The
+  check from a network outside the home, the attacker's path itself, is still to do.
 - **node3's backup copies are out of node1's reach, 2026-12-04.** node1 pushes into a
   drop box. node3 moves each copy at once into `/srv/homelab-backups` (root only),
   refusing names it already holds. With the sync key, as root on node1, an overwrite and
@@ -886,14 +909,14 @@ alert the owner saw dates from before the init. Its "recovered" came at 10:05 on
 | **node2 reboot (kernel -149 → -151, since 11-25)** | The Windows USB stick comes out first. Its address is static now, so the reboot also proves that it persists. |
 | **100 Mb/s links, BIOS power-on-after-AC-loss** | Physical/BIOS. |
 | **node4 converged (roadmap M3)** | Only the reboot onto kernel -44 is left, which also proves that the firewall comes back. Its SSH (2345, key-only) stays open to any source until M4. |
-| **TLS at the edge** | Certificates and both Caddy listeners since 2026-12-07. Left: the router forward of TCP 443 and 80 to node1 (the owner's step), then the check from outside. |
-| **The company's site** | Live behind the edge on the overlay since 2026-12-07 ([runbook](runbooks/company-site.md)). Left: the router forward; its database dump into the nightly archive and off node4, with a restore tested (today the dumps stay on node4, with no daily timer); the kit's own "Before launch" gates; the owner's confirmation of the legal form and full address; the first administration account. |
+| **TLS at the edge** | Certificates and both Caddy listeners since 2026-12-07, and the router forward of TCP 443 and 80 to node1 the same day (the owner's step), checked through it from inside the home. Left: the check from a network outside the home (for example mobile data). |
+| **The company's site** | Live behind the edge since 2026-12-07, public through the router's forward the same day, the administration on the overlay only ([runbook](runbooks/company-site.md)). Left: the kit's check from outside the home; its database dump into the nightly archive and off node4, with a restore tested (today the dumps stay on node4, with no daily timer); the kit's own "Before launch" gates; the owner's confirmation of the legal form and full address; the first administration account. |
 | **Remote access over WireGuard** | Works for the Windows laptop and the iPhone (2026-12-05, tested from outside the house); the Mac's file is made, not imported ([runbook](runbooks/remote-access.md)). Port 2345 stays open until the owner decides to close it. |
 | **node1 stops on its own** | Five stops without a shutdown since 2026-11-05, the last on 11-30. netconsole records the next one (2026-12-04); memtest86+ and the power supply are the owner's (plan R2.6). |
 | **Backup key offline (`age`), off-site copy** | Design decision on where the key and the off-site copy live. |
 | **Gitea has no user** | Registration is off and no admin was ever created, so nobody can sign in (found 2026-11-24). The owner creates the first one in their own terminal. |
 | **Alerts** | Deployed on 2026-12-04 ([runbook](runbooks/alerts.md)). The owner's iPhone is subscribed (test message received 2026-12-05). Left: an outside heartbeat (decision) for a whole-house outage. |
-| **Monitoring and metrics** | HomeLab Pulse deployed on 2026-12-07 ([runbook](runbooks/pulse.md)). Left: probes for PostgreSQL, Redis and RabbitMQ (they need monitoring accounts in the data roles), Gitea Actions, the app host's nginx and LocalStack; the public name waits for the router forward. Pulse sends no alerts; the `alerts` role does. |
+| **Monitoring and metrics** | HomeLab Pulse deployed on 2026-12-07 ([runbook](runbooks/pulse.md)). Left: probes for PostgreSQL, Redis and RabbitMQ (they need monitoring accounts in the data roles), Gitea Actions, the app host's nginx and LocalStack; the public name, public since 2026-12-07, is not yet checked from outside the home. Pulse sends no alerts; the `alerts` role does. |
 
 ### The single largest risk
 

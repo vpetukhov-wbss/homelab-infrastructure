@@ -7,7 +7,8 @@ receiver. The receiver keeps the history and drives a live dashboard.
 > The Python agent, .NET receiver and Angular dashboard are in this repository.
 > Deployed on 2026-12-07: an agent on all four machines, the receiver and the dashboard
 > on node4, on the overlay only ([runbook](../../docs/runbooks/pulse.md)). The public name
-> waits for the router to forward TCP 443 and 80 to the edge.
+> goes through Caddy on node1; the router forwards TCP 443 and 80 there since 2026-12-07
+> (checked through the forward from inside the home, not yet from outside).
 
 | Part | Where | State |
 |---|---|---|
