@@ -1,11 +1,27 @@
 # Managed by Ansible (homelab), role bulgaria_archive: the homelab's changes to the
 # project's staging mode, applied after compose.yaml and compose.staging.yaml.
 services:
+  mongo:
+    # The homelab's pinned 8.0 release; the project asks for "mongo:8.0".
+    image: {{ mongodb_image }}
+    # The project's own command, plus the cache cap.
+    command: ["mongod", "--replSet", "rs0", "--bind_ip_all", "--wiredTigerCacheSizeGB", "{{ bulgaria_mongo_cache_gb }}"]
+    mem_limit: {{ bulgaria_memory_limits.mongo }}
+  opensearch:
+    mem_limit: {{ bulgaria_memory_limits.opensearch }}
   api:
     environment:
       # node1's Caddy, then the project's own: the visitor is two hops away.
       APP_TRUST_PROXY_HOPS: 2
+    mem_limit: {{ bulgaria_memory_limits.api }}
+  media:
+    mem_limit: {{ bulgaria_memory_limits.media }}
+  web:
+    mem_limit: {{ bulgaria_memory_limits.web }}
+  sftp:
+    mem_limit: {{ bulgaria_memory_limits.sftp }}
   edge:
     # Plain HTTP on node4's overlay address only; node1's Caddy holds the certificate.
     ports: !override
       - "{{ wg_overlay_ip }}:{{ bulgaria_port }}:80"
+    mem_limit: {{ bulgaria_memory_limits.edge }}

@@ -11,6 +11,7 @@ answer as itself, without credentials:
   address, an error ('E') means it does not.
 - Redis and Sentinel: PING; "-NOAUTH" means reachable and password-protected.
 - RabbitMQ: the AMQP 0-9-1 header; the broker answers with Connection.Start.
+- MongoDB: a "hello" command; mongod answers it before authentication.
 - SSH-based (SFTP, Gitea SSH): the server's banner.
 - HTTP(S): the status line. Vault's certificate is self-signed, so this probe does not
   verify it; it only checks that Vault answers.
@@ -43,9 +44,10 @@ SERVICES = [
     ("Gitea SSH", "10.44.0.3", 2223, "ssh"),
     ("App host", "10.44.0.3", 8080, "http"),
     ("LocalStack", "10.44.0.4", 4566, "http"),
+    ("MongoDB", "10.44.0.4", 27017, "mongo"),
 ]
 # The private names Caddy serves on node1's overlay address (edge_private_sites).
-NAMES = ["vault", "git", "rabbitmq"]
+NAMES = ["vault", "git", "rabbitmq", "bulgaria"]
 EDGE = "10.44.0.1"
 # Health endpoints, where "/" says little or nothing.
 PATHS = {8200: "/v1/sys/health", 4566: "/_localstack/health"}
@@ -77,6 +79,15 @@ def probe(host, port, kind, name=None):
             sock.sendall(b"AMQP\x00\x00\x09\x01")
             data = recv(sock)
             return data[:1] == b"\x01", "Connection.Start" if data[:1] == b"\x01" else repr(data[:20])
+        if kind == "mongo":
+            # OP_MSG carrying {hello: 1, $db: "admin"}, which needs no authentication.
+            fields = b"\x10hello\0" + struct.pack("<i", 1)
+            fields += b"\x02$db\0" + struct.pack("<i", 6) + b"admin\0"
+            body = struct.pack("<I", 0) + b"\0" + struct.pack("<i", len(fields) + 5) + fields + b"\0"
+            sock.sendall(struct.pack("<iiii", len(body) + 16, 1, 0, 2013) + body)
+            data = recv(sock)
+            ok = len(data) >= 16 and struct.unpack("<i", data[12:16])[0] == 2013
+            return ok, "answers hello" if ok else repr(data[:20])
         if kind == "ssh":
             data = recv(sock).decode(errors="replace").strip()
             return data.startswith("SSH-"), data[:40] or "no banner"
