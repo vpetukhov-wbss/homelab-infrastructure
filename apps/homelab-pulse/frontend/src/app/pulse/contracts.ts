@@ -77,11 +77,13 @@ export const serviceKinds = [
 ] as const;
 export type ServiceKind = (typeof serviceKinds)[number];
 export type ServiceValue = string | number | boolean | null;
+/** A metric is a value, a list (not shown on the card), or one level of named values. */
+export type ServiceMetric = ServiceValue | unknown[] | { readonly [field: string]: unknown };
 
 export interface ServiceReading extends Omit<Reading, 'status'> {
   status: ServiceStatus;
   alias: string;
-  metrics: Record<string, ServiceValue | unknown[]> | null;
+  metrics: Record<string, ServiceMetric> | null;
   signals: HealthSignal[];
 }
 
