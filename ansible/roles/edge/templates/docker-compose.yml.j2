@@ -1,15 +1,24 @@
 # Managed by Ansible (homelab) — node1 edge stack
-# Caddy is the ONLY public service (80/443). Vault + SFTP bind to the overlay IP only.
+# Caddy is the ONLY public service: 80/443 on the LAN address, which the router forwards.
+# Its private listener, Vault and SFTP bind to the overlay address only.
 services:
   caddy:
-    image: {{ image_caddy }}
+    # A local build: the official image plus the Cloudflare DNS plugin (caddy-build/).
+    image: {{ edge_caddy_image }}
+    pull_policy: never
     container_name: caddy
     restart: unless-stopped
     ports:
-      - "80:80"
-      - "443:443"
+      - "{{ edge_lan_ip }}:80:80"
+      - "{{ edge_lan_ip }}:443:443"
+      - "{{ wg_overlay_ip }}:80:8080"
+      - "{{ wg_overlay_ip }}:443:8443"
+    # CF_API_TOKEN, for DNS-01. The file is readable by its owner only.
+    env_file: {{ stack_dir }}/cloudflare.env
     volumes:
       - {{ stack_dir }}/Caddyfile:/etc/caddy/Caddyfile:ro
+      # Vault's certificate (not its key), to check Vault's TLS when proxying to it.
+      - {{ stack_dir }}/vault-tls/vault.crt:/etc/caddy/vault.crt:ro
       - caddy_data:/data
       - caddy_config:/config
 

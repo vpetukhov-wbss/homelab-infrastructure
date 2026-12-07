@@ -5,7 +5,12 @@
 # Upgrade deliberately: change the pin here, run the owning playbook, verify.
 image_postgres: "postgres:16@sha256:dd2bf3ce2dc83a81674cf7f217fcfd8a5009a4b325dda5b843bfee82a06cff6f"  # 16.16, Debian trixie
 image_redis: "redis:7.4.12-alpine"
-image_caddy: "caddy:2.11.9-alpine"
+# Caddy runs as a local build with one plugin, the Cloudflare DNS provider (DNS-01
+# certificates). Both stages are pinned by digest; the plugin by tag, checked against the
+# Go checksum database during the build. Change all three together.
+image_caddy: "caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0"
+image_caddy_builder: "caddy:2.11.9-builder-alpine@sha256:86e132d1d6db8850352b2dbc15f82a4cb25363ac305ee41e11405873e5931f37"
+caddy_dns_cloudflare_version: "v0.2.4"
 image_vault: "hashicorp/vault:2.2.2@sha256:dfa48c2fa2b0099ccb47681ec5c4804bf5aec9d6879ecfee07ad4b92a5427ad6"  # 2026-11-11; runs as uid 100
 image_sftp: "atmoz/sftp:alpine@sha256:c5fb9e4beb8b7054a4c0b65c5e11df47cc20da95ad6002e88aecff62bab06372"  # no version tags upstream
 rabbitmq_image: "rabbitmq:3.13.7-management-alpine"

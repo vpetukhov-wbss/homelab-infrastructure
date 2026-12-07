@@ -1,0 +1,25 @@
+# Managed by Ansible (homelab) — the public names follow the home address
+[Unit]
+Description=Keep the public names on the home address (Cloudflare DNS)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+# CF_API_TOKEN. Read by the service manager, so the account below never reads the file.
+EnvironmentFile={{ stack_dir }}/cloudflare.env
+Environment=DDNS_ZONE={{ homelab_domain }}
+Environment="DDNS_NAMES={% for site in edge_public_sites %}{{ site.name }}.{{ homelab_names }} {% endfor %}"
+ExecStart=/usr/local/sbin/homelab-ddns
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+CapabilityBoundingSet=
+SystemCallArchitectures=native

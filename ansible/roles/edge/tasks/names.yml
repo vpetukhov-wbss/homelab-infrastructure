@@ -1,0 +1,206 @@
+---
+# The service names in Cloudflare DNS, the updater that keeps the public ones on the home
+# address, and the checks along the paths a user and an outsider take.
+
+# --- Records ---------------------------------------------------------------------------
+# Run on the controller: the module needs nothing from this node, and the token is in
+# its argument spec as no_log.
+- name: Point the private names at the overlay address
+  community.general.cloudflare_dns:
+    api_token: "{{ vault_cloudflare_api_token }}"
+    zone: "{{ homelab_domain }}"
+    record: "{{ item.name }}.{{ homelab_names | regex_replace('\\.' ~ (homelab_domain | regex_escape) ~ '$', '') }}"
+    type: A
+    value: "{{ wg_overlay_ip }}"
+    proxied: false
+    ttl: 300
+    solo: true
+  loop: "{{ edge_private_sites }}"
+  loop_control:
+    label: "{{ item.name }}"
+  delegate_to: localhost
+
+# CAA is looked up from the name towards the root, and the first set found applies: these
+# cover every name under homelab_names and leave the company's apex alone.
+- name: Allow one certificate authority for the service names
+  community.general.cloudflare_dns:
+    api_token: "{{ vault_cloudflare_api_token }}"
+    zone: "{{ homelab_domain }}"
+    record: "{{ homelab_names | regex_replace('\\.' ~ (homelab_domain | regex_escape) ~ '$', '') }}"
+    type: CAA
+    flag: 0
+    tag: "{{ item }}"
+    value: "{{ edge_caa_issuer }}"
+    ttl: 3600
+  loop: [issue, issuewild]
+  delegate_to: localhost
+
+# --- The address updater -----------------------------------------------------------------
+- name: Install homelab-ddns
+  ansible.builtin.copy:
+    src: homelab-ddns
+    dest: /usr/local/sbin/homelab-ddns
+    owner: root
+    group: root
+    mode: "0755"
+  become: true
+
+- name: Install its service and timer
+  ansible.builtin.template:
+    src: "homelab-ddns.{{ item }}.j2"
+    dest: "/etc/systemd/system/homelab-ddns.{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [service, timer]
+  become: true
+  register: edge_ddns_units
+
+- name: Enable the timer
+  ansible.builtin.systemd_service:
+    name: homelab-ddns.timer
+    enabled: true
+    state: started
+    daemon_reload: "{{ edge_ddns_units.changed }}"
+  become: true
+  # On a first check-mode run the units are not installed yet.
+  when: not (ansible_check_mode and edge_ddns_units.changed)
+
+# Once now, so the public records exist before anything checks them. A failure here
+# shows the script's own message.
+- name: Run homelab-ddns once
+  ansible.builtin.systemd_service:
+    name: homelab-ddns.service
+    state: started
+  become: true
+  changed_when: false
+  when: not ansible_check_mode
+
+# --- Checks, from the controller -----------------------------------------------------------
+- name: Note whether the certificates are real
+  ansible.builtin.set_fact:
+    edge_acme_production: "{{ edge_acme_ca is search('acme-v02\\.api\\.letsencrypt\\.org') }}"
+
+- name: Check that the private names resolve to the overlay address
+  ansible.builtin.command: dig +short A {{ item.name }}.{{ homelab_names }} @1.1.1.1
+  loop: "{{ edge_private_sites }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: edge_private_dns
+  until: edge_private_dns.stdout == wg_overlay_ip
+  retries: 20
+  delay: 6
+  changed_when: false
+  delegate_to: localhost
+  check_mode: false
+
+# DNS-01 issuance takes a minute or two after a fresh start.
+  when: not ansible_check_mode
+
+
+- name: Wait until the private listener serves the wildcard certificate
+  ansible.builtin.shell:
+    cmd: |
+      set -o pipefail
+      echo | timeout 10 openssl s_client -connect {{ wg_overlay_ip }}:443 \
+        -servername vault.{{ homelab_names }} {{ '-verify_return_error' if edge_acme_production else '' }} 2>/dev/null |
+        openssl x509 -noout -ext subjectAltName
+    executable: /bin/bash
+  register: edge_private_cert
+  until: ('DNS:*.' ~ homelab_names) in edge_private_cert.stdout
+  retries: 40
+  delay: 6
+  changed_when: false
+  delegate_to: localhost
+  check_mode: false
+  when: not ansible_check_mode
+
+- name: Wait until the public listener serves each public name's certificate
+  ansible.builtin.shell:
+    cmd: |
+      set -o pipefail
+      echo | timeout 10 openssl s_client -connect {{ edge_lan_ip }}:443 \
+        -servername {{ item.name }}.{{ homelab_names }} {{ '-verify_return_error' if edge_acme_production else '' }} 2>/dev/null |
+        openssl x509 -noout -ext subjectAltName
+    executable: /bin/bash
+  loop: "{{ edge_public_sites }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: edge_public_cert
+  # Caddy serves a name that the managed wildcard covers with the wildcard itself.
+  until: >-
+    ('DNS:' ~ item.name ~ '.' ~ homelab_names) in edge_public_cert.stdout
+    or ('DNS:*.' ~ homelab_names) in edge_public_cert.stdout
+  retries: 40
+  delay: 6
+  changed_when: false
+  delegate_to: localhost
+  check_mode: false
+  when: not ansible_check_mode
+
+# Over the overlay, as the owner's devices go: each private name reaches its service.
+- name: Check that each private name answers over the overlay
+  ansible.builtin.command:
+    argv: >-
+      {{ ['curl', '--silent', '--output', '/dev/null', '--write-out', '%{http_code}', '--max-time', '10']
+         + ([] if edge_acme_production else ['--insecure'])
+         + ['--resolve', item.name ~ '.' ~ homelab_names ~ ':443:' ~ wg_overlay_ip,
+            'https://' ~ item.name ~ '.' ~ homelab_names ~ '/'] }}
+  loop: "{{ edge_private_sites }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: edge_private_http
+  failed_when: edge_private_http.stdout | int == 0 or edge_private_http.stdout | int >= 500
+  changed_when: false
+  delegate_to: localhost
+  check_mode: false
+  when: not ansible_check_mode
+
+# Along the outsider's path: the LAN address is what the router forwards to. A private
+# name there must get no answer at all, over HTTPS or plain HTTP.
+- name: Check that the public listener does not serve a private name
+  ansible.builtin.command:
+    argv:
+      - curl
+      - --silent
+      - --insecure
+      - --output
+      - /dev/null
+      - --write-out
+      - "%{http_code}"
+      - --max-time
+      - "10"
+      - --resolve
+      - "{{ item[0].name }}.{{ homelab_names }}:{{ item[1] }}:{{ edge_lan_ip }}"
+      - "{{ 'https' if item[1] == 443 else 'http' }}://{{ item[0].name }}.{{ homelab_names }}/"
+  loop: "{{ edge_private_sites | product([443, 80]) | list }}"
+  loop_control:
+    label: "{{ item[0].name }}:{{ item[1] }}"
+  register: edge_public_leak
+  failed_when: edge_public_leak.stdout != '000'
+  changed_when: false
+  delegate_to: localhost
+  check_mode: false
+  when: not ansible_check_mode
+
+- name: Read the home address the way homelab-ddns does
+  ansible.builtin.uri:
+    url: https://1.1.1.1/cdn-cgi/trace
+    return_content: true
+  register: edge_trace
+  delegate_to: localhost
+  check_mode: false
+
+- name: Check that each public name resolves to the home address
+  ansible.builtin.command: dig +short A {{ item.name }}.{{ homelab_names }} @1.1.1.1
+  loop: "{{ edge_public_sites }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: edge_public_dns
+  until: edge_public_dns.stdout == (edge_trace.content | regex_search('(?m)^ip=(.*)$', '\\1') | first)
+  retries: 20
+  delay: 6
+  changed_when: false
+  delegate_to: localhost
+  check_mode: false
+  when: not ansible_check_mode

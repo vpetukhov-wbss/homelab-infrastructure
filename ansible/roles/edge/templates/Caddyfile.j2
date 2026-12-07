@@ -1,65 +1,119 @@
 # Managed by Ansible (homelab) — edge reverse proxy on {{ inventory_hostname }}
-# This is the ONLY public listener in the platform. Everything it proxies to lives on
-# the WireGuard overlay and is not reachable from the LAN or the Internet directly.
+# The ONLY public listener in the platform. Two listeners, published on different host
+# addresses (docker-compose.yml):
+#   public:  {{ edge_lan_ip }}:443 and :80 -> container 443 and 80; the router forwards here
+#   private: {{ wg_overlay_ip }}:443 and :80 -> container 8443 and 8080; the overlay only
+# A private name has no route on the public listener, so no matcher mistake can serve it
+# to the Internet.
 {
 	admin off
-	# TLS is not configured yet: there is no public DNS name or router forward, so
-	# automatic certificate issuance would fail on every start. Turn this on together
-	# with a real hostname.
-	auto_https off
+	# Certificates by DNS-01 at Cloudflare: issuance needs no open port. Every name here
+	# is under one wildcard, and Caddy serves the wildcard for all of them, so no service
+	# name appears in Certificate Transparency logs.
+	acme_ca {{ edge_acme_ca }}
+	acme_dns cloudflare {env.CF_API_TOKEN}
+	# Caddy's own redirects would carry the container ports 8443 and 8080. They are
+	# written out below instead.
+	auto_https disable_redirects
+	# Docker publishes TCP only, so HTTP/3 (UDP) is not offered.
+	servers {
+		protocols h1 h2
+	}
 }
 
-:80 {
-	# Caddy's own liveness, answered here so it does not depend on the backend.
+(hardening) {
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+}
+
+(proxy_headers) {
+	header_up X-Real-IP {remote_host}
+	header_up X-Forwarded-For {remote_host}
+	header_up X-Forwarded-Proto {scheme}
+}
+
+# --- Private: the overlay only ----------------------------------------------------------
+*.{{ homelab_names }}:8443 {
+	# The listener is on the overlay address already; this is the second lock.
+	@outside_overlay not remote_ip {{ wg_overlay_cidr }} {{ wg_remote_cidr }}
+	abort @outside_overlay
+
+{% for site in edge_private_sites %}
+	@{{ site.name }} host {{ site.name }}.{{ homelab_names }}
+	handle @{{ site.name }} {
+		reverse_proxy {{ site.upstream }} {
+			import proxy_headers
+{% if site.vault_tls | default(false) %}
+			# Vault keeps its own certificate; Caddy checks it against that certificate
+			# rather than skipping the check, under the name the certificate carries.
+			transport http {
+				tls_trust_pool file /etc/caddy/vault.crt
+				tls_server_name vault.homelab
+			}
+{% endif %}
+		}
+	}
+
+{% endfor %}
+	handle {
+		abort
+	}
+	import hardening
+	header X-Frame-Options "SAMEORIGIN"
+}
+
+http://:8080 {
+	# Caddy's own liveness, answered here so it does not depend on any backend.
 	handle /health {
 		respond "ok" 200
 	}
 
-	# Gitea, under a path prefix. handle_path strips the prefix before forwarding,
-	# which is what Gitea expects when its ROOT_URL carries that same prefix.
-	# This must come before the catch-all below; Caddy evaluates handle blocks in order.
-	# Without the trailing slash a request would fall to the app host and get its 404.
-	redir {{ edge_gitea_prefix }} {{ edge_gitea_prefix }}/ 308
+	# Gitea's old address.
+	redir {{ edge_gitea_prefix }} https://git.{{ homelab_names }}/ 308
 	handle_path {{ edge_gitea_prefix }}/* {
-		# Gitea answers the overlay only: the servers and the owner's devices. Not the
-		# LAN, and not the Internet once the router forwards 80 and 443 here. Within a
-		# block Caddy runs respond before reverse_proxy, so this check comes first.
-		@outside_overlay not remote_ip {{ wg_overlay_cidr }} {{ wg_remote_cidr }}
-		respond @outside_overlay 404
-		reverse_proxy {{ hostvars[edge_gitea_host].wg_overlay_ip }}:{{ edge_gitea_port }} {
-			header_up X-Real-IP {remote_host}
-			header_up X-Forwarded-For {remote_host}
-			header_up X-Forwarded-Proto {scheme}
-		}
+		redir https://git.{{ homelab_names }}{uri} 308
 	}
 
-	# Everything else goes to the application host over the overlay.
+	@named host *.{{ homelab_names }}
+	redir @named https://{host}{uri} 308
+
 	handle {
-		reverse_proxy {{ hostvars[edge_app_backend_host].wg_overlay_ip }}:{{ edge_app_backend_port }} {
-			health_uri /health
-			health_interval 30s
-			health_timeout 5s
-
-			# Preserve the real client for the application's logs; without these the
-			# backend sees only this node's overlay address.
-			header_up X-Real-IP {remote_host}
-			header_up X-Forwarded-For {remote_host}
-			header_up X-Forwarded-Proto {scheme}
-		}
+		respond 404
 	}
+}
 
+# --- Public: the Internet, through the router -------------------------------------------
+{% for site in edge_public_sites %}
+{{ site.name }}.{{ homelab_names }} {
+	import hardening
+	header X-Frame-Options "DENY"
+{% if site.upstream %}
+	reverse_proxy {{ site.upstream }} {
+		import proxy_headers
+	}
+{% else %}
+	respond "{{ site.name }}: not deployed yet" 503
+{% endif %}
 	encode gzip
-
-	# Baseline hardening for everything served from the edge, Gitea included.
-	header {
-		X-Content-Type-Options "nosniff"
-		X-Frame-Options "SAMEORIGIN"
-		Referrer-Policy "strict-origin-when-cross-origin"
-		-Server
-	}
-
 	log {
 		output stdout
 		format console
 	}
+}
+
+{% endfor %}
+# Any other name on the public listener: no answer at all.
+https:// {
+	abort
+}
+
+http://:80 {
+	@public host{% for site in edge_public_sites %} {{ site.name }}.{{ homelab_names }}{% endfor %}
+
+	redir @public https://{host}{uri} 308
+	abort
 }

@@ -84,7 +84,13 @@ removed on 2026-12-04, with node4's restored copy of it.
 ### Edge
 
 `node1-gateway` is the only machine that listens on a public port other than SSH.
-Caddy serves `:80`; `:443` is published but nothing listens behind it until TLS (M6). Everything else — databases, Vault, Sentinel, SFTP —
+Caddy has two listeners on two host addresses, so a private name cannot be served to the
+Internet by a mistake in a matcher. The public one, on the LAN address that the router
+forwards to, serves only the public names (today `pulse.homelab.<domain>`, a placeholder
+until Pulse is deployed) and aborts any other name. The private one, on the overlay
+address, serves the private names under one wildcard certificate, and only to the overlay
+and the owner's devices. Certificates come by DNS-01 at Cloudflare, so issuing them opens
+no port; `homelab-ddns` keeps the public names on the home address. Everything else — databases, Vault, Sentinel, SFTP —
 is overlay-only and is never reachable from the LAN, let alone the Internet. Binding to
 the overlay address is not enough on its own (Docker's DNAT bypasses ufw); the overlay
 guard in the `firewall` role is what makes it hold — see
@@ -97,7 +103,7 @@ reachable only over WireGuard.
 
 | Service | Node | Version | Listens on | State lives in | Backed up | Failover / runbook |
 |---|---|---|---|---|---|---|
-| Caddy (edge) | node1 | 2.11.9 | `0.0.0.0:80` (LAN only — no router forward); `:443` published, nothing behind it | `caddy_data` volume | config in this repo | — |
+| Caddy (edge) | node1 | 2.11.9, local build with the Cloudflare DNS plugin | public: LAN address `:443`, `:80` (redirect only), the router's target; private: overlay `:443` for `vault.`, `git.`, `rabbitmq.homelab.<domain>`, overlay `:80` (`/health`, redirects). Certificates by DNS-01 (since 2026-12-07) | `caddy_data` volume (ACME account and certificates) | config in this repo; certificates are issued again if lost | — |
 | Vault | node1 | 2.2.2 | overlay `:8200` (initialised and set up 2026-12-06; re-seals on restart, the owner unseals it) | Raft data dir | nightly Raft snapshot (`vault.snap`, since 2026-12-06), checked by the monthly drill | [vault-init](../runbooks/vault-init.md) |
 | SFTP | node1 | atmoz/sftp (digest-pinned) | overlay `:2022` | `~/stacks/edge/sftp_data` | nightly tree + live mirror on node3 | promote the mirror (`chown 1001:1001`) |
 | RabbitMQ | node1 | 3.13.7 | overlay `:5672`, `:15672` (UI) | volume | definitions nightly (not messages) | — |
@@ -106,7 +112,7 @@ reachable only over WireGuard.
 | Redis (master/replica) | node2, node3 | 7.4.12 | overlay `:6379` | data dir (AOF) | nightly RDB from the live master | automatic — [redis-failover](../runbooks/redis-failover-and-reboots.md) |
 | Redis Sentinel ×3 | node1–3 | 7.4.12 | overlay `:26379` | config dir (owned by Sentinel) | — | quorum 2 of 3 |
 | App host (nginx) | node3 | 1.27.5 | overlay `:8080` | `~/stacks/apphost` | SQLite snapshots nightly | — |
-| Gitea | node3 | 1.22.6 | overlay `:3000` (HTTP), `:2223` (SSH); `/git/` via Caddy, from the overlay and the owner's devices only | volume | nightly `gitea dump` | [backup-restore](../runbooks/backup-restore.md) |
+| Gitea | node3 | 1.22.6 | overlay `:3000` (HTTP), `:2223` (SSH); `https://git.homelab.<domain>` via Caddy, from the overlay and the owner's devices only (the old `/git/` redirects there) | volume | nightly `gitea dump` | [backup-restore](../runbooks/backup-restore.md) |
 | act_runner | node3 | 0.6.1 | — | runner data dir | — (re-registers) | — |
 | SFTP mirror | node1 → node3 | lsyncd → rrsync | SSH over `wg1` | `/srv/homelab-sync/data/sftp-mirror` | — (it is a mirror) | — |
 | Health check + alerts | all four | — | outbound HTTPS to ntfy.sh only | `/var/lib/homelab-check` | — | [alerts](../runbooks/alerts.md) |
@@ -160,13 +166,18 @@ This is a mirror, not a backup: it faithfully replicates deletions and corruptio
 ## Application hosting
 
 Applications run on **node3**, behind nginx bound to the overlay address only. The
-only path in is Caddy on the edge:
+only path in from outside will be Caddy on the edge, one public name per deployed
+application:
 
 ~~~
-Internet → router → node1:80/443 (Caddy, the only public listener)
+Internet → router → node1 LAN :443 (Caddy, the only public listener)
                        ↓ overlay
                     node3:8080 (nginx) → application containers
 ~~~
+
+None is deployed yet, so no public name points there: since 2026-12-07 Caddy's public
+listener no longer sends unknown names to the app host. Over WireGuard the app host
+answers at `10.44.0.3:8080`.
 
 node3 was chosen by elimination. node1 terminates public traffic and holds Vault,
 which makes it the worst possible neighbour for application code — a compromised app
@@ -282,10 +293,8 @@ containers are configured without the Docker socket, and no job has run yet.
 - **Remote access over WireGuard, the rest.** The Windows laptop and the iPhone are peers
   since 2026-12-05; the Mac is not yet. SSH to node4 through a router forward (port 2345)
   is still open, a tracked gap that closes once the owner agrees.
-- **TLS at the edge.** `:443` is published but no TLS site is configured; the
-  Caddyfile sets `auto_https off` and defines only a `:80` block.
-- **Public ingress.** No router port-forward to node1 exists, so `:80`/`:443` are
-  reachable on the LAN only.
+- **Public ingress.** No router port-forward to node1's 80/443 exists yet, so the public
+  listener is reachable on the LAN only.
 - **Monitoring and metrics.**
 
 Order, dependencies and acceptance criteria: [`../roadmap.md`](../roadmap.md).

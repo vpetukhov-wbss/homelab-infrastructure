@@ -1,5 +1,15 @@
 ---
 # node1 edge: Caddy (public ingress) + Vault (secrets, TLS, overlay-only) + SFTP-primary.
+- name: Require the domain and the Cloudflare token
+  ansible.builtin.assert:
+    that:
+      - homelab_domain | default('') | length > 0
+      - vault_cloudflare_api_token | default('') | length > 0
+    fail_msg: >-
+      Set homelab_domain in the inventory, and store the Cloudflare token with
+      scripts/set-cloudflare-token.sh on the controller.
+    quiet: true
+
 - name: Create stack + subdirectories
   ansible.builtin.file:
     path: "{{ item }}"
@@ -9,6 +19,7 @@
     - "{{ stack_dir }}"
     - "{{ stack_dir }}/vault-tls"
     - "{{ stack_dir }}/sftp_keys"
+    - "{{ stack_dir }}/caddy-build"
 
 # Vault container runs as uid 100 (vault user) → its data dir must be owned by it.
 - name: Create Vault data dir owned by the vault container uid
@@ -98,13 +109,50 @@
   # In check mode the directory above is not made yet.
   when: not (ansible_check_mode and sftp_hostkey_dir.changed)
 
+# --- Caddy: a local build with the Cloudflare DNS plugin ---------------------------------
+# The token, for Caddy (DNS-01) and homelab-ddns. Whoever holds it can edit every record
+# of the zone, the mail records included: docs/security/secrets-management.md.
+- name: Write the Cloudflare token for Caddy and homelab-ddns
+  ansible.builtin.copy:
+    content: "CF_API_TOKEN={{ vault_cloudflare_api_token }}\n"
+    dest: "{{ stack_dir }}/cloudflare.env"
+    mode: "0600"
+  no_log: true
+  notify: Restart caddy
+
+- name: Template the Caddy build
+  ansible.builtin.template:
+    src: caddy.Dockerfile.j2
+    dest: "{{ stack_dir }}/caddy-build/Dockerfile"
+    mode: "0644"
+
+# The tag carries a hash of the inputs (defaults/main.yml), so a changed pin means a
+# missing tag, and only that triggers a build.
+- name: Look for the current Caddy build
+  ansible.builtin.command: docker image inspect --format x {{ edge_caddy_image }}
+  register: edge_caddy_build
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Build Caddy with the Cloudflare plugin (a few minutes on this node)
+  ansible.builtin.command: docker build --tag {{ edge_caddy_image }} {{ stack_dir }}/caddy-build
+  when: edge_caddy_build.rc != 0 and not ansible_check_mode
+  changed_when: true
+
 # Templated separately from the others so a Caddyfile change can trigger the restart
-# that is the only way to apply it — see handlers/main.yml.
+# that is the only way to apply it — see handlers/main.yml. The new file is checked
+# by the new build first, so a broken one never replaces a working one. The plugin checks
+# the token's form while loading, hence the real env file; with no network it calls nothing.
 - name: Template the Caddyfile
   ansible.builtin.template:
     src: Caddyfile.j2
     dest: "{{ stack_dir }}/Caddyfile"
     mode: "0644"
+    validate: >-
+      docker run --rm --network none --env-file {{ stack_dir }}/cloudflare.env
+      -v %s:/etc/caddy/Caddyfile:ro -v {{ stack_dir }}/vault-tls/vault.crt:/etc/caddy/vault.crt:ro
+      {{ edge_caddy_image }} caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
   notify: Restart caddy
 
 # Vault's config is a directory mount. A single-file bind mount pins the old inode, so the
@@ -181,9 +229,31 @@
 
 - name: Wait for Caddy health endpoint
   ansible.builtin.uri:
-    url: "http://127.0.0.1/health"
+    url: "http://{{ wg_overlay_ip }}/health"
     status_code: 200
   register: caddy_health
   until: caddy_health.status == 200
   retries: 15
   delay: 3
+
+- name: Check where Caddy is published
+  ansible.builtin.command: docker port caddy
+  register: edge_caddy_ports
+  changed_when: false
+  check_mode: false
+
+# Published on 0.0.0.0, the public listener would also be the private one, and the
+# private names would be one Host header away from the Internet.
+- name: Assert that Caddy is published on the LAN and overlay addresses only
+  vars:
+    edge_caddy_published: " -> ({{ edge_lan_ip | regex_escape }}|{{ wg_overlay_ip | regex_escape }}):(80|443)$"
+  ansible.builtin.assert:
+    that:
+      - edge_caddy_ports.stdout_lines | length == 4
+      - edge_caddy_ports.stdout_lines | select('search', edge_caddy_published) | list | length == 4
+    fail_msg: "Caddy is published elsewhere: {{ edge_caddy_ports.stdout_lines }}"
+    quiet: true
+  when: not ansible_check_mode
+
+- name: Include the names, the address updater and their checks
+  ansible.builtin.include_tasks: names.yml

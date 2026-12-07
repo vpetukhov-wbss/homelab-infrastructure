@@ -1,0 +1,8 @@
+# Managed by Ansible (homelab) — Caddy with the Cloudflare DNS provider, for DNS-01.
+# Both stages are pinned by digest (inventory/group_vars/all/images.yml). The plugin and
+# its dependencies are checked against the Go checksum database while building.
+FROM {{ image_caddy_builder }} AS builder
+RUN xcaddy build {{ edge_caddy_version }} --with github.com/caddy-dns/cloudflare@{{ caddy_dns_cloudflare_version }}
+
+FROM {{ image_caddy }}
+COPY --from=builder /usr/bin/caddy /usr/bin/caddy
