@@ -36,7 +36,9 @@ edge_private_sites:
 # Public names: A records on the home address, kept current by homelab-ddns. A site
 # without an upstream answers 503 until its service is deployed.
 edge_public_sites:
-  - {name: pulse, upstream: ""}
+  # HomeLab Pulse's dashboard (nginx) on node4, over WireGuard. Its ingest port is not
+  # behind any public name.
+  - {name: pulse, upstream: "http://{{ hostvars['node4-laptop'].wg_overlay_ip }}:8088"}
 
 # Only Let's Encrypt may issue for names under homelab_names (CAA).
 edge_caa_issuer: letsencrypt.org

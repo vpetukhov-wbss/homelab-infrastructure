@@ -1,0 +1,14 @@
+---
+# HomeLab Pulse's receiver (.NET) and dashboard (nginx) on the controller. The nodes,
+# ports and public catalog are in inventory/group_vars/all/pulse.yml.
+pulse_server_stack_dir: /opt/homelab/pulse
+# The checkout the images are built from: the controller's own, so the receiver runs here.
+pulse_server_repo: "{{ playbook_dir | dirname | dirname }}"
+pulse_server_source: https://github.com/vpetukhov-wbss/homelab-infrastructure
+# APP_UID of the .NET runtime image: the receiver's user, owner of its data directory.
+pulse_server_app_uid: 1654
+# Raw samples are kept this many days (the receiver allows 7-30). About 1 MB per node a day.
+pulse_server_retention_days: 7
+# Measured idle: the receiver about 90 MB, nginx under 10 MB.
+pulse_server_receiver_memory: 384m
+pulse_server_web_memory: 64m

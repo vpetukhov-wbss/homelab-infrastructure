@@ -1,0 +1,84 @@
+---
+# HomeLab Pulse: an agent on every node, the receiver and the dashboard on the controller.
+# What each node reports and what the public sees: inventory/group_vars/all/pulse.yml.
+# The public name pulse.<homelab_names> is Caddy's, on node1 (edge.yml).
+
+- name: Pulse agents
+  hosts: homelab
+  become: true
+  vars:
+    pulse_node: "{{ pulse_nodes[inventory_hostname] }}"
+    pulse_agent_ingest_url: >-
+      http://{{ hostvars[pulse_server_host].wg_overlay_ip }}:{{ pulse_ingest_port }}/internal/v1/telemetry
+    vault_pulse_agent_ingest_token: "{{ vault_pulse_agent_tokens[inventory_hostname] }}"
+    pulse_agent_interfaces: {lan: "{{ ansible_default_ipv4.interface }}"}
+    pulse_agent_temperatures: "{{ {'cpu': pulse_cpu_sensor.stdout} if pulse_cpu_sensor.stdout else {} }}"
+    # The agent's own aliases are the kernel names; the public ones are in pulse_nodes.
+    pulse_agent_disks: "{{ dict(pulse_node.disks.values() | zip(pulse_node.disks.values())) }}"
+    pulse_agent_smart_devices: "{{ pulse_agent_disks }}"
+    pulse_agent_docker_containers: >-
+      {{ dict(pulse_node.containers | default({}) | list | map('regex_replace', '^', 'c-')
+              | zip(pulse_node.containers | default({}) | dict2items | map(attribute='value'))) }}
+    pulse_agent_tls_host: "{{ pulse_node.tls.host | default('') }}"
+    pulse_agent_tls_server_name: "{{ pulse_node.tls.server_name | default('') }}"
+    pulse_agent_gitea_health_url: "{{ pulse_node.gitea.url | default('') }}"
+    pulse_agent_sqlite_databases: >-
+      {{ dict(pulse_node.sqlite | default({}) | list | map('regex_replace', '^', 's-')
+              | zip(pulse_node.sqlite | default({}) | dict2items | map(attribute='value'))) }}
+  pre_tasks:
+    - name: Require this node's entry and token
+      ansible.builtin.assert:
+        that:
+          - inventory_hostname in pulse_nodes
+          - vault_pulse_agent_tokens is defined
+          - inventory_hostname in vault_pulse_agent_tokens
+        fail_msg: Add the node to pulse_nodes and its token to vault_pulse_agent_tokens.
+        quiet: true
+
+    # hwmon numbers follow probe order, so the path is found here rather than written
+    # down. The processor's sensor: coretemp (desktops), thinkpad (the laptop).
+    - name: Find the processor temperature sensor
+      ansible.builtin.shell:
+        cmd: |
+          for want in coretemp thinkpad; do
+            for h in /sys/class/hwmon/hwmon*; do
+              [ "$(cat "$h/name" 2>/dev/null)" = "$want" ] || continue
+              for t in "$h"/temp1_input "$h"/temp2_input; do
+                if [ -r "$t" ] && [ "$(cat "$t")" -gt 0 ]; then echo "$t"; exit 0; fi
+              done
+            done
+          done
+      register: pulse_cpu_sensor
+      changed_when: false
+      check_mode: false
+
+  roles:
+    - pulse_agent
+
+  post_tasks:
+    # The machine page's hardware: models, cores, RAM modules and disks. The profile has
+    # no serial numbers, UUIDs or host names; the receiver checks it again at startup.
+    - name: Read this node's hardware profile
+      ansible.builtin.shell:
+        cmd: >-
+          set -o pipefail;
+          dmidecode --type 17 |
+          runuser -u pulse-agent -- {{ pulse_agent_python_path }} -B -m pulse_agent
+          --config /etc/pulse-agent/agent.ini inventory --smbios-memory
+        chdir: /opt/pulse-agent
+        executable: /bin/bash
+      register: pulse_inventory
+      changed_when: false
+      check_mode: false
+      when: not ansible_check_mode
+
+    - name: Keep it for the receiver
+      ansible.builtin.set_fact:
+        pulse_hardware_profile: "{{ pulse_inventory.stdout | from_json }}"
+      when: not ansible_check_mode
+
+- name: Pulse receiver and dashboard
+  hosts: controller
+  become: true
+  roles:
+    - pulse_server
