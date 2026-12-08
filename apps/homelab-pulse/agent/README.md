@@ -99,11 +99,11 @@ The agent reports used memory, configured memory limit, instantaneous operations
 
 ## PostgreSQL
 
-Enable `[postgresql]` for one approved database per agent. Set `host` to a loopback or private IP literal on the trusted WireGuard network. Configure `port`, `database` and a dedicated `username`. Grant the monitoring login CONNECT on the selected database. The standard statistics query requires no privileges on application tables. The client requests read-only transactions and prefers TLS if the server offers it. Use loopback or WireGuard for this probe.
+Enable `[postgresql]` for one server per agent. Set `host` to a loopback or private IP literal on the trusted WireGuard network. Configure `port`, `database` (the one to connect to) and a dedicated `username`. Grant the monitoring login CONNECT on that database and the `pg_monitor` role, which the size of every database needs; role `pulse_monitoring` creates it so. No privileges on application tables are needed. The client requests read-only transactions and prefers TLS if the server offers it. Use loopback or WireGuard for this probe.
 
 In Ansible, set `pulse_agent_postgres_host`, `pulse_agent_postgres_port`, `pulse_agent_postgres_database` and `pulse_agent_postgres_username`. Store a libpq password-file entry for the exact host, port, database and user in `vault_pulse_agent_postgres_pgpass`. The role installs `postgresql-client` and supplies the file through systemd credentials. For manual Linux testing with `psql` installed, set `pgpass_file` to an absolute path with mode 0600.
 
-The agent reports database size, connected backends, recovery state and cumulative commit, rollback, buffer hit, block read and deadlock counters. The probe itself counts as a connection. The collector includes the statistics reset time when PostgreSQL provides one. Use counter deltas and start a new series after a reset. The host cycle reuses an observation for 30 seconds with its original timestamp. The database statement has a one-second timeout and the client process has a two-second limit. Failed probes report `unavailable` while other metrics continue. A manual `sample` command takes a fresh reading.
+The agent reports the size of all databases, connected backends, recovery state and cumulative commit, rollback, buffer hit, block read and deadlock counters, summed over every database. The probe itself counts as a connection. The collector includes the statistics reset time when PostgreSQL provides one. Use counter deltas and start a new series after a reset. The host cycle reuses an observation for 30 seconds with its original timestamp. The database statement has a one-second timeout and the client process has a two-second limit. Failed probes report `unavailable` while other metrics continue. A manual `sample` command takes a fresh reading.
 
 ## RabbitMQ
 
@@ -147,11 +147,19 @@ The `dockerVolumes` reading reports allocated bytes counted by `du -x` and, sepa
 
 An unsuccessful inspect records `unavailable`. A snapshot over three minutes old reports `stale` with its original observation time. The `sample` command can read normalized files via `[docker_snapshots]`, mapping each alias to an absolute path. Clear the inventory mapping to disable managed polling.
 
+### Applications
+
+`pulse_agent_docker_applications` maps up to eight aliases to Compose project names. The same producer lists each project's containers by Compose's labels, leaves out one-off `run` containers and finished one-shot jobs (exited 0, no restart policy), and reports `dockerApplications`: how many containers there are, run, are paused or unhealthy, the sum of their restart counts, and memory and CPU when every running member was measured. Each container's stats are read once, four at a time, within 35 seconds. Project and container names stay on the machine. `[docker_application_snapshots]` reads the files.
+
+## Releases
+
+`pulse_agent_releases` maps up to eight aliases to the state directory of an app of the deployer (`/var/lib/homelab-deploy/<app>`). The unprivileged agent reads its `released`, `checked`, `status`, `attempt` and `history` files and reports `releases`: the running commit and since when, the last look, the deployer's state and up to four events. Only fixed words, times and 7-character commits leave the machine. `[releases]` in the INI.
+
 ## Delivery
 
 The versioned request format lives in [the shared contract](../contracts/telemetry-sample.v1.schema.json). A `tick` persists a sample in the local outbox and sends it to `POST /internal/v1/telemetry` over the private network. The API associates the bearer credential with the node and returns `204` for a stored or already accepted sample.
 
-The sender tries the newest sample first, then replays a bounded batch of older samples. A transient failure leaves the original payload and sample ID in the queue. The API should deduplicate by authenticated agent and sample ID and order current readings by observation time. Invalid payload responses (400, 413, 422) are logged by sample ID and dropped. Authentication errors retain samples for the next run. Age and count limits bound the outbox during prolonged outages.
+The sender tries the newest sample first, then replays a bounded batch of older samples. A transient failure leaves the original payload and sample ID in the queue. The API should deduplicate by authenticated agent and sample ID and order current readings by observation time. Invalid payload responses (400, 413, 422) are logged by sample ID and dropped; a sample carrying `dockerApplications` or `releases` is first sent once more without them, so a receiver older than the agent still gets the rest. Authentication errors retain samples for the next run. Age and count limits bound the outbox during prolonged outages.
 
 A direct test of `tick` needs a private config and a local credential file.
 
@@ -169,6 +177,8 @@ PYTHONPATH=src python3 -m pulse_agent --config private/agent.ini --token-file pr
 - `pulse_agent_disks` maps approved inventory aliases to block device names on each host. On a deployed node, pass `--config /etc/pulse-agent/agent.ini` to `inventory` to use the rendered mapping.
 - `pulse_agent_smart_devices` enables managed SMART polling for the listed disks. `pulse_agent_smart_snapshots` maps additional external SMART snapshots.
 - `pulse_agent_docker_containers` enables the separate Docker workload producer.
+- `pulse_agent_docker_applications` adds Compose applications to that producer.
+- `pulse_agent_releases` maps aliases to deployer state directories.
 - `pulse_agent_tls_host` enables the TLS expiry probe. `pulse_agent_tls_port`, `pulse_agent_tls_server_name` and `pulse_agent_tls_ca_file` are optional.
 - `pulse_agent_nginx_access_log` enables aggregate request and error metrics from a local log file.
 - `pulse_agent_nginx_status_url` enables probes against an existing private NGINX status endpoint.
@@ -183,4 +193,4 @@ The role uses the host Python interpreter, stores samples in a systemd-managed s
 
 ## Scope
 
-The agent covers the fast host cycle, managed SMART polling, Docker workloads and volume storage, NGINX status and access-log aggregates, TLS expiry, SQLite storage, Redis INFO, PostgreSQL statistics, RabbitMQ queue depth, Gitea health and Actions, the local outbox, HTTP transport and deployment templates. The .NET receiver owns history, retention, public projection and SignalR.
+The agent covers the fast host cycle, managed SMART polling, Docker workloads, applications and volume storage, releases, NGINX status and access-log aggregates, TLS expiry, SQLite storage, Redis INFO, PostgreSQL statistics, RabbitMQ queue depth, Gitea health and Actions, the local outbox, HTTP transport and deployment templates. The .NET receiver owns history, retention, public projection and SignalR.

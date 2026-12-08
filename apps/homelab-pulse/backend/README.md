@@ -248,13 +248,14 @@ freshness window closes. The four database and queue collectors use 90 seconds. 
 zero is preserved, including zero queued messages, zero Redis operations per
 second and absent SQLite sidecars measured as zero bytes.
 
-- PostgreSQL returns database bytes, connected backends and standby status.
-  Transactions per second include commits and rollbacks. Buffer hit percent and
-  deadlocks in the window use changes in counters. The rate window requires
-  two distinct successful probes on the same agent boot, at most 90 seconds
-  apart, with the same recovery role and confirmed statistics reset timestamp.
-  A counter decrease invalidates the window. A zero buffer access delta leaves
-  the hit percentage unavailable.
+- PostgreSQL returns database bytes, connected backends and standby status,
+  summed over the server's databases. Transactions per second include commits
+  and rollbacks. Buffer hit percent and deadlocks in the window use changes in
+  counters. The rate window requires two distinct successful probes on the same
+  agent boot, at most 90 seconds apart, with the same recovery role and the same
+  statistics reset time (both without one before the first reset). A counter
+  decrease invalidates the window. A zero buffer access delta leaves the hit
+  percentage unavailable.
 - Redis returns memory in bytes, the measured operations per second, clients and
   optional AOF size. A zero memory limit means unlimited, so utilization percent
   is unavailable. Hit percent and evictions use the deltas of the three
@@ -302,6 +303,31 @@ use fifteen minutes. An explicit stale result keeps its original timestamp
 and exposes `null` metrics. When these snapshot collectors report a failure with
 no timestamp, `observedAt` is `null` and the host envelope determines the age of
 that failure.
+
+### Applications and releases
+
+`applications` and `releases` have catalog sections of their own, keyed by public
+alias, so an application and its release can share a name:
+
+```sh
+export Dashboard__PublicApplications__shop__Node=demo-edge
+export Dashboard__PublicApplications__shop__Source=a-shop     # the agent's alias
+export Dashboard__PublicApplications__shop__Containers=2      # when healthy, 1-32
+export Dashboard__PublicReleases__shop__Node=demo-edge
+export Dashboard__PublicReleases__shop__Source=r-shop
+export Dashboard__PublicReleases__shop__Detail=releases       # or all
+```
+
+An application shows its expected, present, running, paused and unhealthy
+containers, the sum of their restart counts, and memory and CPU when every running
+member was measured. `application.down` and `application.degraded` need two readings
+in a row, and a paused container counts as present. A release shows the running
+commit (7 characters) and its time, the deployer's last look, and with `Detail=all`
+its state, the candidate commit and up to four events; `releases` keeps only
+successful releases. Its signals are `release.rollback_failed`, `release.rolled_back`,
+`release.ci_failed`, `release.auth_failed`, `release.refused` (info), and
+`release.not_checked` when the deployer last looked 15 minutes ago or more.
+Application snapshots use the three-minute freshness window, releases 90 seconds.
 
 ## Health signals
 
@@ -375,6 +401,11 @@ The SQLite query ranks observations inside each requested bucket and reads at
 most the latest two. That bound protects the homelab's spinning disks while
 retaining the adjacent pair needed for a valid rate and deterministic latest
 reading. It does not load the seven-day raw telemetry set into memory.
+
+`GET /api/v1/history/applications/{window}.json` serves the same windows for the
+machines with approved applications: per point, the host's used and total memory
+and each application's memory, in the order of the node's `applications` list. A
+missing value stays `null`.
 
 Machine details include the same bounded 1-hour history for that approved alias.
 The larger fleet windows stay on the dedicated history routes to keep each
