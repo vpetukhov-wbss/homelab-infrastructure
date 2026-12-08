@@ -234,6 +234,43 @@ public sealed class HistoryTests : IDisposable
         Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
     }
 
+    [Fact]
+    public async Task AnImpossibleMemorySizeFromOneAgentDoesNotStopTheFleetHistory()
+    {
+        var clock = new FakeTimeProvider(Now);
+        await using var app = new PulseApiFactory(DatabasePath, clock: clock, dashboard: Catalog());
+        using var client = app.CreateClient();
+        await WaitForHistoryAsync(client, "1h");
+
+        await PostAsync(client, PulseApiFactory.AgentToken, new SampleInput
+        {
+            ObservedAt = Now.AddSeconds(-30),
+            BootId = BootA,
+            BusySeconds = 1,
+            IdleSeconds = 1,
+            MemoryTotalBytes = long.MaxValue,
+            MemoryAvailableBytes = 0,
+        });
+        await PostAsync(client, PulseApiFactory.OtherAgentToken, new SampleInput
+        {
+            ObservedAt = Now.AddSeconds(-30),
+            BootId = BootB,
+            BusySeconds = 1,
+            IdleSeconds = 1,
+            MemoryTotalBytes = 3_000,
+            MemoryAvailableBytes = 2_000,
+        });
+
+        clock.Advance(TimeSpan.FromMinutes(5));
+        var history = await WaitForHistoryAsync(client, "1h", root =>
+            root.GetProperty("history").GetProperty("points").EnumerateArray().Any(point =>
+                point.GetProperty("nodes").EnumerateArray().All(node => node.GetProperty("status").GetString() == "available")));
+        var point = history.GetProperty("history").GetProperty("points").EnumerateArray().Single(item =>
+            item.GetProperty("memoryTotalBytes").ValueKind == JsonValueKind.Number);
+        Assert.Equal(3_000, point.GetProperty("memoryTotalBytes").GetInt64());
+        Assert.Equal(1_000, point.GetProperty("memoryUsedBytes").GetInt64());
+    }
+
     public void Dispose() => _temporary.Delete(recursive: true);
 
     private Dictionary<string, string?> Catalog(bool singleNode = false)
