@@ -15,7 +15,7 @@
 #
 # What it leaves in /var/lib/homelab-deploy/<app>, besides its own markers (Pulse reads it):
 #   status    the last decision
-#   checked   when the live branch was last read
+#   checked   when it last read the live branch, or ended a deploy or a rollback
 #   released  when the running release went live, and its commit; a skipped commit is not one
 #   history   the last 20 events: deployed, refused, ci-failed, rolled-back, rollback-failed
 #
@@ -42,6 +42,8 @@ log() { echo "$app: $*"; }
 put() { printf '%s\n' "$2" > "$state/.$1.tmp" && mv -f "$state/.$1.tmp" "$state/$1"; }
 get() { local v; v=$(cat "$state/$1" 2>/dev/null || true); [[ $v =~ $sha_re ]] && echo "$v" || true; }
 status() { put status "$(date -u +%FT%TZ) $*"; }
+# looked: Pulse warns when this is old, so a long deploy or rollback stamps it again.
+looked() { put checked "$(date -u +%FT%TZ)" || log "could not write checked"; }
 # record EVENT SHA [CODE]: a line in history. A record that cannot be written never stops a deploy.
 record() {
   { tail -n 19 "$state/history" 2>/dev/null || true; echo "$(date -u +%FT%TZ) $*"; } > "$state/.history.tmp" ||
@@ -85,6 +87,7 @@ rollback() {
   fi
   put refused "$1"
   rm -f "$state/attempt"
+  looked
 }
 # ci SHA: success | pending: ... | failure: ... | auth: ...  The token goes in through stdin.
 ci() {
@@ -135,7 +138,7 @@ free=$(df --output=avail -m "$DIR" | tail -1 | tr -d ' ')
 [ "$free" -ge "$MIN_FREE_MB" ] || { log "only ${free} MB free under $DIR; not fetching"; exit 1; }
 g fetch --quiet --no-tags origin "+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH"
 new=$(g rev-parse --verify "refs/remotes/origin/$BRANCH^{commit}")
-put checked "$(date -u +%FT%TZ)" || log "could not write checked"
+looked
 if [ "$new" = "$cur" ]; then status current "$cur"; exit 0; fi
 if [ "$new" = "$(get refused)" ]; then exit 0; fi
 
@@ -180,6 +183,7 @@ if run "$DEPLOY"; then
   status deployed "$new"
   put released "$(date -u +%FT%TZ) $new" || log "could not write released"
   record deployed "$new"
+  looked
   log "deployed $new"
   exit 0
 fi

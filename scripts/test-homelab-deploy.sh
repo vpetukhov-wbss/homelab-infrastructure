@@ -181,6 +181,19 @@ check "  released" released_is "$last"
 check "  and it said so" grep -q "could not record deployed" "$t/out"
 rmdir "$t/state/app/.history.tmp"
 
+# A deploy that outlives the look: its end stamps checked again (here the deploy removes it).
+set_conf DEPLOY "'rm -f $t/state/app/checked; test ! -e broken'"
+slow=$(commit slow)
+check "a deploy stamps the look again when it ends" deploy
+check "  deployed" deployed_is "$slow"
+check "  checked" stamped checked
+set_conf ROLLBACK "'rm -f $t/state/app/checked'"
+echo x > "$t/work/broken"
+commit slowbad > /dev/null
+check "a rollback stamps the look too" fails_the_unit
+check "  rolled back" status_is rolled-back
+check "  checked" stamped checked
+
 echo "-- state files"
 for f in status released checked; do
   echo "[$f]"

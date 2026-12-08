@@ -88,24 +88,48 @@
   roles:
     - pulse_server
   post_tasks:
+    # A release is reported once the deployer has recorded it: on a rebuilt controller that is
+    # only after playbooks/deploy-after-merge.yml, which needs the receiver made above.
+    - name: Find the releases the deployer has recorded
+      ansible.builtin.stat:
+        path: "/var/lib/homelab-deploy/{{ item.value.app }}/status"
+      loop: "{{ pulse_nodes[inventory_hostname].releases | default({}) | dict2items }}"
+      loop_control:
+        label: "{{ item.value.app }}"
+      register: pulse_release_records
+
+    - name: Name the releases that have no record yet
+      ansible.builtin.debug:
+        msg: "No release record for {{ unrecorded | join(', ') }}: run playbooks/deploy-after-merge.yml."
+      vars:
+        unrecorded: >-
+          {{ pulse_release_records.results | rejectattr('stat.exists') | map(attribute='item.value.app') | list }}
+      when: unrecorded | length > 0
+
     # The producer runs every minute and the agent every 15 s: within two minutes the new
-    # readings are public. Only here: a receiver deploy alone does not update the agents.
-    - name: Wait until every application and release is reported
+    # readings are public. Only here: a receiver deploy alone does not update the agents. A
+    # project with no containers means a wrong name in pulse_nodes, or a stack that is gone.
+    - name: Wait until every application and recorded release is reported
       ansible.builtin.uri:
         url: "http://{{ wg_overlay_ip }}:{{ pulse_web_port }}/api/v1/services.json"
         return_content: true
         status_code: [200, 503]
       register: pulse_services
       vars:
-        expected: >-
-          {{ (pulse_nodes.values() | map(attribute='applications', default={}) | map('list') | sum(start=[]) | length)
-             + (pulse_nodes.values() | map(attribute='releases', default={}) | map('list') | sum(start=[]) | length) }}
-        reported: >-
-          {{ (pulse_services.json.nodes | default([]) | map(attribute='applications') | sum(start=[]))
-             + (pulse_services.json.nodes | default([]) | map(attribute='releases') | sum(start=[])) }}
+        expected_applications: >-
+          {{ pulse_nodes.values() | map(attribute='applications', default={}) | map('list') | sum(start=[]) | length }}
+        applications_with_containers: >-
+          {{ pulse_services.json.nodes | default([]) | map(attribute='applications') | sum(start=[])
+             | selectattr('status', 'equalto', 'available') | selectattr('metrics.containers', 'gt', 0)
+             | list | length }}
+        expected_releases: "{{ pulse_release_records.results | selectattr('stat.exists') | list | length }}"
+        reported_releases: >-
+          {{ pulse_services.json.nodes | default([]) | map(attribute='releases') | sum(start=[])
+             | selectattr('status', 'equalto', 'available') | list | length }}
       until: >-
         pulse_services.status == 200
-        and (reported | selectattr('status', 'equalto', 'available') | list | length) == (expected | int)
+        and (applications_with_containers | int) == (expected_applications | int)
+        and (reported_releases | int) >= (expected_releases | int)
       retries: 36
       delay: 5
       when: not ansible_check_mode
