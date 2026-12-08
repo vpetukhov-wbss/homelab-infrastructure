@@ -6,7 +6,8 @@ namespace HomeLab.Pulse.Api.IntegrationTests;
 
 internal static class PythonAgentFixture
 {
-    public static async Task<string> SendAsync(Uri baseAddress, CancellationToken cancellationToken, DateTimeOffset? observedAt = null)
+    public static async Task<string> SendAsync(
+        Uri baseAddress, CancellationToken cancellationToken, DateTimeOffset? observedAt = null, string? applicationsDirectory = null)
     {
         var fixturePath = Path.Combine(AppContext.BaseDirectory, "Fixtures", "send_sample.py");
         var startInfo = new ProcessStartInfo("python3")
@@ -17,6 +18,13 @@ internal static class PythonAgentFixture
             RedirectStandardError = true,
             UseShellExecute = false,
         };
+        if (applicationsDirectory is not null)
+        {
+            // The script writes the producer's and the deployer's files there and reads them
+            // back with the agent's own collectors.
+            startInfo.Environment["PULSE_TEST_FILES"] = applicationsDirectory;
+        }
+
         if (observedAt is { } instant)
         {
             startInfo.ArgumentList.Add(instant.ToString("O", CultureInfo.InvariantCulture));

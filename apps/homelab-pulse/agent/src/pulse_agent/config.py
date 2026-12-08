@@ -69,6 +69,8 @@ class Config:
     gitea_actions_snapshot: str | None = None
     tls: TLSSettings | None = None
     nginx_access_log: Path | None = None
+    docker_application_snapshots: dict[str, str] = field(default_factory=dict)
+    releases: dict[str, str] = field(default_factory=dict)
 
     @classmethod
     def load(cls, path: Path) -> "Config":
@@ -100,6 +102,10 @@ class Config:
         smart_snapshots = _aliases(parser, "smart_snapshots")
         docker_snapshots = _aliases(parser, "docker_snapshots")
         docker_volume_snapshots = _aliases(parser, "docker_volume_snapshots")
+        docker_application_snapshots = _aliases(parser, "docker_application_snapshots")
+        releases = _aliases(parser, "releases")
+        if not all(Path(value).is_absolute() for value in (*docker_application_snapshots.values(), *releases.values())):
+            raise ValueError("Application snapshot and release paths must be absolute")
         actions_snapshot = agent.get("gitea_actions_snapshot") or None
         if actions_snapshot and not Path(actions_snapshot).is_absolute():
             raise ValueError("Gitea Actions snapshot path must be absolute")
@@ -128,6 +134,7 @@ class Config:
             _redis_settings(parser), _postgresql_settings(parser), _rabbitmq_settings(parser),
             _private_probe_url(agent.get("gitea_health_url", ""), "Gitea health", suffix="/api/healthz"),
             docker_snapshots, docker_volume_snapshots, actions_snapshot, _tls_settings(parser), nginx_access_log,
+            docker_application_snapshots, releases,
         )
 
 

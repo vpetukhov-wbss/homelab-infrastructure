@@ -183,6 +183,57 @@ public sealed class HistoryTests : IDisposable
         Assert.DoesNotContain("30d", await unknown.Content.ReadAsStringAsync(), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task ApplicationMemoryIsPublishedPerBucketForApprovedApplicationsOnly()
+    {
+        var clock = new FakeTimeProvider(Now);
+        var catalog = Catalog(singleNode: true);
+        catalog["Dashboard:PublicApplications:shop:Node"] = "public-edge";
+        catalog["Dashboard:PublicApplications:shop:Source"] = "a-private-shop";
+        catalog["Dashboard:PublicApplications:shop:Containers"] = "2";
+        await using var app = new PulseApiFactory(DatabasePath, clock: clock, dashboard: catalog);
+        using var client = app.CreateClient();
+        await WaitForHistoryAsync(client, "1h");
+
+        await PostAsync(client, PulseApiFactory.AgentToken, new SampleInput
+        {
+            ObservedAt = Now.AddSeconds(-30),
+            BootId = BootA,
+            BusySeconds = 1,
+            IdleSeconds = 1,
+            MemoryTotalBytes = 1_000,
+            MemoryAvailableBytes = 400,
+            ApplicationMemory = new Dictionary<string, long>(StringComparer.Ordinal)
+            {
+                ["a-private-shop"] = 250,
+                ["a-private-hidden"] = 999,
+            },
+        });
+
+        clock.Advance(TimeSpan.FromMinutes(5));
+        var history = await WaitForAsync(client, "/api/v1/history/applications/1h.json", root =>
+            root.GetProperty("history").GetProperty("nodes")[0].GetProperty("points").EnumerateArray()
+                .Any(point => point.GetProperty("applicationMemoryBytes")[0].ValueKind == JsonValueKind.Number));
+        var node = history.GetProperty("history").GetProperty("nodes")[0];
+        Assert.Equal("public-edge", node.GetProperty("alias").GetString());
+        Assert.Equal(["shop"], node.GetProperty("applications").EnumerateArray().Select(item => item.GetString()));
+        var measured = node.GetProperty("points").EnumerateArray()
+            .Single(point => point.GetProperty("applicationMemoryBytes")[0].ValueKind == JsonValueKind.Number);
+        Assert.Equal(250, measured.GetProperty("applicationMemoryBytes")[0].GetInt64());
+        Assert.Equal(600, measured.GetProperty("memoryUsedBytes").GetInt64());
+        Assert.Equal(1_000, measured.GetProperty("memoryTotalBytes").GetInt64());
+        Assert.Equal(30, node.GetProperty("points").GetArrayLength());
+        foreach (var marker in new[] { "a-private", "999", "demo-a" })
+        {
+            Assert.DoesNotContain(marker, history.GetRawText(), StringComparison.Ordinal);
+        }
+
+        var day = await WaitForAsync(client, "/api/v1/history/applications/24h.json", _ => true);
+        Assert.Equal(96, day.GetProperty("history").GetProperty("nodes")[0].GetProperty("points").GetArrayLength());
+        using var unknown = await client.GetAsync("/api/v1/history/applications/30d.json");
+        Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
+    }
+
     public void Dispose() => _temporary.Delete(recursive: true);
 
     private Dictionary<string, string?> Catalog(bool singleNode = false)
@@ -231,15 +282,18 @@ public sealed class HistoryTests : IDisposable
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
     }
 
-    private static async Task<JsonElement> WaitForHistoryAsync(
+    private static Task<JsonElement> WaitForHistoryAsync(
         HttpClient client,
         string window,
-        Func<JsonElement, bool>? condition = null)
+        Func<JsonElement, bool>? condition = null) =>
+        WaitForAsync(client, $"/api/v1/history/fleet/{window}.json", condition);
+
+    private static async Task<JsonElement> WaitForAsync(HttpClient client, string path, Func<JsonElement, bool>? condition)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         while (true)
         {
-            using var response = await client.GetAsync($"/api/v1/history/fleet/{window}.json", timeout.Token);
+            using var response = await client.GetAsync(path, timeout.Token);
             if (response.StatusCode == HttpStatusCode.OK)
             {
                 using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(timeout.Token));
@@ -289,39 +343,63 @@ public sealed class HistoryTests : IDisposable
 
         public required long MemoryAvailableBytes { get; init; }
 
-        public string Json() => JsonSerializer.Serialize(new
+        public IReadOnlyDictionary<string, long>? ApplicationMemory { get; init; }
+
+        public string Json()
         {
-            schemaVersion = 1,
-            sampleId = Guid.NewGuid(),
-            observedAt = ObservedAt.UtcDateTime,
-            kind = "host",
-            values = new
+            var sample = JsonSerializer.SerializeToNode(new
             {
-                bootId = BootId,
-                cpuTimesSeconds = new
+                schemaVersion = 1,
+                sampleId = Guid.NewGuid(),
+                observedAt = ObservedAt.UtcDateTime,
+                kind = "host",
+                values = new
                 {
-                    user = BusySeconds,
-                    nice = 0,
-                    system = 0,
-                    idle = IdleSeconds,
-                    iowait = 0,
-                    irq = 0,
-                    softirq = 0,
-                    steal = 0,
+                    bootId = BootId,
+                    cpuTimesSeconds = new
+                    {
+                        user = BusySeconds,
+                        nice = 0,
+                        system = 0,
+                        idle = IdleSeconds,
+                        iowait = 0,
+                        irq = 0,
+                        softirq = 0,
+                        steal = 0,
+                    },
+                    memory = new
+                    {
+                        totalBytes = MemoryTotalBytes,
+                        availableBytes = MemoryAvailableBytes,
+                        swapTotalBytes = 0,
+                        swapFreeBytes = 0,
+                    },
+                    loadAverage = LoadAverage,
+                    uptimeSeconds = 100,
+                    filesystems = new { },
+                    network = new { },
+                    temperaturesCelsius = new { },
                 },
-                memory = new
-                {
-                    totalBytes = MemoryTotalBytes,
-                    availableBytes = MemoryAvailableBytes,
-                    swapTotalBytes = 0,
-                    swapFreeBytes = 0,
-                },
-                loadAverage = LoadAverage,
-                uptimeSeconds = 100,
-                filesystems = new { },
-                network = new { },
-                temperaturesCelsius = new { },
-            },
-        }, JsonSerializerOptions.Web);
+            }, JsonSerializerOptions.Web)!.AsObject();
+            if (ApplicationMemory is not null)
+            {
+                sample["values"]!["dockerApplications"] = JsonSerializer.SerializeToNode(ApplicationMemory.ToDictionary(
+                    item => item.Key,
+                    item => (object)new
+                    {
+                        status = "available",
+                        observedAt = ObservedAt.UtcDateTime,
+                        containers = 2,
+                        running = 2,
+                        paused = 0,
+                        unhealthy = 0,
+                        restartCount = 0,
+                        memoryUsageBytes = item.Value,
+                    },
+                    StringComparer.Ordinal), JsonSerializerOptions.Web);
+            }
+
+            return sample.ToJsonString();
+        }
     }
 }

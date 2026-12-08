@@ -9,20 +9,22 @@ from ..config import PostgreSQLSettings
 from .cached_probe import observe
 
 PSQL = "/usr/bin/psql"
+# Every database of the server (the row with no name is the shared catalogs'). A reset of any
+# of them moves the newest stats_reset, which the receiver takes as a new start.
 QUERY = """
 SELECT pg_catalog.row_to_json(sample)
 FROM (
     SELECT pg_catalog.pg_is_in_recovery() AS "inRecovery",
-           pg_catalog.pg_database_size(datid) AS "databaseBytes",
-           numbackends AS "connectedBackends",
-           xact_commit AS "commitsTotal",
-           xact_rollback AS "rollbacksTotal",
-           blks_hit AS "bufferHitsTotal",
-           blks_read AS "blocksReadTotal",
-           deadlocks AS "deadlocksTotal",
-           pg_catalog.to_char(stats_reset AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "statsResetAt"
+           pg_catalog.sum(pg_catalog.pg_database_size(datid))::bigint AS "databaseBytes",
+           pg_catalog.sum(numbackends)::bigint AS "connectedBackends",
+           pg_catalog.sum(xact_commit)::bigint AS "commitsTotal",
+           pg_catalog.sum(xact_rollback)::bigint AS "rollbacksTotal",
+           pg_catalog.sum(blks_hit)::bigint AS "bufferHitsTotal",
+           pg_catalog.sum(blks_read)::bigint AS "blocksReadTotal",
+           pg_catalog.sum(deadlocks)::bigint AS "deadlocksTotal",
+           pg_catalog.to_char(pg_catalog.max(stats_reset) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "statsResetAt"
     FROM pg_catalog.pg_stat_database
-    WHERE datname = pg_catalog.current_database()
+    WHERE datname IS NOT NULL
 ) AS sample
 """
 COUNTERS = (

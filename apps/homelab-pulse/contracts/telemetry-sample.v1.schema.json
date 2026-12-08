@@ -79,6 +79,18 @@
           "propertyNames": { "$ref": "#/$defs/alias" },
           "additionalProperties": { "$ref": "#/$defs/dockerVolumeReading" }
         },
+        "dockerApplications": {
+          "type": "object",
+          "maxProperties": 8,
+          "propertyNames": { "$ref": "#/$defs/alias" },
+          "additionalProperties": { "$ref": "#/$defs/dockerApplicationReading" }
+        },
+        "releases": {
+          "type": "object",
+          "maxProperties": 8,
+          "propertyNames": { "$ref": "#/$defs/alias" },
+          "additionalProperties": { "$ref": "#/$defs/releaseReading" }
+        },
         "tls": {
           "$ref": "#/$defs/tlsReading"
         },
@@ -115,6 +127,71 @@
     "alias": { "pattern": "^[a-z][a-z0-9_-]{0,31}$" },
     "bytes": { "type": "integer", "minimum": 0 },
     "nonnegative": { "type": "number", "minimum": 0 },
+    "utcTime": { "type": "string", "format": "date-time", "pattern": "Z$" },
+    "shortCommit": { "type": "string", "pattern": "^[0-9a-f]{7}$" },
+    "memberCount": { "type": "integer", "minimum": 0, "maximum": 32 },
+    "dockerApplicationReading": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status"],
+      "properties": {
+        "status": { "enum": ["available", "unavailable", "stale"] },
+        "observedAt": { "$ref": "#/$defs/utcTime" },
+        "containers": { "$ref": "#/$defs/memberCount" },
+        "running": { "$ref": "#/$defs/memberCount" },
+        "paused": { "$ref": "#/$defs/memberCount" },
+        "unhealthy": { "$ref": "#/$defs/memberCount" },
+        "restartCount": { "$ref": "#/$defs/bytes" },
+        "memoryUsageBytes": { "$ref": "#/$defs/bytes" },
+        "cpuUsageCores": { "$ref": "#/$defs/nonnegative" }
+      },
+      "if": { "properties": { "status": { "const": "available" } } },
+      "then": { "required": ["observedAt", "containers", "running", "paused", "unhealthy", "restartCount"] },
+      "else": {
+        "propertyNames": { "enum": ["status", "observedAt"] },
+        "if": { "properties": { "status": { "const": "stale" } } },
+        "then": { "required": ["observedAt"] }
+      }
+    },
+    "releaseReading": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status"],
+      "properties": {
+        "status": { "enum": ["available", "unavailable", "stale"] },
+        "observedAt": { "$ref": "#/$defs/utcTime" },
+        "commit": { "$ref": "#/$defs/shortCommit" },
+        "releasedAt": { "$ref": "#/$defs/utcTime" },
+        "checkedAt": { "$ref": "#/$defs/utcTime" },
+        "state": {
+          "enum": ["live", "deploying", "waiting", "auth-failed", "ci-failed", "refused", "rolled-back", "rollback-failed"]
+        },
+        "candidate": { "$ref": "#/$defs/shortCommit" },
+        "events": {
+          "type": "array",
+          "maxItems": 4,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["at", "event", "commit"],
+            "properties": {
+              "at": { "$ref": "#/$defs/utcTime" },
+              "event": { "enum": ["deployed", "refused", "ci-failed", "rolled-back", "rollback-failed"] },
+              "commit": { "$ref": "#/$defs/shortCommit" },
+              "reason": { "enum": ["unsigned", "untrusted-key", "not-descendant"] }
+            }
+          }
+        }
+      },
+      "dependentRequired": { "commit": ["releasedAt"], "releasedAt": ["commit"] },
+      "if": { "properties": { "status": { "const": "available" } } },
+      "then": { "required": ["observedAt"] },
+      "else": {
+        "propertyNames": { "enum": ["status", "observedAt"] },
+        "if": { "properties": { "status": { "const": "stale" } } },
+        "then": { "required": ["observedAt"] }
+      }
+    },
     "dockerVolumeReading": {
       "type": "object",
       "additionalProperties": false,

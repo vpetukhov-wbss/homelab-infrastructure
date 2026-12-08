@@ -1,14 +1,16 @@
-"""Inspect approved container metadata in the isolated local Docker producer."""
+"""Inspect approved containers and Compose applications in the isolated local Docker producer."""
 
 import argparse
 import json
 import re
 import subprocess
+import time
+from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import datetime, timezone
 from pathlib import Path
 
 from .collectors import docker
-from .docker_stats import read_usage
+from .docker_stats import CONTAINER_ID, read_usage
 from .snapshots import write_snapshot
 
 ALIAS = docker.ALIAS
@@ -28,58 +30,170 @@ VOLUME_FORMAT = FORMAT[:-1] + (
     '{{$sep}}{"name":{{json .Name}},"rw":{{json .RW}}}{{$sep = ","}}{{end}}{{end}}]}'
 )
 MAX_INSPECT_BYTES = 64 * 1024
+# A Compose project name; its members are found by the labels Compose puts on them.
+PROJECT = re.compile(r"[a-z0-9][a-z0-9_-]{0,62}")
+MAX_APPLICATIONS = 8
+MAX_MEMBERS = 32
+MEMBER_FORMAT = (
+    '{"id":{{json .ID}},"state":{{json .State.Status}},"exitCode":{{json .State.ExitCode}},'
+    '"health":{{if .State.Health}}{{json .State.Health.Status}}{{else}}null{{end}},'
+    '"restartCount":{{json .RestartCount}},"restartPolicy":{{json .HostConfig.RestartPolicy.Name}}}'
+)
+STATS_WORKERS = 4
+# One stats reading takes about a second. The unit is stopped after 50 s, so readings still
+# missing by then are reported as unavailable rather than losing every snapshot.
+STATS_DEADLINE_SECONDS = 35
 
 
-def _valid_mapping(mapping: object, limit: int) -> bool:
+def _valid_mapping(mapping: object, limit: int, value: re.Pattern = CONTAINER) -> bool:
     return isinstance(mapping, dict) and len(mapping) <= limit and all(
         isinstance(alias, str) and ALIAS.fullmatch(alias)
-        and isinstance(name, str) and CONTAINER.fullmatch(name)
+        and isinstance(name, str) and value.fullmatch(name)
         for alias, name in mapping.items()
     )
 
 
-def refresh(containers: dict[str, str], output_dir: Path, *, volumes: dict[str, str] | None = None) -> None:
+def refresh(
+    containers: dict[str, str], output_dir: Path, *,
+    volumes: dict[str, str] | None = None, applications: dict[str, str] | None = None,
+) -> None:
     if not _valid_mapping(containers, MAX_CONTAINERS):
         raise ValueError("Invalid Docker container mapping")
     volumes = {} if volumes is None else volumes
     if not _valid_mapping(volumes, docker.MAX_VOLUMES) or len(set(volumes.values())) != len(volumes):
         raise ValueError("Invalid Docker volume mapping")
+    applications = {} if applications is None else applications
+    if not _valid_mapping(applications, MAX_APPLICATIONS, PROJECT):
+        raise ValueError("Invalid Docker application mapping")
+    deadline = time.monotonic() + STATS_DEADLINE_SECONDS
     aliases = {name: alias for alias, name in volumes.items()}
-    for alias, name in containers.items():
-        metrics = _probe(name, aliases)
-        observed_at = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
-        write_snapshot(output_dir / f"{alias}.json", {
-            "status": "available" if metrics else "unavailable", "observedAt": observed_at, **metrics,
-        })
+    inspected = {alias: _inspect(name, aliases) for alias, name in containers.items()}
+    members = {alias: _members(project) for alias, project in applications.items()}
+    # Each container once, even when it is both a listed workload and an application's member.
+    wanted = {container_id for metrics, container_id in inspected.values() if metrics.get("state") == "running"}
+    wanted.update(
+        member["id"] for found in members.values() for member in found or ()
+        if member["state"] in ("running", "paused")
+    )
+    usage = _usage(wanted, deadline)
+    for alias, (metrics, container_id) in inspected.items():
+        if metrics.get("state") == "running":
+            metrics["usage"] = usage.get(container_id, {"status": "unavailable"})
+        _write(output_dir, alias, metrics)
+    for alias, found in members.items():
+        _write(output_dir, alias, {} if found is None else _application(found, usage))
 
 
-def _probe(name: str, volumes: dict[str, str] | None = None) -> dict[str, object]:
-    template = VOLUME_FORMAT if volumes else FORMAT
-    limit = MAX_INSPECT_BYTES if volumes else docker.MAX_SNAPSHOT_CHARS
+def _write(output_dir: Path, alias: str, metrics: dict[str, object]) -> None:
+    observed_at = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+    write_snapshot(output_dir / f"{alias}.json", {
+        "status": "available" if metrics else "unavailable", "observedAt": observed_at, **metrics,
+    })
+
+
+def _docker(*args: str) -> subprocess.CompletedProcess | None:
     try:
-        result = subprocess.run(
-            [DOCKER, "--host=unix:///run/docker.sock", "container", "inspect", "--format", template, "--", name],
+        return subprocess.run(
+            [DOCKER, "--host=unix:///run/docker.sock", *args],
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
             env={"PATH": "/usr/bin:/bin"}, timeout=PROBE_TIMEOUT_SECONDS, check=False,
         )
-        if result.returncode != 0 or len(result.stdout) > limit:
-            return {}
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return None
+
+
+def _inspect(name: str, volumes: dict[str, str] | None = None) -> tuple[dict[str, object], str | None]:
+    template = VOLUME_FORMAT if volumes else FORMAT
+    limit = MAX_INSPECT_BYTES if volumes else docker.MAX_SNAPSHOT_CHARS
+    result = _docker("container", "inspect", "--format", template, "--", name)
+    if result is None or result.returncode != 0 or len(result.stdout) > limit:
+        return {}, None
+    try:
         data = json.loads(result.stdout)
-        if not isinstance(data, dict) or data.get("name") != f"/{name}":
-            return {}
-        policy = data.get("restartPolicy")
-        metrics = docker.metrics({
-            "state": data.get("state"), "health": data.get("health"),
-            "restartCount": data.get("restartCount"), "restartPolicy": "no" if policy == "" else policy,
-            "memoryLimitBytes": data.get("memoryLimitBytes"), "cpuLimitCores": _cpu_limit(data),
-        })
-        if metrics and volumes and isinstance(data.get("mounts"), list):
-            metrics["volumeAttachments"] = _attachments(data["mounts"], volumes)
-        if metrics.get("state") == "running":
-            metrics["usage"] = read_usage(data.get("id"))
-        return metrics
-    except (OSError, ValueError, RecursionError, subprocess.TimeoutExpired):
+    except (ValueError, RecursionError):
+        return {}, None
+    if not isinstance(data, dict) or data.get("name") != f"/{name}":
+        return {}, None
+    policy = data.get("restartPolicy")
+    metrics = docker.metrics({
+        "state": data.get("state"), "health": data.get("health"),
+        "restartCount": data.get("restartCount"), "restartPolicy": "no" if policy == "" else policy,
+        "memoryLimitBytes": data.get("memoryLimitBytes"), "cpuLimitCores": _cpu_limit(data),
+    })
+    if metrics and volumes and isinstance(data.get("mounts"), list):
+        metrics["volumeAttachments"] = _attachments(data["mounts"], volumes)
+    container_id = data.get("id")
+    return metrics, container_id if isinstance(container_id, str) else None
+
+
+def _members(project: str) -> list[dict] | None:
+    """The project's containers, without one-off runs and finished one-shot jobs; None if unknown."""
+    listed = _docker(
+        "ps", "--all", "--no-trunc", "--quiet",
+        "--filter", f"label=com.docker.compose.project={project}",
+        "--filter", "label=com.docker.compose.oneoff=False",
+    )
+    if listed is None or listed.returncode != 0 or len(listed.stdout) > MAX_INSPECT_BYTES:
+        return None
+    ids = listed.stdout.decode("ascii", "replace").split()
+    if len(ids) > MAX_MEMBERS or not all(CONTAINER_ID.fullmatch(item) for item in ids):
+        return None
+    if not ids:
+        return []
+    result = _docker("container", "inspect", "--format", MEMBER_FORMAT, "--", *ids)
+    if result is None or len(result.stdout) > MAX_INSPECT_BYTES:
+        return None
+    found = []
+    # A container removed in between (a deploy) makes docker exit 1 after printing the others.
+    for line in result.stdout.splitlines():
+        try:
+            member = json.loads(line)
+        except (ValueError, RecursionError):
+            continue
+        if isinstance(member, dict) and member.get("id") in ids and member.get("state") in docker.STATES:
+            found.append(member)
+    if not found:
+        return None
+    return [member for member in found if not _finished_job(member)]
+
+
+def _finished_job(member: dict) -> bool:
+    return (
+        member["state"] == "exited" and member.get("exitCode") == 0
+        and member.get("restartPolicy") in ("", "no")
+    )
+
+
+def _application(members: list[dict], usage: dict[str, dict]) -> dict[str, object]:
+    values: dict[str, object] = {
+        "containers": len(members),
+        "running": sum(member["state"] == "running" for member in members),
+        "paused": sum(member["state"] == "paused" for member in members),
+        "unhealthy": sum(
+            member["state"] == "running" and member.get("health") == "unhealthy" for member in members
+        ),
+        "restartCount": sum(
+            member["restartCount"] for member in members if type(member.get("restartCount")) is int
+        ),
+    }
+    live = [member for member in members if member["state"] in ("running", "paused")]
+    for key in ("memoryUsageBytes", "cpuUsageCores"):
+        readings = [usage.get(member["id"], {}).get(key) for member in live]
+        # A sum with a container missing would read as less than it is.
+        if all(reading is not None for reading in readings):
+            values[key] = sum(readings)
+    return values
+
+
+def _usage(container_ids: set, deadline: float) -> dict[str, dict]:
+    ids = sorted(item for item in container_ids if item)
+    if not ids:
         return {}
+    pool = ThreadPoolExecutor(max_workers=STATS_WORKERS)
+    futures = {pool.submit(read_usage, container_id): container_id for container_id in ids}
+    done, _ = wait(futures, timeout=max(0, deadline - time.monotonic()))
+    pool.shutdown(wait=False, cancel_futures=True)
+    return {futures[future]: future.result() for future in done}
 
 
 def _attachments(mounts: list, volumes: dict[str, str]) -> dict[str, str]:
@@ -117,7 +231,8 @@ def main() -> int:
         if isinstance(settings, dict) and isinstance(settings.get("containers"), dict):
             if not isinstance(settings.get("volumes"), dict):
                 raise ValueError("Invalid Docker volume mapping")
-            refresh(settings["containers"], args.output_dir, volumes=settings["volumes"])
+            optional = {"applications": settings["applications"]} if "applications" in settings else {}
+            refresh(settings["containers"], args.output_dir, volumes=settings["volumes"], **optional)
         else:
             refresh(settings, args.output_dir)
     except (OSError, ValueError, RecursionError):

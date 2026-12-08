@@ -85,7 +85,7 @@ class DockerProbeTests(unittest.TestCase):
             "nanoCpus": 0, "cpuQuota": 25000, "cpuPeriod": 50000,
         }
         with patch.object(docker_probe.subprocess, "run", return_value=response(stopped)):
-            self.assertEqual(docker_probe._probe("internal-demo-worker"), {
+            self.assertEqual(docker_probe._inspect("internal-demo-worker")[0], {
                 "state": "exited", "restartCount": 3, "restartPolicy": "no", "cpuLimitCores": 0.5,
             })
         for invalid in (
@@ -95,7 +95,7 @@ class DockerProbeTests(unittest.TestCase):
             subprocess.CompletedProcess([], 0, b"x" * (docker.MAX_SNAPSHOT_CHARS + 1)),
         ):
             with self.subTest(result=invalid), patch.object(docker_probe.subprocess, "run", return_value=invalid):
-                self.assertEqual(docker_probe._probe("internal-demo-worker"), {})
+                self.assertEqual(docker_probe._inspect("internal-demo-worker"), ({}, None))
 
     def test_snapshot_age_malformed_content_and_allowlist(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -126,7 +126,7 @@ class DockerProbeTests(unittest.TestCase):
             {"../worker": "demo"}, {"worker": "--help"},
             {"worker": "demo/another"}, {f"demo-{index}": "demo" for index in range(9)},
         ):
-            with self.subTest(mapping=mapping), patch.object(docker_probe, "_probe") as probe:
+            with self.subTest(mapping=mapping), patch.object(docker_probe, "_inspect") as probe:
                 with self.assertRaises(ValueError):
                     docker_probe.refresh(mapping, Path("/fixture"))
                 probe.assert_not_called()
@@ -147,9 +147,7 @@ class DockerProbeTests(unittest.TestCase):
     def test_attachment_field_distinguishes_no_approved_mounts_from_disabled_source(self):
         report = {**INSPECT, "mounts": [{"name": "other", "rw": True}]}
         with patch.object(docker_probe.subprocess, "run", return_value=response(report)):
-            self.assertEqual(docker_probe._probe("internal-demo-worker", {"demo-data": "data"}), {
-                **METRICS, "volumeAttachments": {}, "usage": {"status": "unavailable"},
+            self.assertEqual(docker_probe._inspect("internal-demo-worker", {"demo-data": "data"})[0], {
+                **METRICS, "volumeAttachments": {},
             })
-            self.assertEqual(docker_probe._probe("internal-demo-worker"), {
-                **METRICS, "usage": {"status": "unavailable"},
-            })
+            self.assertEqual(docker_probe._inspect("internal-demo-worker")[0], METRICS)

@@ -1,3 +1,4 @@
+import json
 import logging
 
 from .collectors import host
@@ -7,6 +8,9 @@ from .outbox import Outbox
 from .transport import Outcome, Transport
 
 LOG = logging.getLogger(__name__)
+# Sections a receiver older than this agent does not know (a rolled-back receiver, or agents
+# updated first). It rejects the whole sample for them, so the rest is sent once more.
+NEWER_SECTIONS = ("dockerApplications", "releases")
 
 
 def tick(config: Config, transport: Transport) -> int:
@@ -36,6 +40,9 @@ def tick(config: Config, transport: Transport) -> int:
                 path.unlink()
                 continue
             result = transport.send(payload)
+            if result is Outcome.REJECTED and (reduced := _without_newer_sections(payload)) is not None:
+                LOG.warning("Receiver rejected a sample with newer sections; sending it without them")
+                result = transport.send(reduced)
             if result is Outcome.RETRY:
                 LOG.warning("Delivery did not complete. Samples remain queued")
                 return 1
@@ -43,3 +50,12 @@ def tick(config: Config, transport: Transport) -> int:
                 LOG.warning("Receiver rejected sample %s", path.stem[21:])
             path.unlink()
         return int(collection_failed)
+
+
+def _without_newer_sections(payload: bytes) -> bytes | None:
+    try:
+        sample = json.loads(payload)
+        removed = [name for name in NEWER_SECTIONS if sample["values"].pop(name, None) is not None]
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        return None
+    return json.dumps(sample, separators=(",", ":")).encode("utf-8") if removed else None
