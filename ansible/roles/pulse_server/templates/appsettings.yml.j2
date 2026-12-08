@@ -42,3 +42,16 @@ Dashboard:
     {{ node.redis.alias }}: {Node: {{ node.alias }}, Kind: redis}
 {% endif %}
 {% endfor %}
+  # Their own sections: an application's alias may repeat a container's.
+  PublicApplications:
+{% for host, node in pulse_nodes | dictsort %}
+{% for alias, application in node.applications | default({}) | dictsort %}
+    {{ alias }}: {Node: {{ node.alias }}, Source: a-{{ alias }}, Containers: {{ application.containers }}}
+{% endfor %}
+{% endfor %}
+  PublicReleases:
+{% for host, node in pulse_nodes | dictsort %}
+{% for alias, release in node.releases | default({}) | dictsort %}
+    {{ alias }}: {Node: {{ node.alias }}, Source: r-{{ alias }}, Detail: {{ release.detail }}}
+{% endfor %}
+{% endfor %}

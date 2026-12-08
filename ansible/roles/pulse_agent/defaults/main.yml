@@ -10,6 +10,8 @@ pulse_agent_disks: {}
 pulse_agent_smart_snapshots: {}
 pulse_agent_smart_devices: {}
 pulse_agent_docker_containers: {}
+pulse_agent_docker_applications: {}
+pulse_agent_releases: {}
 pulse_agent_docker_volumes: {}
 pulse_agent_docker_volume_paths: {}
 pulse_agent_nginx_status_url: ""

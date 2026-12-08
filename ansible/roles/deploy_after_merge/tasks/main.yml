@@ -242,6 +242,36 @@
   become: true
   when: deploy_company_enabled | bool
 
+# --- The release record -------------------------------------------------------------------
+# Pulse shows each app's releases from released and history, which the deployer writes. The
+# releases made before it did are in its journal ("<app>: deployed <commit>", never written
+# for a skipped commit), so a first run starts the record from there.
+- name: Start each app's release record from the journal (once)
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      state='{{ deploy_state }}/{{ item.key }}'
+      [ ! -e "$state/released" ] && [ ! -e "$state/history" ] || exit 0
+      { journalctl -u 'homelab-deploy@{{ item.key }}.service' -o short-unix -q --no-pager \
+          --grep '^{{ item.key }}: deployed [0-9a-f]{40}$' || true; } | tail -n 20 |
+        while read -r at _ _ _ _ commit; do
+          echo "$(date -u -d "@${at%.*}" +%FT%TZ) deployed $commit"
+        done > "$state/.history.tmp"
+      [ -s "$state/.history.tmp" ] || { rm "$state/.history.tmp"; exit 0; }
+      awk 'END {print $1, $3}' "$state/.history.tmp" > "$state/.released.tmp"
+      chmod 0644 "$state/.history.tmp" "$state/.released.tmp"
+      mv "$state/.history.tmp" "$state/history"
+      mv "$state/.released.tmp" "$state/released"
+      echo started
+    executable: /bin/bash
+  loop: "{{ deploy_apps | dict2items | selectattr('value.enabled') | list }}"
+  loop_control:
+    label: "{{ item.key }}"
+  register: deploy_record
+  changed_when: "'started' in deploy_record.stdout"
+  become: true
+  when: not ansible_check_mode
+
 # --- The timers --------------------------------------------------------------------------
 - name: Install the deployer's service and timer templates
   ansible.builtin.copy:
