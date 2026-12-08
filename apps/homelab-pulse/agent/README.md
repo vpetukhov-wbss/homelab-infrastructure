@@ -153,7 +153,7 @@ An unsuccessful inspect records `unavailable`. A snapshot over three minutes old
 
 ## Releases
 
-`pulse_agent_releases` maps up to eight aliases to the state directory of an app of the deployer (`/var/lib/homelab-deploy/<app>`). The unprivileged agent reads its `released`, `checked`, `status`, `attempt` and `history` files and reports `releases`: the running commit and since when, the last look, the deployer's state and up to four events. Only fixed words, times and 7-character commits leave the machine. `[releases]` in the INI.
+`pulse_agent_releases` maps up to eight aliases to the state directory of an app of the deployer (`/var/lib/homelab-deploy/<app>`). The unprivileged agent reads its `released`, `checked`, `status`, `attempt` and `history` files and reports `releases`: the running commit and since when, the last look, the deployer's state, and up to four releases and four other events. Only fixed words, times and 7-character commits leave the machine. `[releases]` in the INI.
 
 ## Delivery
 

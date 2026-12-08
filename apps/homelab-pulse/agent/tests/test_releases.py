@@ -53,8 +53,22 @@ class ReleaseTests(unittest.TestCase):
                     {"at": "2026-01-05T10:00:00Z", "event": "refused", "commit": "ccccccc", "reason": "unsigned"},
                     {"at": "2026-01-04T10:00:00Z", "event": "deployed", "commit": "aaaaaaa"},
                     {"at": "2026-01-03T10:00:00Z", "event": "deployed", "commit": "aaaaaaa"},
+                    {"at": "2026-01-02T10:00:00Z", "event": "deployed", "commit": "aaaaaaa"},
                 ],
             },
+        )
+
+    def test_failures_never_push_releases_out_of_the_events(self):
+        # In the deployer's order: five releases, then seven failures, newer than all of them.
+        history = "\n".join(
+            [f"2026-01-{day:02d}T10:00:00Z deployed {OLD}" for day in range(1, 6)]
+            + [f"2026-01-{day:02d}T10:00:00Z ci-failed {BAD}" for day in range(6, 13)]
+        )
+        events = self.read(history=history)["events"]
+        self.assertEqual(
+            [(event["event"], event["at"][8:10]) for event in events],
+            [("ci-failed", day) for day in ("12", "11", "10", "09")]
+            + [("deployed", day) for day in ("05", "04", "03", "02")],
         )
 
     def test_each_status_word_and_a_deploy_in_progress(self):

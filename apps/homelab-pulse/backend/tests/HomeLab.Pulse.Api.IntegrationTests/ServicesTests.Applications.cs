@@ -156,6 +156,38 @@ public sealed partial class ServicesTests
     }
 
     [Fact]
+    public async Task HiddenFailuresDoNotPushReleasesOutOfThePublicLog()
+    {
+        var clock = new FakeTimeProvider(Now);
+        await using var app = new PulseApiFactory(DatabasePath, clock: clock, dashboard: ApplicationCatalog());
+        using var client = app.CreateClient();
+        await WaitAsync(client, _ => true);
+
+        // Newest first: four failures, then four releases, as the agent sends them.
+        var events = Enumerable.Range(1, 4)
+            .Select(index => (object)new { at = Now.AddMinutes(-index).UtcDateTime, @event = "ci-failed", commit = "2222222" })
+            .Concat(Enumerable.Range(5, 4)
+                .Select(index => (object)new { at = Now.AddMinutes(-index).UtcDateTime, @event = "deployed", commit = "1111111" }))
+            .ToArray();
+        var reading = new { status = "available", observedAt = Now.UtcDateTime, state = "ci-failed", events };
+        await PostAsync(client, Sample(Now, additional: new Dictionary<string, object>(StringComparer.Ordinal)
+        {
+            ["releases"] = new Dictionary<string, object>(StringComparer.Ordinal)
+            {
+                ["r-private-site"] = reading,
+                ["r-private-pulse"] = reading,
+            },
+        }));
+        clock.Advance(TimeSpan.FromSeconds(2));
+        var snapshot = await WaitAsync(client, root => Status(root, "releases", "pulse") == "available");
+
+        static IEnumerable<string?> Names(JsonElement metrics) =>
+            metrics.GetProperty("events").EnumerateArray().Select(item => item.GetProperty("event").GetString());
+        Assert.Equal(Enumerable.Repeat("deployed", 4), Names(Metrics(snapshot, "releases", "site")));
+        Assert.Equal(Enumerable.Repeat("ci-failed", 4), Names(Metrics(snapshot, "releases", "pulse")));
+    }
+
+    [Fact]
     public async Task TheProductionCollectorsReportApplicationsAndReleasesTheReceiverAccepts()
     {
         await using var app = new PulseApiFactory(DatabasePath, dashboard: ApplicationCatalog("demo-a"));

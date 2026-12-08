@@ -17,7 +17,7 @@ STATES = {
 }
 EVENTS = ("deployed", "refused", "ci-failed", "rolled-back", "rollback-failed")
 REASONS = ("unsigned", "untrusted-key", "not-descendant")
-MAX_EVENTS = 4
+MAX_EVENTS = 4  # of each kind: releases, and every other outcome
 MAX_BYTES = 4096
 
 
@@ -54,8 +54,13 @@ def _read(directory: Path) -> dict[str, object]:
 
 
 def _events(path: Path) -> list[dict[str, str]]:
-    """The newest first; a line that is not exactly what the deployer writes is left out."""
+    """The newest first; a line that is not exactly what the deployer writes is left out.
+
+    Releases and the other outcomes are counted apart: the receiver hides the others for a
+    private repository, and they must not push its releases out of the public log.
+    """
     events: list[dict[str, str]] = []
+    kept = {True: 0, False: 0}
     for line in reversed(_text(path).splitlines()):
         words = line.split()
         if len(words) not in (3, 4) or not _is_time(words[0]) or words[1] not in EVENTS or not SHA.fullmatch(words[2]):
@@ -65,9 +70,11 @@ def _events(path: Path) -> list[dict[str, str]]:
             if words[1] != "refused" or words[3] not in REASONS:
                 continue
             event["reason"] = words[3]
+        released = words[1] == "deployed"
+        if kept[released] == MAX_EVENTS:
+            continue
+        kept[released] += 1
         events.append(event)
-        if len(events) == MAX_EVENTS:
-            break
     return events
 
 

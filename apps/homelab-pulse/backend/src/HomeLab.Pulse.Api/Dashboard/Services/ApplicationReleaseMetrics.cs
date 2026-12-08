@@ -72,6 +72,7 @@ internal sealed record ReleaseMetrics
     private static readonly HashSet<string> EventNames = new(
         ["deployed", "refused", "ci-failed", "rolled-back", "rollback-failed"], StringComparer.Ordinal);
     private static readonly HashSet<string> Reasons = new(["unsigned", "untrusted-key", "not-descendant"], StringComparer.Ordinal);
+    private const int PublishedEvents = 4;
 
     public string? Commit { get; init; }
     public DateTimeOffset? ReleasedAt { get; init; }
@@ -122,6 +123,11 @@ internal sealed record ReleaseMetrics
             }
 
             events.Add(new ReleaseEvent(at, name, commit, name == "refused" ? Word(item, "reason", Reasons) : null));
+            // Counted after the filter: hidden failures leave no gap among the releases.
+            if (events.Count == PublishedEvents)
+            {
+                break;
+            }
         }
 
         return events;
