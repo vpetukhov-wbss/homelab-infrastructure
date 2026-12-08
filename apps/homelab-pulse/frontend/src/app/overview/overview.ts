@@ -22,6 +22,7 @@ import { ReleaseLog } from '../pulse/release-log';
 import { MemoryChart } from '../pulse/memory-chart';
 import {
   bytes,
+  needsAttention,
   percent,
   pulseResource,
   ratio,
@@ -224,6 +225,7 @@ export class OverviewPage {
     ];
   });
 
+  protected readonly attention = needsAttention;
   protected readonly signalTitle = signalTitle;
   protected readonly signalReading = signalReading;
   protected readonly status = readingStatus;

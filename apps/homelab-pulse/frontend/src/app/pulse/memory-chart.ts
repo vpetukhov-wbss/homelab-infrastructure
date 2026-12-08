@@ -1,11 +1,18 @@
 import { DatePipe } from '@angular/common';
-import { ChangeDetectionStrategy, Component, computed, signal } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  ElementRef,
+  computed,
+  inject,
+  signal,
+} from '@angular/core';
 import { ApplicationHistory, ApplicationNodeHistory, Window, windows } from './contracts';
 import {
   chartHeight,
   chartWidth,
-  complete,
   everythingElse,
+  latestComplete,
   memoryCeiling,
   memoryShape,
 } from './applications';
@@ -18,7 +25,7 @@ interface Series {
 }
 
 function chartFor(node: ApplicationNodeHistory) {
-  const latest = [...node.points].reverse().find(complete) ?? null;
+  const latest = latestComplete(node.points);
   const total = [...node.points]
     .reverse()
     .find((point) => point.memoryTotalBytes)?.memoryTotalBytes;
@@ -44,9 +51,13 @@ function chartFor(node: ApplicationNodeHistory) {
     legend: series(latest),
     series,
     rows: node.points
-      .filter(complete)
+      .filter((point) => point.memoryUsedBytes != null)
       .reverse()
-      .map((point) => ({ at: point.startedAt, values: series(point) })),
+      .map((point) => ({
+        at: point.startedAt,
+        used: point.memoryUsedBytes,
+        values: series(point),
+      })),
     hasValues: node.points.some((point) => point.memoryUsedBytes != null),
   };
 }
@@ -54,7 +65,7 @@ function chartFor(node: ApplicationNodeHistory) {
 @Component({
   selector: 'app-memory-chart',
   imports: [DatePipe],
-  host: { class: 'panel' },
+  host: { class: 'panel', '(document:pointerdown)': 'dismiss($event)' },
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="panel-heading">
@@ -91,6 +102,7 @@ function chartFor(node: ApplicationNodeHistory) {
               (pointerdown)="point($event, chart.points.length)"
               (pointermove)="point($event, chart.points.length)"
               (pointerleave)="leave($event)"
+              (pointercancel)="hovered.set(null)"
               (keydown.arrowleft)="step(-1, chart.points.length, $event)"
               (keydown.arrowright)="step(1, chart.points.length, $event)"
               (blur)="hovered.set(null)"
@@ -111,7 +123,7 @@ function chartFor(node: ApplicationNodeHistory) {
                 <div
                   class="chart-tooltip"
                   [class.flip]="position(chart.points.length) > 55"
-                  [style.left.%]="position(chart.points.length)"
+                  [style.--at]="position(chart.points.length) + '%'"
                 >
                   <strong>{{ at.startedAt | date: 'd MMM, HH:mm' }}</strong>
                   <ul>
@@ -152,6 +164,7 @@ function chartFor(node: ApplicationNodeHistory) {
                   @for (item of chart.legend; track item.name) {
                     <th scope="col">{{ item.name }}</th>
                   }
+                  <th scope="col">all used</th>
                 </tr>
               </thead>
               <tbody>
@@ -161,6 +174,7 @@ function chartFor(node: ApplicationNodeHistory) {
                     @for (item of row.values; track item.name) {
                       <td>{{ size(item.value) }}</td>
                     }
+                    <td>{{ size(row.used) }}</td>
                   </tr>
                 }
               </tbody>
@@ -176,6 +190,7 @@ function chartFor(node: ApplicationNodeHistory) {
   `,
 })
 export class MemoryChart {
+  private readonly element = inject<ElementRef<HTMLElement>>(ElementRef);
   protected readonly windows = windows;
   protected readonly selected = signal<Window>('24h');
   protected readonly hovered = signal<number | null>(null);
@@ -214,9 +229,15 @@ export class MemoryChart {
     this.hovered.set(Math.min(count - 1, Math.max(0, index)));
   }
 
-  // A tap keeps its tooltip until the plot loses focus; a mouse takes it along.
+  // A tap keeps its tooltip until a press elsewhere; a mouse takes it along.
   protected leave(event: PointerEvent): void {
     if (event.pointerType === 'mouse') this.hovered.set(null);
+  }
+
+  // A finger leaves no pointer behind to close the tooltip with, and may not focus the plot.
+  protected dismiss(event: Event): void {
+    const plot = (event.target as Element | null)?.closest?.('.plot');
+    if (!plot || !this.element.nativeElement.contains(plot)) this.hovered.set(null);
   }
 
   protected step(by: number, count: number, event: Event): void {

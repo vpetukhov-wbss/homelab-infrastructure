@@ -4,6 +4,7 @@ import { RouterLink } from '@angular/router';
 import { ServiceKind, ServiceReading, Services, ServiceValue } from '../pulse/contracts';
 import {
   bytes,
+  needsAttention,
   pulseResource,
   readingStatus,
   serviceReadings,
@@ -40,6 +41,7 @@ export class ServicesPage {
     }));
   });
   protected readonly status = readingStatus;
+  protected readonly attention = needsAttention;
   protected readonly signalTitle = signalTitle;
   protected readonly signalReading = signalReading;
 

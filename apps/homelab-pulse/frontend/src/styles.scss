@@ -851,7 +851,7 @@ app-root {
 }
 .plot {
   position: relative;
-  touch-action: pan-y;
+  touch-action: pan-y pinch-zoom;
 }
 .chart.memory svg {
   height: 180px;
@@ -913,6 +913,7 @@ app-root {
   position: absolute;
   z-index: 2;
   top: 6px;
+  left: var(--at);
   width: max-content;
   min-width: 170px;
   padding: 8px 10px;
@@ -1239,5 +1240,16 @@ app-root {
   }
   .app-table td.no-release {
     display: none;
+  }
+  /* Too narrow to follow the crosshair: the tooltip takes the side the crosshair is not on. */
+  .chart-tooltip {
+    left: auto;
+    right: 0;
+    transform: none;
+  }
+  .chart-tooltip.flip {
+    left: 0;
+    right: auto;
+    transform: none;
   }
 }

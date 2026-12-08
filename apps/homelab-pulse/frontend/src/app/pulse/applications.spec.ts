@@ -4,13 +4,14 @@ import {
   applicationState,
   eventTitle,
   everythingElse,
+  latestComplete,
   memoryCeiling,
   memoryShape,
   releaseLog,
   releaseNote,
 } from './applications';
 import { ApplicationHistoryPoint, ReleaseMetrics, ServiceReading, Services } from './contracts';
-import { serviceRows, signalFlags } from './readings';
+import { needsAttention, serviceRows, signalFlags } from './readings';
 
 function reading(alias: string, metrics: object | null, extra: Partial<ServiceReading> = {}) {
   return {
@@ -156,6 +157,13 @@ describe('Memory by application', () => {
     expect(shape.used.match(/L/g)).toHaveLength(2);
   });
 
+  it('shows no current values in the legend once the readings stopped stacking', () => {
+    const fresh = point(50, [25]);
+    expect(latestComplete([fresh, point(null, [null])])).toBe(fresh);
+    expect(latestComplete([fresh, point(60, [null])])).toBe(fresh);
+    expect(latestComplete([fresh, point(60, [null]), point(60, [null])])).toBeNull();
+  });
+
   it('draws nothing for an empty window', () => {
     expect(memoryShape([], 1, 1)).toEqual({ bands: ['', ''], used: '' });
     expect(memoryCeiling([])).toBeNull();
@@ -204,5 +212,7 @@ describe('Signals', () => {
       ['gateway', 'warning'],
       ['shop release', 'info'],
     ]);
+    expect(needsAttention([signal('info', 'release.refused')])).toBe(false);
+    expect(needsAttention([signal('warning', 'release.rolled_back')])).toBe(true);
   });
 });

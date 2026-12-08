@@ -185,6 +185,11 @@ export function signalReading(signal: HealthSignal): string {
 
 const severities: Record<string, number> = { critical: 0, warning: 1, info: 2 };
 
+/** An `info` signal tells something without asking for anyone, as a refused commit does. */
+export function needsAttention(signals: readonly HealthSignal[]): boolean {
+  return signals.some((signal) => signal.severity !== 'info');
+}
+
 /** Every published signal, the most severe first. */
 export function signalFlags(
   nodes: readonly NodeOverview[],

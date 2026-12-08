@@ -6,7 +6,7 @@ import {
   ServiceReading,
   Services,
 } from './contracts';
-import { readingStatus } from './readings';
+import { needsAttention, readingStatus } from './readings';
 
 export interface ApplicationRow {
   node: string;
@@ -46,7 +46,7 @@ export function applicationState({ reading, metrics }: ApplicationRow): {
       ? 'Down'
       : `${running}/${metrics.expectedContainers} up${paused ? ` · ${paused} paused` : ''}`;
   const complete = running + paused >= metrics.expectedContainers;
-  const unwell = reading.signals.length > 0 || (metrics.unhealthyContainers ?? 0) > 0;
+  const unwell = needsAttention(reading.signals) || (metrics.unhealthyContainers ?? 0) > 0;
   return { text, good: complete && !unwell, warn: !complete || unwell };
 }
 
@@ -118,6 +118,14 @@ export function complete(point: ApplicationHistoryPoint): boolean {
     !!point.memoryTotalBytes &&
     point.applicationMemoryBytes.every((value) => value != null)
   );
+}
+
+/** The newest bucket that stacks, unless the last two with any reading do not. */
+export function latestComplete(
+  points: readonly ApplicationHistoryPoint[],
+): ApplicationHistoryPoint | null {
+  const recent = points.filter((point) => point.memoryUsedBytes != null).slice(-2);
+  return recent.reverse().find(complete) ?? null;
 }
 
 /** Memory in use outside the applications: the system and the host’s own services. */

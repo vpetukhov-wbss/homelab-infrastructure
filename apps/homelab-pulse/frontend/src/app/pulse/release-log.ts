@@ -28,7 +28,7 @@ import { eventTitle, releaseLog } from './applications';
         }
       </ol>
     } @else {
-      <p class="empty">No releases recorded yet.</p>
+      <p class="empty">{{ empty() }}</p>
     }
   `,
 })
@@ -36,4 +36,12 @@ export class ReleaseLog {
   readonly services = input<Services | undefined>();
   protected readonly events = computed(() => releaseLog(this.services(), 6));
   protected readonly title = eventTitle;
+  /** Says there is no release only when a release reading is there to say so. */
+  protected readonly empty = computed(() =>
+    this.services()?.nodes.some((node) =>
+      (node.releases ?? []).some((reading) => reading.status === 'available'),
+    )
+      ? 'No releases recorded yet.'
+      : 'Waiting for release readings.',
+  );
 }
