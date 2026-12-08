@@ -74,6 +74,8 @@ export const serviceKinds = [
   'tls',
   'dockerWorkloads',
   'dockerVolumes',
+  'applications',
+  'releases',
 ] as const;
 export type ServiceKind = (typeof serviceKinds)[number];
 export type ServiceValue = string | number | boolean | null;
@@ -89,6 +91,52 @@ export interface ServiceReading extends Omit<Reading, 'status'> {
 
 export interface Services extends Snapshot {
   nodes: ({ alias: string } & Record<ServiceKind, ServiceReading[]>)[];
+}
+
+export interface ApplicationMetrics {
+  expectedContainers: number;
+  containers: number | null;
+  runningContainers: number | null;
+  pausedContainers: number | null;
+  unhealthyContainers: number | null;
+  restartCount: number | null;
+  memoryUsageBytes: number | null;
+  cpuUsageCores: number | null;
+}
+
+export interface ReleaseEvent {
+  at: string;
+  event: string;
+  commit: string;
+  reason: string | null;
+}
+
+/** `state` and failed events are published only where the receiver's catalog allows them. */
+export interface ReleaseMetrics {
+  commit: string | null;
+  releasedAt: string | null;
+  checkedAt: string | null;
+  state: string | null;
+  candidate: string | null;
+  events: ReleaseEvent[];
+}
+
+export interface ApplicationHistoryPoint {
+  startedAt: string;
+  endedAt: string;
+  memoryUsedBytes: number | null;
+  memoryTotalBytes: number | null;
+  applicationMemoryBytes: (number | null)[];
+}
+
+export interface ApplicationNodeHistory {
+  alias: string;
+  applications: string[];
+  points: ApplicationHistoryPoint[];
+}
+
+export interface ApplicationHistory extends Snapshot {
+  history: { window: Window; resolutionSeconds: number; nodes: ApplicationNodeHistory[] };
 }
 
 export interface Machine extends Snapshot {

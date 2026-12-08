@@ -17,6 +17,9 @@ import { FleetChart } from '../pulse/fleet-chart';
 import { RackPulse } from '../pulse/rack-pulse';
 import { MachineRows } from '../pulse/machine-rows';
 import { EngineeringCards } from '../pulse/engineering-cards';
+import { ApplicationsPanel } from '../pulse/applications-panel';
+import { ReleaseLog } from '../pulse/release-log';
+import { MemoryChart } from '../pulse/memory-chart';
 import {
   bytes,
   percent,
@@ -25,6 +28,7 @@ import {
   readingStatus,
   repository,
   serviceRows,
+  signalFlags,
   signalReading,
   signalTitle,
   temperature,
@@ -32,7 +36,17 @@ import {
 
 @Component({
   selector: 'app-overview',
-  imports: [DatePipe, RouterLink, FleetChart, RackPulse, MachineRows, EngineeringCards],
+  imports: [
+    DatePipe,
+    RouterLink,
+    FleetChart,
+    RackPulse,
+    MachineRows,
+    EngineeringCards,
+    ApplicationsPanel,
+    ReleaseLog,
+    MemoryChart,
+  ],
   templateUrl: './overview.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -119,17 +133,15 @@ export class OverviewPage {
       memoryTotalBytes: this.sum(memory.map((metrics) => metrics.memoryTotalBytes)),
     };
   });
-  protected readonly serviceReadings = computed(() =>
-    serviceRows(this.services.hasValue() ? this.services.value() : undefined),
+  protected readonly published = computed(() =>
+    this.services.hasValue() ? this.services.value() : undefined,
   );
-  protected readonly flags = computed(() => [
-    ...this.nodes().flatMap((n) =>
-      n.signals.map((signal) => ({ label: n.alias, target: ['/machines', n.alias], signal })),
-    ),
-    ...this.serviceReadings().flatMap((r) =>
-      r.signals.map((signal) => ({ label: r.alias, target: ['/services'], signal })),
-    ),
-  ]);
+  private readonly serviceReadings = computed(() => serviceRows(this.published()));
+  /** Applications and releases have their own panels. */
+  protected readonly stack = computed(() =>
+    this.serviceReadings().filter((r) => r.kind !== 'applications' && r.kind !== 'releases'),
+  );
+  protected readonly flags = computed(() => signalFlags(this.nodes(), this.serviceReadings()));
   protected readonly alerts = computed(() =>
     this.flags()
       .filter((flag) => flag.signal.severity !== 'info')

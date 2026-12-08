@@ -1,7 +1,7 @@
-import { DatePipe } from '@angular/common';
+import { DatePipe, formatDate } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed } from '@angular/core';
 import { RouterLink } from '@angular/router';
-import { ServiceKind, Services, ServiceValue } from '../pulse/contracts';
+import { ServiceKind, ServiceReading, Services, ServiceValue } from '../pulse/contracts';
 import {
   bytes,
   pulseResource,
@@ -13,6 +13,7 @@ import {
 } from '../pulse/readings';
 
 const sectionGroups: readonly { id: string; title: string; kinds: readonly ServiceKind[] }[] = [
+  { id: 'applications', title: 'Applications and releases', kinds: ['applications', 'releases'] },
   {
     id: 'databases',
     title: 'Databases and queues',
@@ -48,9 +49,15 @@ export class ServicesPage {
       .replace(/^./, (initial) => initial.toUpperCase());
   }
 
-  protected readonly values = serviceReadings;
+  protected values(kind: ServiceKind, metrics: ServiceReading['metrics']) {
+    const readings = serviceReadings(metrics);
+    // The receiver leaves out what a release may not publish; no row for those.
+    return kind === 'releases' ? readings.filter(([, value]) => value !== null) : readings;
+  }
 
   protected format(field: string, value: ServiceValue): string {
+    if (field.endsWith('At') && typeof value === 'string')
+      return formatDate(value, 'd MMM, HH:mm', 'en-US');
     if (field === 'inRecovery' && typeof value === 'boolean') return value ? 'Replica' : 'Primary';
     if (field.endsWith('Bytes') && typeof value === 'number') return bytes(value);
     if (value == null) return '—';
