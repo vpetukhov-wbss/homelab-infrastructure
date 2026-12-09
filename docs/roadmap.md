@@ -363,8 +363,10 @@ Each service goes through `/service-onboard`, which produces:
     15 s; node4's sample is 6.7 KB, of which the pipelines are 2.0 KB (about 12 MB of samples a
     day, kept 7 days); 17 of the token's 5000 requests an hour used.
     ([runbook](runbooks/pulse.md#pipelines))
-  - [ ] The Pipelines screen showing a real push going, seen on the dashboard (the push that
-    carries this line is the one to watch).
+  - [x] A real push seen going on the screen (2026-12-09): the docs push `b43568e` started
+    at 22:43:22 UTC, was on the page as "running" at 22:43:54 (about 30 s, as designed) with
+    its jobs counting 0, 2 and 4 of 5 done, and as a finished 52 s success at 22:44:42. Read
+    from `/api/v1/pipelines.json` every 2 s through nginx on `10.44.0.4:8088`.
   - [ ] Collectors for backup age, Vault's seal, quorum and replication lag, and a RabbitMQ
     probe (it needs a monitoring account).
   - [ ] A sender. Until then the `alerts` role covers these.
