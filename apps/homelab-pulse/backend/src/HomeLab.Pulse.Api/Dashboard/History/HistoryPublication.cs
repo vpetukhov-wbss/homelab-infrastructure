@@ -9,9 +9,12 @@ internal sealed class HistoryPublication(TelemetryStorageSettings storage)
 {
     private readonly string _pathPrefix = storage.DatabasePath + ".history-";
     private IReadOnlyDictionary<string, PublishedHistory>? _fleet;
+    private IReadOnlyDictionary<string, PublishedHistory>? _applications;
     private IReadOnlyDictionary<string, MachineHistory> _machines = new Dictionary<string, MachineHistory>();
 
     public PublishedHistory? FindFleet(string window) => Volatile.Read(ref _fleet)?.GetValueOrDefault(window);
+
+    public PublishedHistory? FindApplications(string window) => Volatile.Read(ref _applications)?.GetValueOrDefault(window);
 
     public MachineHistory? FindMachine(string alias) => Volatile.Read(ref _machines).GetValueOrDefault(alias);
 
@@ -25,7 +28,17 @@ internal sealed class HistoryPublication(TelemetryStorageSettings storage)
             fleet.Add(item.Key, new PublishedHistory(json, now + HistoryWorker.MaximumSnapshotAge));
         }
 
+        var applications = new Dictionary<string, PublishedHistory>(StringComparer.Ordinal);
+        foreach (var item in projection.Applications)
+        {
+            var json = JsonSerializer.SerializeToUtf8Bytes(
+                new ApplicationHistorySnapshot(1, now, item.Value), JsonSerializerOptions.Web);
+            await DashboardSnapshotFile.ReplaceAsync(_pathPrefix + "applications-" + item.Key + ".json", json, cancellationToken);
+            applications.Add(item.Key, new PublishedHistory(json, now + HistoryWorker.MaximumSnapshotAge));
+        }
+
         Volatile.Write(ref _machines, projection.Machines);
+        Volatile.Write(ref _applications, applications);
         Volatile.Write(ref _fleet, fleet);
     }
 }

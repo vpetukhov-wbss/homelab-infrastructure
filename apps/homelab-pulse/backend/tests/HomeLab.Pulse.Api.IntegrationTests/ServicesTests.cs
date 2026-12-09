@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
@@ -192,6 +193,31 @@ public sealed partial class ServicesTests : IDisposable
     }
 
     [Fact]
+    public async Task StatisticsThatWereNeverResetStillGiveRatesUntilTheFirstReset()
+    {
+        var clock = new FakeTimeProvider(Now);
+        await using var app = new PulseApiFactory(DatabasePath, clock: clock, dashboard: Catalog());
+        using var client = app.CreateClient();
+        await WaitAsync(client, _ => true);
+        var first = Now.AddSeconds(-60);
+        var next = Now.AddSeconds(-30);
+        await PostAsync(client, Sample(first, postgres: NeverReset(Pg(first))));
+        await PostAsync(client, Sample(next, postgres: NeverReset(Pg(next, commits: 140, rollbacks: 25, hits: 104, reads: 26))));
+        clock.Advance(TimeSpan.FromSeconds(2));
+
+        var ready = await WaitAsync(client, root => At(root, "postgresql", "main-db") == next);
+        var pg = Metrics(ready, "postgresql", "main-db");
+        Assert.Equal(1.5, pg.GetProperty("transactionsPerSecond").GetDouble());
+        Assert.Equal(80, pg.GetProperty("bufferHitPercent").GetDouble());
+        Assert.Equal(0, pg.GetProperty("deadlocksDelta").GetInt64());
+
+        await PostAsync(client, Sample(Now, postgres: Pg(Now, commits: 150, reset: Now.AddSeconds(-5))));
+        clock.Advance(TimeSpan.FromSeconds(2));
+        var reset = await WaitAsync(client, root => At(root, "postgresql", "main-db") == Now);
+        AssertNullRate(reset, "postgresql", "main-db", "transactionsPerSecond");
+    }
+
+    [Fact]
     public async Task FreshnessComesFromTheProbeAndLateHostSamplesCannotRefreshOldReadings()
     {
         var clock = new FakeTimeProvider(Now);
@@ -334,6 +360,14 @@ public sealed partial class ServicesTests : IDisposable
             blocksReadTotal = reads,
             deadlocksTotal = deadlocks,
         };
+
+    // A database whose statistics were never reset: the agent sends no statsResetAt.
+    private static JsonObject NeverReset(object reading)
+    {
+        var node = JsonSerializer.SerializeToNode(reading, JsonSerializerOptions.Web)!.AsObject();
+        node.Remove("statsResetAt");
+        return node;
+    }
 
     private static object Redis(DateTimeOffset observed, long hits = 45, long misses = 15, long evictions = 4,
         long used = 500, long max = 1000, long ops = 4) => new

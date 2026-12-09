@@ -32,6 +32,10 @@ internal sealed record NodeServices
     public required IReadOnlyList<ServiceReading<DockerWorkloadMetrics>> DockerWorkloads { get; init; }
 
     public required IReadOnlyList<ServiceReading<DockerVolumeMetrics>> DockerVolumes { get; init; }
+
+    public required IReadOnlyList<ServiceReading<ApplicationMetrics>> Applications { get; init; }
+
+    public required IReadOnlyList<ServiceReading<ReleaseMetrics>> Releases { get; init; }
 }
 
 internal sealed record ServiceReading<T> where T : class

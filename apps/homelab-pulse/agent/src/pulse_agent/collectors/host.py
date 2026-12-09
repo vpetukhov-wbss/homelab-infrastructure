@@ -4,7 +4,8 @@ from pathlib import Path
 
 from ..config import Config
 from . import (
-    docker, gitea, gitea_actions, nginx, nginx_access, postgresql, rabbitmq, redis_info, smart, sqlite_storage, tls_endpoint,
+    docker, gitea, gitea_actions, nginx, nginx_access, postgresql, rabbitmq, redis_info, releases, smart, sqlite_storage,
+    tls_endpoint,
 )
 
 LOG = logging.getLogger(__name__)
@@ -61,6 +62,10 @@ def collect(
         values["dockerWorkloads"] = docker.collect(config.docker_snapshots)
     if config.docker_volume_snapshots:
         values["dockerVolumes"] = docker.collect_volumes(config.docker_volume_snapshots)
+    if config.docker_application_snapshots:
+        values["dockerApplications"] = docker.collect_applications(config.docker_application_snapshots)
+    if config.releases:
+        values["releases"] = releases.collect(config.releases)
     if config.tls:
         values["tls"] = tls_endpoint.collect(config.tls, config.state_directory if use_cache else None)
     if config.nginx_status_url:

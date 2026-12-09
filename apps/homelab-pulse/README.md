@@ -92,6 +92,7 @@ sequenceDiagram
             A->>O: delete the file
         else 400, 413 or 422, an invalid sample
             R-->>A: rejected
+            Note over A,R: a sample with applications or<br/>releases is first sent without them
             A->>O: log the sample ID, delete the file
         else any other answer, or none
             R-->>A: error or timeout
@@ -119,7 +120,7 @@ flowchart TD
     size -- no --> send["POST it to the receiver"]
     send --> answer{"answer"}
     answer -- "204" --> ack["delete it"] --> next
-    answer -- "400 · 413 · 422" --> rejected["log the sample ID, delete it"] --> next
+    answer -- "400 · 413 · 422" --> rejected["log the sample ID, delete it<br/>(after one try without the newer sections)"] --> next
     answer -- "anything else, or a timeout" --> keep(["exit 1: the samples stay queued"])
 ~~~
 
@@ -183,11 +184,19 @@ sequenceDiagram
 Each probe expects its own account:
 
 - a Redis ACL user that may run `INFO` and touch no keys;
-- a PostgreSQL login with `CONNECT` on one database.
+- a PostgreSQL login in `pg_monitor`, whose statistics cover every database.
 
 The agent refuses the `postgres` superuser and any address that is not loopback or
-private (RFC 1918 or IPv6 unique-local). The accounts themselves belong to the Redis and
-PostgreSQL roles, which do not create them yet.
+private (RFC 1918 or IPv6 unique-local). Role `pulse_monitoring` creates both accounts.
+
+## Applications and releases
+
+On the controller the Docker producer also groups containers by Compose project, so the
+dashboard shows each application as one row (containers, memory, CPU, restarts) and charts
+the host's memory by application. The agent reads what the
+[deployer](../../docs/runbooks/deploy-after-merge.md) recorded, so each application shows
+the release that runs and a release log. Nothing but public aliases, counts and shortened
+commits is published ([runbook](../../docs/runbooks/pulse.md#applications-releases-and-memory-by-application)).
 
 ## Hardware inventory
 

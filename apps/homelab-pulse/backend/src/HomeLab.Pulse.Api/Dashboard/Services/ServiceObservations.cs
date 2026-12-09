@@ -12,7 +12,7 @@ internal sealed class ServiceObservations(TelemetryDbContext database)
 {
     private const int MaxRecentSamples = 64;
 
-    public async Task<Dictionary<string, ServiceObservationPair>> ReadAsync(
+    public async Task<Dictionary<(ServiceKind Kind, string Alias), ServiceObservationPair>> ReadAsync(
         ServiceNode node, DateTimeOffset now, CancellationToken cancellationToken)
     {
         var history = database.Database.SqlQuery<ServiceReport>($"""
@@ -28,7 +28,9 @@ internal sealed class ServiceObservations(TelemetryDbContext database)
                 'gitea', json_extract(s."Payload", '$.values.gitea'),
                 'giteaActions', json_extract(s."Payload", '$.values.giteaActions'),
                 'dockerWorkloads', json_extract(s."Payload", '$.values.dockerWorkloads'),
-                'dockerVolumes', json_extract(s."Payload", '$.values.dockerVolumes')
+                'dockerVolumes', json_extract(s."Payload", '$.values.dockerVolumes'),
+                'dockerApplications', json_extract(s."Payload", '$.values.dockerApplications'),
+                'releases', json_extract(s."Payload", '$.values.releases')
             ) AS "Readings"
             FROM (
                 SELECT "ObservedAtUtcTicks", "ReceivedAtUtcTicks", "SampleId", "Payload"
@@ -39,12 +41,12 @@ internal sealed class ServiceObservations(TelemetryDbContext database)
             ) AS s
             ORDER BY s."ObservedAtUtcTicks" DESC, s."ReceivedAtUtcTicks" DESC, s."SampleId" DESC
             """);
-        var readings = new Dictionary<string, ServiceObservationPair>(StringComparer.Ordinal);
+        var readings = new Dictionary<(ServiceKind, string), ServiceObservationPair>();
         await foreach (var report in history.AsAsyncEnumerable().WithCancellation(cancellationToken))
         {
             var envelopeAt = new DateTimeOffset(report.ObservedAtUtcTicks, TimeSpan.Zero);
-            if (node.Services.All(service => readings.TryGetValue(service.Alias, out var pair) &&
-                (service.Kind is ServiceKind.PostgreSql or ServiceKind.Redis or ServiceKind.Nginx
+            if (node.Services.All(service => readings.TryGetValue((service.Kind, service.Alias), out var pair) &&
+                (service.Kind is ServiceKind.PostgreSql or ServiceKind.Redis or ServiceKind.Nginx or ServiceKind.Application
                     ? pair.Previous?.EffectiveAt : pair.Latest.EffectiveAt) >= envelopeAt))
             {
                 break;
@@ -65,13 +67,14 @@ internal sealed class ServiceObservations(TelemetryDbContext database)
                     continue;
                 }
 
-                var pair = readings.GetValueOrDefault(service.Alias);
+                var key = (service.Kind, service.Alias);
+                var pair = readings.GetValueOrDefault(key);
                 if (pair is not null && (current.EffectiveAt == pair.Latest.EffectiveAt || current.EffectiveAt <= pair.Previous?.EffectiveAt))
                 {
                     continue;
                 }
 
-                readings[service.Alias] = pair is null ? new(current)
+                readings[key] = pair is null ? new(current)
                     : current.EffectiveAt > pair.Latest.EffectiveAt ? new(current, pair.Latest) : pair with { Previous = current };
             }
         }
@@ -96,6 +99,7 @@ internal sealed class ServiceObservations(TelemetryDbContext database)
 
         return state == "unavailable" && timestamp.ValueKind == JsonValueKind.Undefined
             && kind is ServiceKind.GiteaActions or ServiceKind.DockerWorkload or ServiceKind.DockerVolume
+                or ServiceKind.Application or ServiceKind.Release
             ? new ServiceObservation(envelopeAt, null, bootId, state, default) : null;
     }
 
@@ -112,6 +116,8 @@ internal sealed class ServiceObservations(TelemetryDbContext database)
         ServiceKind.GiteaActions => values.GetProperty("giteaActions"),
         ServiceKind.DockerWorkload => HostTelemetry.Property(values.GetProperty("dockerWorkloads"), service.CollectorAlias!),
         ServiceKind.DockerVolume => HostTelemetry.Property(values.GetProperty("dockerVolumes"), service.CollectorAlias!),
+        ServiceKind.Application => HostTelemetry.Property(values.GetProperty("dockerApplications"), service.CollectorAlias!),
+        ServiceKind.Release => HostTelemetry.Property(values.GetProperty("releases"), service.CollectorAlias!),
         _ => throw new InvalidOperationException("Unsupported dashboard service kind."),
     };
 

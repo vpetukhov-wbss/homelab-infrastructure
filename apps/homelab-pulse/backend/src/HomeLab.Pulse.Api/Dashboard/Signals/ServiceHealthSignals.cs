@@ -5,6 +5,8 @@ namespace HomeLab.Pulse.Api.Dashboard.Signals;
 
 internal sealed class ServiceHealthSignals(IOptions<HealthSignalOptions> configured)
 {
+    // The deployer looks every five minutes; three missed looks mean something is stuck.
+    private static readonly TimeSpan ReleaseCheckOverdue = TimeSpan.FromMinutes(15);
     private readonly HealthSignalOptions _options = configured.Value;
 
     public IReadOnlyList<HealthSignal> Evaluate<T>(ServiceSignalInput<T> input) where T : class
@@ -60,8 +62,39 @@ internal sealed class ServiceHealthSignals(IOptions<HealthSignalOptions> configu
                 [new HealthSignal { Severity = "warning", MessageKey = "tls.expiring_soon",
                     Value = Math.Max(0, (expiry - input.EvaluatedAt).TotalDays), Unit = "days", Window = "current",
                     Threshold = _options.TlsExpiryDays }],
+            (ServiceKind.Application, ApplicationMetrics { Problem: ApplicationProblem.Down }) =>
+                [new HealthSignal { Severity = "critical", MessageKey = "application.down" }],
+            (ServiceKind.Application, ApplicationMetrics { Problem: ApplicationProblem.Degraded }) =>
+                [new HealthSignal { Severity = "warning", MessageKey = "application.degraded" }],
+            (ServiceKind.Release, ReleaseMetrics value) => Release(value, input.EvaluatedAt),
             _ => [],
         };
+    }
+
+    private static List<HealthSignal> Release(ReleaseMetrics value, DateTimeOffset now)
+    {
+        var signals = new List<HealthSignal>();
+        // A refusal is the control working, so it informs and does not alarm.
+        (string Severity, string Key)? state = value.State switch
+        {
+            "rollback-failed" => ("critical", "release.rollback_failed"),
+            "rolled-back" => ("warning", "release.rolled_back"),
+            "ci-failed" => ("warning", "release.ci_failed"),
+            "auth-failed" => ("warning", "release.auth_failed"),
+            "refused" => ("info", "release.refused"),
+            _ => null,
+        };
+        if (state is { } found)
+        {
+            signals.Add(new HealthSignal { Severity = found.Severity, MessageKey = found.Key });
+        }
+
+        if (value.DeployerState != "deploying" && value.CheckedAt is { } checkedAt && now - checkedAt >= ReleaseCheckOverdue)
+        {
+            signals.Add(new HealthSignal { Severity = "warning", MessageKey = "release.not_checked", Window = "freshness" });
+        }
+
+        return signals;
     }
 
     private static string? RateWindow(double? seconds) => seconds.HasValue ? $"{seconds:0.#}s" : null;

@@ -1,7 +1,7 @@
 <header class="section-head">
   <div>
     <h1>Services</h1>
-    <p>Databases, CI/CD, the proxy and runtime behind the lab.</p>
+    <p>Applications, databases, CI/CD, the proxy and runtime behind the lab.</p>
   </div>
   @if (request.hasValue()) {
     <span>Updated {{ request.value().generatedAt | date: 'shortTime' }}</span>
@@ -38,11 +38,11 @@
               </div>
               <span
                 class="chip"
-                [class.good]="item.status === 'available' && !item.signals.length"
-                [class.warn]="item.status === 'available' && item.signals.length"
+                [class.good]="item.status === 'available' && !attention(item.signals)"
+                [class.warn]="item.status === 'available' && attention(item.signals)"
               >
                 {{
-                  item.status === 'available' && item.signals.length
+                  item.status === 'available' && attention(item.signals)
                     ? 'Needs attention'
                     : status(item.status)
                 }}
@@ -62,9 +62,9 @@
                 }
               </ul>
             }
-            @if (item.status === 'available' && values(item.metrics).length) {
+            @if (item.status === 'available' && values(item.kind, item.metrics).length) {
               <dl class="readout-grid">
-                @for (reading of values(item.metrics); track reading[0]) {
+                @for (reading of values(item.kind, item.metrics); track reading[0]) {
                   <div>
                     <dt>{{ label(reading[0]) }}</dt>
                     <dd>{{ format(reading[0], reading[1]) }}</dd>

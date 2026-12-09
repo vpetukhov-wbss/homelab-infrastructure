@@ -8,12 +8,19 @@
 # Per node:
 #   alias       public node name (not a host name, the receiver refuses that)
 #   disks       public disk alias -> kernel name; also read by SMART (whole disks only)
-#   containers  public service alias -> container name, shown as a Docker workload
+#   containers  public service alias -> container name, shown as a Docker workload (8 at most)
+#   applications  public application alias -> {project, containers}: a Compose project and how
+#               many containers it runs when healthy (finished one-shot jobs do not count);
+#               the dashboard shows it as one row, with its memory and CPU
+#   releases    public alias -> {app, detail}: an app of the deployer (role deploy_after_merge).
+#               detail `releases` publishes only successful releases (a private repository),
+#               `all` also refused commits, failed CI and rollbacks
 #   tls         one TLS endpoint, checked with full verification
 #   gitea       Gitea's health URL (a private IP literal)
 #   sqlite      public service alias -> absolute path of an SQLite database (stat only)
-#   postgresql  {alias}: this node's PostgreSQL statistics (role, size, connections, lag),
-#               read as the pg_monitor account pulse-monitor (role pulse_monitoring)
+#   postgresql  {alias}: this node's PostgreSQL statistics (role, size, connections,
+#               transactions and cache hits, over all databases), read as the pg_monitor
+#               account pulse-monitor (role pulse_monitoring)
 #   redis       {alias}: this node's Redis INFO (memory, clients, persistence), read as the
 #               Redis user pulse-monitor, which may run INFO and nothing else
 # The LAN interface and the CPU temperature sensor are found on the node at deploy time.
@@ -74,8 +81,16 @@ pulse_nodes:
       company-portal: wbss-production-portal-1
       company-admin: wbss-production-admin-1
       company-db: wbss-production-postgres-1
-      # Eight containers is the agent's limit per node, so TheBulgariaWeLost's seven are
-      # not shown (docs/runbooks/bulgaria-archive.md).
       mongodb: mongodb
+    # TheBulgariaWeLost's seven containers do not fit beside these, so it is shown as an
+    # application only.
+    applications:
+      company-site: {project: wbss-production, containers: 5}
+      archive: {project: the-bulgaria-we-lost-staging, containers: 7}
+      mongodb: {project: mongodb, containers: 1}
+      pulse: {project: pulse, containers: 2}
+    releases:
+      company-site: {app: company, detail: releases}
+      pulse: {app: pulse, detail: all}
     sqlite:
       pulse-db: /opt/homelab/pulse/data/pulse.db

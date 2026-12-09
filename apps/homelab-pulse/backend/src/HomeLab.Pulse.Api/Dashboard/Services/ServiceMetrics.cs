@@ -7,9 +7,8 @@ internal static class ServiceMetrics
     internal static PostgreSqlMetrics PostgreSql(JsonElement latest, JsonElement previous, double? elapsed)
     {
         var inRecovery = Boolean(latest, "inRecovery");
-        var reset = ResetTime(latest);
         long? commits = null, rollbacks = null, hits = null, reads = null, deadlocks = null;
-        if (elapsed.HasValue && inRecovery == Boolean(previous, "inRecovery") && reset.HasValue && reset == ResetTime(previous))
+        if (elapsed.HasValue && inRecovery == Boolean(previous, "inRecovery") && SameStatistics(latest, previous))
         {
             commits = Change(latest, previous, "commitsTotal");
             rollbacks = Change(latest, previous, "rollbacksTotal");
@@ -97,6 +96,13 @@ internal static class ServiceMetrics
         var field = HostTelemetry.Property(reading, key);
         return field.ValueKind is JsonValueKind.True or JsonValueKind.False ? field.GetBoolean() : null;
     }
+
+    // pg_stat_database.stats_reset stays NULL until somebody resets the statistics, and the agent
+    // then sends no statsResetAt: two readings without one count from the same start.
+    private static bool SameStatistics(JsonElement latest, JsonElement previous) =>
+        HostTelemetry.Property(latest, "statsResetAt").ValueKind == JsonValueKind.Undefined
+            ? HostTelemetry.Property(previous, "statsResetAt").ValueKind == JsonValueKind.Undefined
+            : ResetTime(latest) is { } reset && reset == ResetTime(previous);
 
     private static DateTimeOffset? ResetTime(JsonElement reading)
     {

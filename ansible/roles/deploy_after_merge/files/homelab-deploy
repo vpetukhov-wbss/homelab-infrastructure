@@ -13,6 +13,12 @@
 # A refused commit is said once (the unit fails); later looks stay quiet until a newer one.
 # A red CI is said once too, but checked again on every look, so a re-run that passes deploys.
 #
+# What it leaves in /var/lib/homelab-deploy/<app>, besides its own markers (Pulse reads it):
+#   status    the last decision
+#   checked   when it last read the live branch, or ended a deploy or a rollback
+#   released  when the running release went live, and its commit; a skipped commit is not one
+#   history   the last 20 events: deployed, refused, ci-failed, rolled-back, rollback-failed
+#
 # Usage: homelab-deploy <app>     (the settings are /etc/homelab-deploy/<app>.conf)
 set -Eeuo pipefail
 
@@ -36,15 +42,25 @@ log() { echo "$app: $*"; }
 put() { printf '%s\n' "$2" > "$state/.$1.tmp" && mv -f "$state/.$1.tmp" "$state/$1"; }
 get() { local v; v=$(cat "$state/$1" 2>/dev/null || true); [[ $v =~ $sha_re ]] && echo "$v" || true; }
 status() { put status "$(date -u +%FT%TZ) $*"; }
+# looked: Pulse warns when this is old, so a long deploy or rollback stamps it again.
+looked() { put checked "$(date -u +%FT%TZ)" || log "could not write checked"; }
+# record EVENT SHA [CODE]: a line in history. A record that cannot be written never stops a deploy.
+record() {
+  { tail -n 19 "$state/history" 2>/dev/null || true; echo "$(date -u +%FT%TZ) $*"; } > "$state/.history.tmp" ||
+    { log "could not record $1 in history"; return 0; }
+  mv -f "$state/.history.tmp" "$state/history" || log "could not record $1 in history"
+}
 g() {
   git -C "$DIR" -c safe.directory="$DIR" -c transfer.fsckObjects=true \
     -c gpg.program=false -c gpg.x509.program=false "$@"
 }
 co() { g checkout --quiet --detach --no-overwrite-ignore "$1"; }
+# refuse CODE REASON
 refuse() {
   put refused "$new"
-  status refused "$new" "$*"
-  log "refused $new: $*"
+  status refused "$new" "$2"
+  record refused "$new" "$1"
+  log "refused $new: $2"
   exit 1
 }
 # run COMMAND [PREVIOUS]: in the checkout, as RUN_AS with that account's own environment,
@@ -62,13 +78,16 @@ rollback() {
   co "$cur" || log "could not check out $cur"
   if run "${ROLLBACK:-$DEPLOY}" "$cur"; then
     status rolled-back "$1" "back to $cur"
+    record rolled-back "$1"
     log "back on $cur"
   else
     status rollback-failed "$1" "$cur"
+    record rollback-failed "$1"
     log "THE ROLLBACK TO $cur FAILED TOO"
   fi
   put refused "$1"
   rm -f "$state/attempt"
+  looked
 }
 # ci SHA: success | pending: ... | failure: ... | auth: ...  The token goes in through stdin.
 ci() {
@@ -119,15 +138,16 @@ free=$(df --output=avail -m "$DIR" | tail -1 | tr -d ' ')
 [ "$free" -ge "$MIN_FREE_MB" ] || { log "only ${free} MB free under $DIR; not fetching"; exit 1; }
 g fetch --quiet --no-tags origin "+refs/heads/$BRANCH:refs/remotes/origin/$BRANCH"
 new=$(g rev-parse --verify "refs/remotes/origin/$BRANCH^{commit}")
+looked
 if [ "$new" = "$cur" ]; then status current "$cur"; exit 0; fi
 if [ "$new" = "$(get refused)" ]; then exit 0; fi
 
-g merge-base --is-ancestor "$cur" "$new" || refuse "not a descendant of the running $cur"
+g merge-base --is-ancestor "$cur" "$new" || refuse not-descendant "not a descendant of the running $cur"
 if ! g cat-file commit "$new" | grep -q '^gpgsig -----BEGIN SSH SIGNATURE-----'; then
-  refuse "no SSH signature (a merge in GitHub's web page is not deployed)"
+  refuse unsigned "no SSH signature (a merge in GitHub's web page is not deployed)"
 fi
 g -c gpg.ssh.allowedSignersFile="$etc/allowed_signers" verify-commit "$new" > /dev/null 2>&1 ||
-  refuse "signed, but not by the release key"
+  refuse untrusted-key "signed, but not by the release key"
 
 if [ -n "$PATHS" ]; then
   read -ra paths <<< "$PATHS"
@@ -149,6 +169,7 @@ case $result in
     status ci-failed "$new" "$result"
     [ "$new" = "$(get ci-failed)" ] && exit 0
     put ci-failed "$new"
+    record ci-failed "$new"
     log "not deploying $new: CI $result (a re-run that passes will deploy it)"
     exit 1 ;;
 esac
@@ -160,6 +181,9 @@ if run "$DEPLOY"; then
   put deployed "$new"
   rm -f "$state/attempt" "$state/refused" "$state/ci-failed"
   status deployed "$new"
+  put released "$(date -u +%FT%TZ) $new" || log "could not write released"
+  record deployed "$new"
+  looked
   log "deployed $new"
   exit 0
 fi

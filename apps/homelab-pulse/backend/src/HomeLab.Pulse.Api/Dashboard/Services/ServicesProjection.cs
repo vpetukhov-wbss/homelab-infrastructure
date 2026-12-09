@@ -24,7 +24,8 @@ internal sealed class ServicesProjection(
             var volumes = node.Services.Where(service => service.Kind == ServiceKind.DockerVolume).ToArray();
             foreach (var service in node.Services)
             {
-                if (observed.TryGetValue(service.Alias, out var pair) && pair.Latest.Status is "available" or "unavailable")
+                if (observed.TryGetValue((service.Kind, service.Alias), out var pair)
+                    && pair.Latest.Status is "available" or "unavailable")
                 {
                     var deadline = pair.Latest.EffectiveAt + Freshness(service.Kind);
                     if (deadline > now && (freshUntil is null || deadline < freshUntil))
@@ -50,6 +51,10 @@ internal sealed class ServicesProjection(
                 DockerWorkloads = Project(context, ServiceKind.DockerWorkload,
                     (latest, _, _) => ProxyCiDockerMetrics.DockerWorkload(latest, volumes)),
                 DockerVolumes = Project(context, ServiceKind.DockerVolume, (latest, _, _) => ProxyCiDockerMetrics.DockerVolume(latest)),
+                Applications = ProjectEach<ApplicationMetrics>(context, ServiceKind.Application, service => (latest, previous, elapsed) =>
+                    ApplicationMetrics.From(latest, previous, elapsed.HasValue, service.ExpectedContainers)),
+                Releases = ProjectEach<ReleaseMetrics>(context, ServiceKind.Release, service => (latest, _, _) =>
+                    ReleaseMetrics.From(latest, service.PublishesFailures)),
             });
         }
 
@@ -59,7 +64,7 @@ internal sealed class ServicesProjection(
     private static TimeSpan Freshness(ServiceKind kind) => kind switch
     {
         ServiceKind.DockerVolume => VolumeFreshness,
-        ServiceKind.DockerWorkload or ServiceKind.GiteaActions => SnapshotFreshness,
+        ServiceKind.DockerWorkload or ServiceKind.GiteaActions or ServiceKind.Application => SnapshotFreshness,
         _ => ProbeFreshness,
     };
 
@@ -67,9 +72,16 @@ internal sealed class ServicesProjection(
         ServiceProjectionContext context,
         ServiceKind kind,
         Func<JsonElement, JsonElement, double?, T> metrics) where T : class =>
+        ProjectEach(context, kind, _ => metrics);
+
+    // For the kinds whose public values also depend on the catalog entry.
+    private ServiceReading<T>[] ProjectEach<T>(
+        ServiceProjectionContext context,
+        ServiceKind kind,
+        Func<ApprovedService, Func<JsonElement, JsonElement, double?, T>> metricsFor) where T : class =>
         context.Node.Services.Where(service => service.Kind == kind).Select(service =>
         {
-            if (!context.Observed.TryGetValue(service.Alias, out var pair))
+            if (!context.Observed.TryGetValue((kind, service.Alias), out var pair))
             {
                 return CreateReading(new ServiceSignalInput<T>
                 {
@@ -116,7 +128,7 @@ internal sealed class ServicesProjection(
                 Kind = kind,
                 Status = "available",
                 ObservedAt = latest.ObservedAt,
-                Metrics = metrics(latest.Data, elapsed.HasValue ? previous!.Data : default, elapsed),
+                Metrics = metricsFor(service)(latest.Data, elapsed.HasValue ? previous!.Data : default, elapsed),
                 EvaluatedAt = context.EvaluatedAt,
             }, service.Alias);
         }).ToArray();
@@ -132,6 +144,6 @@ internal sealed class ServicesProjection(
 
     private sealed record ServiceProjectionContext(
         ServiceNode Node,
-        Dictionary<string, ServiceObservationPair> Observed,
+        Dictionary<(ServiceKind Kind, string Alias), ServiceObservationPair> Observed,
         DateTimeOffset EvaluatedAt);
 }

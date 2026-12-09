@@ -71,6 +71,9 @@ class PostgreSQLTests(unittest.TestCase):
         args = run.call_args.args[0]
         self.assertIn("-w", args)
         self.assertNotIn("synthetic-private-database", args[-1])
+        # Every database of the server, not only the one the account connects to.
+        self.assertIn("WHERE datname IS NOT NULL", args[-1])
+        self.assertNotIn("current_database", args[-1])
         first, second = [json.loads(call.args[0])["values"]["postgresql"] for call in transport.send.call_args_list]
         self.assertEqual(first, second)
         self.assertEqual(first, {"status": "available", "observedAt": first["observedAt"], **METRICS})

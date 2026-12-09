@@ -6,9 +6,25 @@
       - pulse_agent_docker_containers | length <= 8
       - pulse_agent_docker_volumes is mapping
       - pulse_agent_docker_volumes | length <= 16
+      - pulse_agent_docker_applications is mapping
+      - pulse_agent_docker_applications | length <= 8
+      - pulse_agent_releases is mapping
+      - pulse_agent_releases | length <= 8
       - >-
         pulse_agent_docker_containers | length > 0 or
         pulse_agent_docker_volumes | length == 0
+
+- name: Validate application aliases, Compose project names and release directories
+  ansible.builtin.assert:
+    that:
+      - item.key is match('^a-[a-z][a-z0-9_-]{0,29}\Z') or item.key is match('^r-[a-z][a-z0-9_-]{0,29}\Z')
+      - >-
+        item.value is match('^[a-z0-9][a-z0-9_-]{0,62}\Z') if item.key.startswith('a-')
+        else item.value is match('^/var/lib/homelab-deploy/[a-z0-9-]+\Z')
+    quiet: true
+  loop: "{{ (pulse_agent_docker_applications | dict2items) + (pulse_agent_releases | dict2items) }}"
+  loop_control:
+    label: "{{ item.key }}"
 
 - name: Validate Docker aliases and exact resource names
   ansible.builtin.assert:
@@ -32,7 +48,7 @@
     quiet: true
 
 - name: Install the Docker producer configuration and units
-  when: pulse_agent_docker_containers | length > 0
+  when: pulse_agent_docker_containers | length > 0 or pulse_agent_docker_applications | length > 0
   block:
     - name: Check the local Docker CLI binary
       ansible.builtin.stat:
@@ -64,11 +80,12 @@
         create_home: false
         shell: /usr/sbin/nologin
 
-    - name: Write the approved Docker container and volume lists
+    - name: Write the approved Docker container, volume and application lists
       ansible.builtin.copy:
         content: >-
           {{ {'containers': pulse_agent_docker_containers,
-              'volumes': pulse_agent_docker_volumes} | to_nice_json }}
+              'volumes': pulse_agent_docker_volumes,
+              'applications': pulse_agent_docker_applications} | to_nice_json }}
         dest: /etc/pulse-agent/docker-containers.json
         owner: root
         group: root
@@ -94,7 +111,7 @@
         state: started
 
 - name: Disable previously configured Docker polling
-  when: pulse_agent_docker_containers | length == 0
+  when: pulse_agent_docker_containers | length == 0 and pulse_agent_docker_applications | length == 0
   block:
     - name: Check for the Docker timer unit
       ansible.builtin.stat:

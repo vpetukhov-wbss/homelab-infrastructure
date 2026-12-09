@@ -11,6 +11,7 @@ FRESH_SECONDS = 180
 MAX_SNAPSHOT_CHARS = 2048
 MAX_INTEGER = (1 << 63) - 1
 MAX_VOLUMES = 16
+APPLICATION_COUNTS = ("containers", "running", "paused", "unhealthy", "restartCount")
 ALIAS = re.compile(r"[a-z][a-z0-9_-]{0,31}")
 
 
@@ -56,6 +57,18 @@ def usage_metrics(data: dict) -> dict[str, object]:
 def collect(paths: dict[str, str]) -> dict[str, dict[str, object]]:
     now = datetime.now(timezone.utc)
     return {alias: read_snapshot(Path(path), now, metrics, FRESH_SECONDS) for alias, path in paths.items()}
+
+
+def application_metrics(data: dict) -> dict[str, object]:
+    counts = {key: data.get(key) for key in APPLICATION_COUNTS}
+    if any(type(value) is not int or not 0 <= value <= MAX_INTEGER for value in counts.values()):
+        return {}
+    return counts | usage_metrics(data)
+
+
+def collect_applications(paths: dict[str, str]) -> dict[str, dict[str, object]]:
+    now = datetime.now(timezone.utc)
+    return {alias: read_snapshot(Path(path), now, application_metrics, FRESH_SECONDS) for alias, path in paths.items()}
 
 
 def collect_volumes(paths: dict[str, str]) -> dict[str, dict[str, object]]:

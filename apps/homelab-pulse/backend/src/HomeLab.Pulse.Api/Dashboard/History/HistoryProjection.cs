@@ -1,12 +1,13 @@
 using System.Text.Json;
 using HomeLab.Pulse.Api.Dashboard.Machines;
 using HomeLab.Pulse.Api.Dashboard.Overview;
+using HomeLab.Pulse.Api.Dashboard.Services;
 using HomeLab.Pulse.Api.Telemetry.Persistence;
 using Microsoft.EntityFrameworkCore;
 
 namespace HomeLab.Pulse.Api.Dashboard.History;
 
-internal sealed class HistoryProjection(TelemetryDbContext database, MachineCatalog catalog)
+internal sealed class HistoryProjection(TelemetryDbContext database, MachineCatalog catalog, ServiceCatalog services)
 {
     internal static readonly IReadOnlyList<HistoryWindow> Windows =
     [
@@ -23,14 +24,24 @@ internal sealed class HistoryProjection(TelemetryDbContext database, MachineCata
             machine => machine.Hardware?.Cpu.LogicalCpuCount,
             StringComparer.Ordinal);
         var machineSeries = new Dictionary<string, MachineHistoryPoint[][]>(StringComparer.Ordinal);
+        var applicationSeries = new SortedDictionary<string, ApplicationSeries[]>(StringComparer.Ordinal);
         foreach (var approved in catalog.Machines)
         {
             machineSeries.Add(approved.Node.Alias, layouts.Select(layout => EmptyPoints(layout)).ToArray());
+            var applications = services.Nodes.FirstOrDefault(node => node.AgentId == approved.Node.AgentId)?.Services
+                .Where(service => service.Kind == ServiceKind.Application).ToArray() ?? [];
+            if (applications.Length > 0)
+            {
+                applicationSeries.Add(approved.Node.Alias, layouts
+                    .Select(layout => new ApplicationSeries(applications, new long?[layout.Window.PointCount][])).ToArray());
+            }
+
             for (var index = 0; index < layouts.Length; index++)
             {
                 await ReadWindowAsync(
                     approved,
-                    new WindowOutput(layouts[index], machineSeries[approved.Node.Alias][index], now),
+                    new WindowOutput(layouts[index], machineSeries[approved.Node.Alias][index],
+                        applicationSeries.GetValueOrDefault(approved.Node.Alias)?[index], now),
                     cancellationToken);
             }
         }
@@ -45,7 +56,37 @@ internal sealed class HistoryProjection(TelemetryDbContext database, MachineCata
             item => item.Key,
             item => new MachineHistory(oneHour.Window.Name, checked((int)oneHour.Window.Resolution.TotalSeconds), item.Value[0]),
             StringComparer.Ordinal);
-        return new HistoryProjectionResult(fleet, machines);
+        var byApplication = layouts.Select((layout, index) => new ApplicationHistory(
+            layout.Window.Name,
+            checked((int)layout.Window.Resolution.TotalSeconds),
+            applicationSeries.Select(item => BuildApplicationNode(item.Key, item.Value[index], machineSeries[item.Key][index]))
+                .ToArray())).ToDictionary(item => item.Window, StringComparer.Ordinal);
+        return new HistoryProjectionResult(fleet, machines, byApplication);
+    }
+
+    private static ApplicationNodeHistory BuildApplicationNode(
+        string alias, ApplicationSeries series, IReadOnlyList<MachineHistoryPoint> machine) => new(
+        alias,
+        series.Applications.Select(application => application.Alias).ToArray(),
+        machine.Select((point, bucket) => new ApplicationHistoryPoint
+        {
+            StartedAt = point.StartedAt,
+            EndedAt = point.EndedAt,
+            MemoryUsedBytes = point.MemoryUsedBytes,
+            MemoryTotalBytes = point.MemoryTotalBytes,
+            ApplicationMemoryBytes = series.Memory[bucket] ?? new long?[series.Applications.Count],
+        }).ToArray());
+
+    private static long?[] ApplicationMemory(JsonElement values, IReadOnlyList<ApprovedService> applications)
+    {
+        var readings = HostTelemetry.Property(values, "dockerApplications");
+        return applications.Select(application =>
+        {
+            var reading = HostTelemetry.Property(readings, application.CollectorAlias!);
+            var status = HostTelemetry.Property(reading, "status");
+            return status.ValueKind == JsonValueKind.String && status.GetString() == "available"
+                ? HostTelemetry.Bytes(reading, "memoryUsageBytes") : null;
+        }).ToArray();
     }
 
     private async Task ReadWindowAsync(
@@ -116,6 +157,11 @@ internal sealed class HistoryProjection(TelemetryDbContext database, MachineCata
         });
         var observedAt = HostTelemetry.ObservedAt(pair.Current);
         var bucket = output.Bucket(pair.Current);
+        if (output.Applications is { } applications)
+        {
+            applications.Memory[bucket] = ApplicationMemory(values, applications.Applications);
+        }
+
         output.Points[bucket] = new MachineHistoryPoint
         {
             StartedAt = output.Points[bucket].StartedAt,
@@ -167,9 +213,14 @@ internal sealed class HistoryProjection(TelemetryDbContext database, MachineCata
         return values.Sum(item => item.Point.CpuUsagePercent!.Value * weights[item.Key]!.Value) / totalWeight;
     }
 
+    // No machine here has a petabyte: a bad or hostile agent's value is left out of the fleet
+    // sum, which would otherwise overflow and stop the receiver.
+    private const long ImplausibleMemoryBytes = 1L << 50;
+
     private static (long? Used, long? Total) Memory(IReadOnlyList<(string Key, MachineHistoryPoint Point)> points)
     {
-        var values = points.Where(item => item.Point.MemoryUsedBytes.HasValue && item.Point.MemoryTotalBytes.HasValue).ToArray();
+        var values = points.Where(item => item.Point.MemoryUsedBytes <= ImplausibleMemoryBytes
+            && item.Point.MemoryTotalBytes <= ImplausibleMemoryBytes).ToArray();
         return values.Length == 0 ? (null, null) : (values.Sum(item => item.Point.MemoryUsedBytes!.Value), values.Sum(item => item.Point.MemoryTotalBytes!.Value));
     }
 
@@ -192,9 +243,12 @@ internal sealed class HistoryProjection(TelemetryDbContext database, MachineCata
         public DateTimeOffset Start => End - Window.Duration;
     }
 
+    private sealed record ApplicationSeries(IReadOnlyList<ApprovedService> Applications, long?[]?[] Memory);
+
     private sealed record WindowOutput(
         BucketLayout Layout,
         MachineHistoryPoint[] Points,
+        ApplicationSeries? Applications,
         DateTimeOffset ObservedThrough)
     {
         public int Bucket(TelemetrySample sample) =>

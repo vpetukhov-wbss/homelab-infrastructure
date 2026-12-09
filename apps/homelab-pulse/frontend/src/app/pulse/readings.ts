@@ -4,6 +4,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { interval } from 'rxjs';
 import {
   HealthSignal,
+  NodeOverview,
   ServiceKind,
   ServiceMetric,
   ServiceStatus,
@@ -37,6 +38,8 @@ export const labels: Record<ServiceKind, string> = {
   tls: 'TLS',
   dockerWorkloads: 'Docker workloads',
   dockerVolumes: 'Docker volumes',
+  applications: 'Application',
+  releases: 'Release',
 };
 
 export const serviceIcons: Record<ServiceKind, string> = {
@@ -51,13 +54,16 @@ export const serviceIcons: Record<ServiceKind, string> = {
   tls: 'cee2e',
   dockerWorkloads: 'fb655',
   dockerVolumes: '38b39',
+  applications: 'fb655',
+  releases: 'd19c4',
 };
 
 export function serviceRows(snapshot: Services | undefined) {
   return (
     snapshot?.nodes.flatMap((node) =>
       serviceKinds.flatMap((kind) =>
-        node[kind].map((reading) => ({
+        // A receiver one release behind (a rollback) does not send the newer kinds.
+        (node[kind] ?? []).map((reading) => ({
           ...reading,
           node: node.alias,
           kind,
@@ -149,6 +155,14 @@ const messages: Record<string, string> = {
   'docker.workload_unhealthy': 'One container woke up grumpy.',
   'tls.expiring_soon': 'The TLS certificate is expiring soon.',
   'service.check_failed': 'The service check failed.',
+  'application.down': 'This app is down.',
+  'application.degraded': 'Part of this app is missing or unwell.',
+  'release.rollback_failed': 'The check after a rollback failed.',
+  'release.rolled_back': 'A release was rolled back.',
+  'release.ci_failed': 'CI said no to the newest commit.',
+  'release.auth_failed': 'The deployer lost access to GitHub.',
+  'release.refused': 'A commit was refused before going live.',
+  'release.not_checked': 'The deployer has not looked for releases lately.',
 };
 
 export function signalTitle(signal: HealthSignal): string {
@@ -167,6 +181,39 @@ export function signalReading(signal: HealthSignal): string {
   const value = signal.value == null ? '' : `${signal.value}${unit}`;
   const threshold = signal.threshold == null ? '' : `Alert at ${signal.threshold}${unit}`;
   return [value, threshold].filter(Boolean).join(' · ');
+}
+
+const severities: Record<string, number> = { critical: 0, warning: 1, info: 2 };
+
+/** An `info` signal tells something without asking for anyone, as a refused commit does. */
+export function needsAttention(signals: readonly HealthSignal[]): boolean {
+  return signals.some((signal) => signal.severity !== 'info');
+}
+
+/** Every published signal, the most severe first. */
+export function signalFlags(
+  nodes: readonly NodeOverview[],
+  services: ReturnType<typeof serviceRows>,
+) {
+  return [
+    ...nodes.flatMap((n) =>
+      n.signals.map((signal) => ({
+        label: n.alias,
+        kind: 'node',
+        target: ['/machines', n.alias],
+        signal,
+      })),
+    ),
+    ...services.flatMap((r) =>
+      r.signals.map((signal) => ({
+        // An application and its release share a name.
+        label: r.kind === 'releases' ? `${r.alias} release` : r.alias,
+        kind: r.kind,
+        target: ['/services'],
+        signal,
+      })),
+    ),
+  ].sort((a, b) => (severities[a.signal.severity] ?? 3) - (severities[b.signal.severity] ?? 3));
 }
 
 export function diskUsed(available: number | null, total: number | null): string {

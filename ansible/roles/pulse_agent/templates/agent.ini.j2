@@ -66,6 +66,16 @@ ca_file = {{ pulse_agent_tls_ca_file }}
 {{ alias }} = /run/pulse-docker/{{ alias }}.json
 {% endfor %}
 
+[docker_application_snapshots]
+{% for alias in pulse_agent_docker_applications | sort %}
+{{ alias }} = /run/pulse-docker/{{ alias }}.json
+{% endfor %}
+
+[releases]
+{% for alias, directory in pulse_agent_releases | dictsort %}
+{{ alias }} = {{ directory }}
+{% endfor %}
+
 [docker_volume_snapshots]
 {% for alias in pulse_agent_docker_volume_paths | sort %}
 {{ alias }} = /run/pulse-volume/{{ alias }}.json

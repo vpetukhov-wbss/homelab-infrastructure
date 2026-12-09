@@ -14,6 +14,17 @@
   loop: "{{ pulse_nodes | list }}"
   when: not ansible_check_mode
 
+# A repeated alias would silently replace the other node's entry in the catalog.
+- name: Require unique application and release aliases across the nodes
+  ansible.builtin.assert:
+    that:
+      - aliases | length == aliases | unique | length
+    fail_msg: "{{ item }} repeats an alias across nodes: {{ aliases | sort | join(', ') }}"
+    quiet: true
+  vars:
+    aliases: "{{ pulse_nodes.values() | map(attribute=item, default={}) | map('list') | sum(start=[]) }}"
+  loop: [applications, releases]
+
 # --- Images ------------------------------------------------------------------------------
 - name: Read the commit and the trees of the receiver and the dashboard
   ansible.builtin.command:
