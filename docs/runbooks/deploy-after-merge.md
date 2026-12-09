@@ -73,9 +73,9 @@ Besides `status` and `deployed`, each app's directory holds, for HomeLab Pulse
 
 A failed write of these never stops a deploy. On 2026-12-09 the role started `released` and
 `history` from the journal, so the releases before that date show too. `attempt-at` and `runs`
-(the deploy time on the Pipelines screen) are new with the Pipelines screen and **planned until the
-deployer is installed again** (`playbooks/deploy-after-merge.yml`): until then Pulse shows no deploy
-times, and nothing else changes. `scripts/test-homelab-deploy.sh` runs the deployer against a
+(the deploy time on the Pipelines screen) came with the Pipelines screen; the deployer was installed
+again with them on 2026-12-09 (`playbooks/deploy-after-merge.yml`) and its first deploy after that wrote
+the first line of `runs` (92 s). Until a deploy has been recorded the screen shows no deploy times and no count. `scripts/test-homelab-deploy.sh` runs the deployer against a
 local origin and checks every case.
 
 Each app deploys from a clean checkout of its own under `/srv/deploy/`, never from a

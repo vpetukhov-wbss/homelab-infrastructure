@@ -348,17 +348,23 @@ Each service goes through `/service-onboard`, which produces:
     TheBulgariaWeLost appears as one application.
   - [x] Each machine's page lists the services it hosts (2026-12-09, merged as
     `d1c7b70`, deployed and checked on the dashboard).
-  - [ ] A Pipelines screen (built and tested 2026-12-09, **planned until its rollout is
-    checked live**): per pipeline the runs of the last 7 days, success rate, durations,
-    what went live and when, and a run in progress shown within about 30 s (its jobs,
-    the time running, then the result). The company's pipeline shows only what is safe
-    to show; Pulse's own shows everything. It is the first thing on these machines that
-    talks to the Internet on purpose (a sandboxed producer asks GitHub every 15 s, a 304
-    costs no rate limit). Rollout order: the new deployer (`deploy-after-merge.yml`),
-    the receiver and dashboard by the signed merge, then the agents (`pulse.yml`). Done
-    when a real push to `main` is seen running on the page and then finished, and the
-    producer's sandbox is checked on the live unit
-    ([runbook](runbooks/pulse.md#pipelines)).
+  - [x] A Pipelines screen (rolled out 2026-12-09, merged as `7eb6e34`): per pipeline the
+    runs of the last 7 days, success rate, durations, what went live and when, and a run in
+    progress shown within about 30 s (its jobs, the time running, then the result). The
+    company's pipeline shows only what is safe to show; Pulse's own shows everything. It is
+    the first thing on these machines that talks to the Internet on purpose (a sandboxed
+    producer asks GitHub every 15 s, a 304 costs no rate limit). Rolled out in order: the new
+    deployer (`deploy-after-merge.yml`), the receiver and dashboard by the signed merge (it
+    deployed itself in 92 s), then the agents (`pulse.yml`, all four nodes, 2 m 37 s). Checked
+    on the live unit: its own account, `AF_INET` only, the overlay, the LAN, loopback and
+    link-local get no answer, the company's checkout and the deployer's records give
+    `EACCES`, `systemd-analyze security` 1.3 (OK); both pipelines `available`, Pulse with its
+    first recorded deploy. Costs measured: the producer 0.4 s CPU and 16 MB per look every
+    15 s; node4's sample is 6.7 KB, of which the pipelines are 2.0 KB (about 12 MB of samples a
+    day, kept 7 days); 17 of the token's 5000 requests an hour used.
+    ([runbook](runbooks/pulse.md#pipelines))
+  - [ ] The Pipelines screen showing a real push going, seen on the dashboard (the push that
+    carries this line is the one to watch).
   - [ ] Collectors for backup age, Vault's seal, quorum and replication lag, and a RabbitMQ
     probe (it needs a monitoring account).
   - [ ] A sender. Until then the `alerts` role covers these.

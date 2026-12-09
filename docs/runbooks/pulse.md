@@ -106,9 +106,9 @@ does not already list for that machine. A machine with no published service says
 
 ## Pipelines
 
-**State:** built and tested on 2026-12-09, and rehearsed end to end on a copy of the stack
-against the real GitHub (the real producer, agent, receiver and nginx, with a browser on the
-page); **not live until the rollout below is done**. The rollout is recorded in the
+**State:** live since 2026-12-09 (merged as `7eb6e34`), after being rehearsed end to end on a
+copy of the stack against the real GitHub (the real producer, agent, receiver and nginx, with a
+browser on the page). The rollout and what was checked on the live unit are in the
 [roadmap](../roadmap.md).
 
 The Pipelines screen (`/pipelines`) has a card for each pipeline: what it is doing now (idle,
@@ -176,8 +176,8 @@ least trusted:
   configuration and state or to the company's checkout (`/srv`, `/opt/homelab`) and the deployer's
   records, `MemoryMax=128M`.
 
-Rehearsed on 2026-12-09 on node4 in a throwaway unit with the same settings, as `nobody` with
-the group `pulse-agent` (not the live unit, which is checked again after the rollout): from inside
+Checked on 2026-12-09 on node4, first in a throwaway unit with the same settings and then, after
+the rollout, with the live unit's own file and account (`pulse-pipelines`, group `pulse-agent`): from inside
 it `10.44.0.4:5080` (the receiver), `10.44.0.1:443`, the LAN router `192.168.0.1:80` and
 `127.0.0.1` get no answer, and an IPv6 socket cannot be created; without the filter (the
 control) the first three connect and loopback answers "refused"; `api.github.com` connects, the
