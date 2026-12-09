@@ -19,9 +19,9 @@ Pulse sends no alerts. Alerts to the phone stay with the `alerts` role
 
 | Part | Where | Runs as | Listens on |
 |---|---|---|---|
-| `pulse-agent.timer`: host metrics, and the TLS, Gitea and SQLite checks where listed | every node, every 15 s | `pulse-agent`, unprivileged; starts only while `wg1` and the overlay guard are active | nothing; it posts to node4 |
+| `pulse-agent.timer`: host metrics, and the TLS, Gitea, SQLite, PostgreSQL and Redis checks where listed; on node4 also the deployer's release records, read-only | every node, every 15 s | `pulse-agent`, unprivileged; starts only while `wg1` and the overlay guard are active | nothing; it posts to node4 |
 | `pulse-smart.timer`: SMART of the system disk | every node, every 60 s | root, no network, only the listed disk | nothing |
-| `pulse-docker.timer`: the listed containers | every node, every 60 s | `pulse-docker`, with the `docker` group while it runs; no network | nothing |
+| `pulse-docker.timer`: the listed containers and Compose projects | every node, every 60 s | `pulse-docker`, with the `docker` group while it runs; no network | nothing |
 | receiver, container `pulse-receiver` (.NET, SQLite) | node4, Compose project `pulse` in `/opt/homelab/pulse` | uid 1654 | `10.44.0.4:5080`: agents' ingest `/internal/v1/telemetry`, the API, `/health/*` |
 | dashboard, container `pulse-web` (Angular, served by nginx) | node4, same project | uid 101 | `10.44.0.4:8088`: `/`, `/api/`, `/hubs/` (SignalR); `/internal/*` and `/health/*` answer 404 |
 | public name `pulse.homelab.<domain>` | Caddy on node1, public listener (`edge_public_sites`) | — | proxies to `http://10.44.0.4:8088`, with HSTS |
@@ -36,19 +36,54 @@ node aliases: `gateway` (node1), `data-1` (node2), `data-2` (node3), `controller
 (node4). Host names never appear on the dashboard. Every node: CPU, memory, swap, root
 disk, LAN network, CPU temperature, uptime and load, a hardware profile, and SMART of the
 system disk. Services: the listed Docker workloads, the TLS certificate of node1's
-private listener, Gitea's health, and Pulse's own SQLite file.
+private listener, Gitea's health, Pulse's own SQLite file, PostgreSQL and Redis on both
+data nodes, and node4's applications and releases (below).
 
 **Not covered yet:**
-- PostgreSQL, Redis and RabbitMQ probes: they need monitoring accounts, which the data
-  roles do not create yet;
+- RabbitMQ: it needs a monitoring account, which its role does not create;
 - Gitea Actions and `gitea.db`: Gitea's data is under the owner's home, mode 0750;
 - nginx `stub_status` and the access log on the app host;
 - LocalStack: it runs on a rootless daemon, and the Docker probe sees only the root daemon.
 
 **Cost** (against [PROJECT-CONTEXT §2](../PROJECT-CONTEXT.md#2-the-hardware--this-is-the-whole-constraint)):
 on node4 the receiver uses about 93 MB and nginx about 3 MB when idle. The agents are
-oneshot timers, so nothing stays resident on the nodes. The database grows by about 1 MB
-per node a day and keeps raw samples for 7 days.
+oneshot timers, so nothing stays resident on the nodes. A sample is 2.2 to 3.3 KB and
+arrives every 15 s from each node, so the database grows by about 14 MB per node a day
+(2026-12-09, after two days: 114 MB of samples in a 180 MB file) and keeps raw samples for
+7 days: about 400 MB of samples at that age. The applications add 1.6 KB to each of node4's
+samples (3.3 KB before, 4.8 KB after, measured the same day), about 60 MB over the 7 days.
+Once a minute the Docker producer reads `docker stats` for their 15 containers: about 9 s of
+wall clock and 1.2 s of CPU on node4 per run, 22 MB of memory at the peak.
+
+## Applications, releases and memory by application
+
+**Applications** (`applications` in `pulse.yml`, node4): one row per Compose project, with
+the containers running of those expected, memory, CPU in cores and restarts. The producer
+finds the members by Compose's labels and leaves out one-off `run` containers and finished
+one-shot jobs (exited 0, no restart policy). Memory and CPU appear only when every running
+member answered, so a sum is never short. A problem shows only when two readings in a row
+agree: `application.down` (nothing runs) or `application.degraded` (fewer than expected, or
+one unhealthy); a deploy that replaces containers stays quiet, and a paused container
+counts as present (backups pause writers).
+
+**Releases** (`releases` in `pulse.yml`): what the deployer recorded
+([deploy after merge](deploy-after-merge.md#what-it-records)): the commit running and since
+when, shortened to 7 characters; with `detail: all` (Pulse, a public repository) also its
+state, the refused and failed commits and rollbacks; with `detail: releases` (the company
+site, a private repository) only successful releases. A deployer that has not looked for 15
+minutes raises `release.not_checked`.
+
+**Memory by application:** `/api/v1/history/applications/{1h|24h|7d}.json`, rebuilt every
+five minutes like the fleet history. The dashboard draws each application's memory and
+"everything else" (the host's memory in use minus the applications) only for the buckets
+where every application has a reading; the line of all memory in use is always drawn. The
+history starts when the agents start sending applications.
+
+**Order of a change to the telemetry format** (this one, 2026-12-09): the deployer first if
+it records something new, then the receiver and dashboard (the deployer ships them from
+`main`), then the agents with `playbooks/pulse.yml`. A receiver that does not know the new
+sections (older, or rolled back) refuses the whole sample; the agent then sends it once
+more without them, so a rollback costs only the new readings.
 
 ## Deploy
 
@@ -95,7 +130,10 @@ Every run asserts:
 - `/health/ready` on 5080 answers 200, and ingest without a token answers 401;
 - on 8088, `/` answers 200 with the app and a Content-Security-Policy, while
   `/internal/v1/telemetry` and `/health/ready` answer 404;
-- all four nodes read `available` in `/api/v1/overview.json`, within 150 s.
+- all four nodes read `available` in `/api/v1/overview.json`, within 150 s;
+- every listed application reads `available` with at least one container, and every release
+  the deployer has recorded reads `available`, within three minutes (`playbooks/pulse.yml`
+  only). It names the releases without a record: run `deploy-after-merge.yml` for them.
 
 ## Manual checks
 
@@ -173,6 +211,10 @@ the dashboard. The receiver restarts when the catalog or a hardware profile chan
   32 characters. Each alias is unique. A node alias must differ from every inventory host
   name: the receiver compares them without case and refuses to start.
 - Containers: at most eight per node, public alias to exact container name.
+- Applications: at most eight per node, public alias to `{project, containers}`: the Compose
+  project name and how many containers it runs when healthy.
+- Releases: public alias to `{app, detail}`: an app of the deployer on that node, `detail`
+  `releases` or `all`. Use the application's alias to show the release beside it.
 - Disks: whole disks only (`sda`, not `sda1`). They are also the disks SMART reads.
 
 ## Rotate an agent token
@@ -213,7 +255,8 @@ every 15 s that covers about two hours. They deliver the backlog when it returns
 | Symptom | First step |
 |---|---|
 | A node reads "unavailable" | On that node: `journalctl -u pulse-agent -n 50`. The agent starts only while `wg1` and the overlay guard are active. A 401 means its token and the receiver's digest differ: run the playbook |
-| A Docker workload or SMART reads "unavailable" | `journalctl -u pulse-docker` or `journalctl -u pulse-smart` on that node |
+| A Docker workload, an application or SMART reads "unavailable" | `journalctl -u pulse-docker` or `journalctl -u pulse-smart` on that node |
+| A release reads "unavailable", or "has not looked for releases lately" | `journalctl -u homelab-deploy@<app>` and `ls /var/lib/homelab-deploy/<app>` on node4 |
 | The receiver does not start | `sudo docker logs pulse-receiver` on node4. It validates the catalog and the hardware profiles at startup, and stops on a bad entry. Fix `pulse.yml` and run the playbook |
 | A temperature is missing after a reboot | hwmon numbers follow probe order. Run the playbook, which finds the sensor again. The same after a kernel or hardware change |
 | "Commit these first" | The role refuses uncommitted changes to the receiver or the dashboard |

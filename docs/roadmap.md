@@ -107,8 +107,8 @@ public since 2026-12-07. Its database is backed up off node4 since the same day:
 encrypted, into a store on node3 that node4 cannot touch, 14 days, and restored in the
 drill with the live schema matched ([runbook](runbooks/backup-restore.md#the-company-sites-database)).
 Open: the check from outside; the kit's own launch gates; the owner's legal details; the
-first administration account; the kit's secrets into ansible-vault or the recovery
-bundle; an alert on the backup's age.
+kit's secrets into ansible-vault or the recovery bundle; an alert on the backup's age.
+The owner made the first administration account on 2026-12-07.
 Stage 6, 2026-12-07: agents on all four, the receiver and dashboard on node4 on the overlay
 only ([runbook](runbooks/pulse.md)); all four nodes and 19 services report. Caddy serves
 `pulse.homelab.<domain>`, checked on node1's LAN listener and then through the router's
@@ -341,8 +341,13 @@ Each service goes through `/service-onboard`, which produces:
     router forwards TCP 443 and 80 there, and through that forward, from inside the home,
     the dashboard answered 200 and 80 redirected to HTTPS. Left: the check from mobile
     data (M6).
-  - [ ] Collectors for backup age, Vault's seal, quorum and replication lag, and probes
-    for PostgreSQL, Redis and RabbitMQ (they need monitoring accounts in the data roles).
+  - [x] PostgreSQL and Redis probes on both data nodes (2026-12-07, role
+    `pulse_monitoring`); on 2026-12-09 PostgreSQL's transaction rate, cache hits and
+    deadlocks, which had shown "—", read every database.
+  - [x] node4's applications, their releases and memory by application (2026-12-09):
+    TheBulgariaWeLost appears as one application.
+  - [ ] Collectors for backup age, Vault's seal, quorum and replication lag, and a RabbitMQ
+    probe (it needs a monitoring account).
   - [ ] A sender. Until then the `alerts` role covers these.
 - [ ] **Vaultwarden**: behind Caddy with HTTPS (M6, or Caddy's internal CA while it is
   WireGuard-only). Signups off, admin token in ansible-vault. Its SQLite database and
@@ -380,9 +385,9 @@ Each service goes through `/service-onboard`, which produces:
   on the overlay address. Gitea at `https://git.homelab.<domain>`; `/git/` redirects.
 - [x] The company's site behind the edge (2026-12-07, [runbook](runbooks/company-site.md)):
   the apex, `portal` and `www` public, the administration private. Its database backup
-  off node4, with the restore drilled, since the same day (role `company_backup`). The
-  kit's launch gates, its secrets in a backup, and the first administration account are
-  still open.
+  off node4, with the restore drilled, since the same day (role `company_backup`), and the
+  owner's first administration account (two passkeys). The kit's launch gates and its
+  secrets in a backup are still open.
 - [x] Router: TCP 443 and 80 to node1 (2026-12-07, the owner's step). A scripted login
   to the router's web page hung twice that day, so the owner, away from home, added the two
   rules in a browser over WireGuard, through a temporary relay of the page on node4's

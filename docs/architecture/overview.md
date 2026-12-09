@@ -126,7 +126,7 @@ reachable only over WireGuard.
 | LocalStack | node4 | 4.14.0 (community, digest-pinned, frozen), on a rootless Docker daemon as user `localstack`; S3, SQS, Lambda, EventBridge tested | overlay `:4566` | memory; a restart empties it | — (disposable by design) | redeploy: `localstack.yml` |
 | HomeLab Pulse receiver | node4 | this repository's .NET code on ASP.NET Core 10.0.15; image built on node4 from the commit | overlay `:5080`: the agents' ingest, the API, `/health/*`; never behind a public name | SQLite, `/opt/homelab/pulse/data/pulse.db`, raw samples 7 days | — (telemetry that rebuilds itself; config in Git and ansible-vault) | redeploy: `pulse.yml`, [pulse](../runbooks/pulse.md) |
 | HomeLab Pulse dashboard | node4 | nginx 1.30.8 (digest-pinned) serving the Angular build | overlay `:8088`: `/`, `/api/`, `/hubs/`; 404 for `/internal/*` and `/health/*`. Public through Caddy since 2026-12-07 (checked through the router's forward from inside the home, not yet from outside) | — | — | as above |
-| Pulse agents | all four | this repository's Python code; systemd timers (15 s host, 60 s SMART and Docker) | — (they post to `10.44.0.4:5080` over `wg1`) | outbox `/var/lib/pulse-agent` | — | [pulse](../runbooks/pulse.md) |
+| Pulse agents | all four | this repository's Python code; systemd timers (15 s host, 60 s SMART and Docker); node4's also reports its applications and releases (since 2026-12-09) | — (they post to `10.44.0.4:5080` over `wg1`) | outbox `/var/lib/pulse-agent` | — | [pulse](../runbooks/pulse.md) |
 | Company site | node4 | the company's own deployment kit (a private repository, not managed here), since 2026-12-07; it deploys its `main` by itself after a signed release (the [deployer](../runbooks/deploy-after-merge.md), commit `772571a` since 16:02 UTC that day), from the clean checkout `/srv/deploy/company` with its settings in `/var/lib/wbss`: its own Caddy (`TLS_MODE=upstream`, certificates of its own authority), three ASP.NET sites (public site, administration, recipients' portal), PostgreSQL 18 | overlay `:80`, `:443`, the kit's Caddy; the Internet and the devices reach the public names through node1's Caddy, the administration only on the private listener | its PostgreSQL volume; dumps in `/var/lib/wbss/backups` on node4 (14 days) | since 2026-12-07: nightly dump, encrypted, to node3's `/srv/company-backups` (14 days, out of node4's reach; not in node1's archive, on purpose); restore drilled the same day ([backup-restore](../runbooks/backup-restore.md#the-company-sites-database)) | [company-site](../runbooks/company-site.md); the kit's `scripts/rollback.sh` |
 | MongoDB | node4 | 8.0.38 (digest-pinned), a single-node replica set `homelab`, authentication on, WiredTiger cache 1 GB, since 2026-12-07 | overlay and loopback `:27017` | volume | nightly `mongodump` in node1's archive; restored in the drill the same day | no HA; redeploy: `mongodb.yml`, [backup-restore](../runbooks/backup-restore.md#mongodb) |
 | TheBulgariaWeLost | node4 | the owner's community archive from its public repository at a pinned commit, in the project's staging mode, since 2026-12-07: seven containers with its own MongoDB 8, OpenSearch and SFTP store | overlay `:8095` (its Caddy, plain HTTP); `https://bulgaria.homelab.<domain>` via node1, from the overlay and the owner's devices only | its own volumes | nightly copy to node3's `/srv/company-backups` (14 days); restored into a throwaway stack the same day | [bulgaria-archive](../runbooks/bulgaria-archive.md) |
@@ -321,9 +321,9 @@ containers are configured without the Docker socket, and no job has run yet.
   live stack has not been run; whether it ever becomes public is the owner's open decision
   ([bulgaria-archive](../runbooks/bulgaria-archive.md)).
 - **The company's site, the rest.** The kit's own launch gates; the owner's legal details;
-  the first administration account; its secrets (`settings.env`) into ansible-vault or the
-  recovery bundle; an alert on its backup's age ([company-site](../runbooks/company-site.md)).
-  Its database backup off node4 and the restore drill are done (2026-12-07).
+  its secrets (`settings.env`) into ansible-vault or the recovery bundle; an alert on its
+  backup's age ([company-site](../runbooks/company-site.md)). Its database backup off node4,
+  the restore drill and the first administration account are done (2026-12-07).
 - **Remote access over WireGuard, the rest.** The Windows laptop and the iPhone are peers
   since 2026-12-05; the Mac is not yet. SSH to node4 through a router forward (port 2345)
   is still open, a tracked gap that closes once the owner agrees.
@@ -334,8 +334,10 @@ containers are configured without the Docker socket, and no job has run yet.
   private ones did not. The check from a network outside the home is not done yet.
 - **Monitoring, the rest.** Since 2026-12-07 Pulse reads PostgreSQL and Redis on both
   data nodes (account `pulse-monitor`, statistics and `INFO` only) and the company site's
-  containers. It has no RabbitMQ probe (no queue exists yet), no Gitea Actions, app-host
-  nginx or LocalStack readings, and it sends no alerts: those stay with the `alerts` role.
+  containers; since 2026-12-09 node4's applications (TheBulgariaWeLost among them), their
+  releases and memory by application. It has no RabbitMQ probe (no queue exists yet), no
+  Gitea Actions, app-host nginx or LocalStack readings, and it sends no alerts: those stay
+  with the `alerts` role.
 
 Order, dependencies and acceptance criteria: [`../roadmap.md`](../roadmap.md).
 
