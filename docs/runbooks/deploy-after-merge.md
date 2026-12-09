@@ -60,17 +60,23 @@ is empty) and the `attempt` file are what show a deploy going on.
 ## What it records
 
 Besides `status` and `deployed`, each app's directory holds, for HomeLab Pulse
-([runbook](pulse.md#applications-releases-and-memory-by-application)):
+([runbook](pulse.md#applications-releases-and-memory-by-application) and
+[pipelines](pulse.md#pipelines)):
 
 | File | Holds | Written |
 |---|---|---|
 | `checked` | when it last looked | after every successful fetch, and when a deploy or a rollback ends |
 | `released` | `<UTC> <commit>`: the last commit it actually deployed | after a successful deploy only; a skipped commit (nothing it is built from changed) leaves it |
 | `history` | the last 20 events: `deployed`, `refused` (with `unsigned`, `untrusted-key` or `not-descendant`), `ci-failed`, `rolled-back`, `rollback-failed` | when each happens |
+| `attempt-at` | `<UTC>`: when the deploy that is running began, beside the marker `attempt` | when a deploy starts; removed when it ends |
+| `runs` | the last 30 deploy attempts, one line each: `<UTC end> <commit> <seconds it took> deployed\|failed` | when an attempt ends in a deploy or a failed one. An attempt that was cut off (a reboot) has no end to measure and leaves no line |
 
 A failed write of these never stops a deploy. On 2026-12-09 the role started `released` and
-`history` from the journal, so the releases before that date show too. `scripts/test-homelab-deploy.sh`
-runs the deployer against a local origin and checks every case.
+`history` from the journal, so the releases before that date show too. `attempt-at` and `runs`
+(the deploy time on the Pipelines screen) are new with the Pipelines screen and **planned until the
+deployer is installed again** (`playbooks/deploy-after-merge.yml`): until then Pulse shows no deploy
+times, and nothing else changes. `scripts/test-homelab-deploy.sh` runs the deployer against a
+local origin and checks every case.
 
 Each app deploys from a clean checkout of its own under `/srv/deploy/`, never from a
 working tree. The Pulse checkout gets the real inventory and the ansible-vault files as
@@ -147,7 +153,7 @@ already the new ones).
 
 | What | Where | Can |
 |---|---|---|
-| GitHub token, fine-grained | ansible-vault `vault_github_actions_token`, deployed to `/etc/homelab-deploy/github-token` (root, 0600) | read Actions on the two repositories; nothing else. It expires (`github_actions_token_expires`); replace it with `scripts/set-github-token.sh` |
+| GitHub token, fine-grained | ansible-vault `vault_github_actions_token`, deployed to `/etc/homelab-deploy/github-token` (root, 0600). Pulse's `pulse-pipelines.service` reads it too, as a systemd credential ([Pipelines](pulse.md#pipelines)) | read Actions on the two repositories; nothing else. It expires (`github_actions_token_expires`); replace it with `scripts/set-github-token.sh` |
 | Release key | `~/.ssh/homelab-release` in the owner's account | sign commits; the deployer trusts its public half only |
 | Company deploy key | `/root/.ssh/deploy-company`, used through the `github-deploy-company` host alias | read the company repository; nothing else |
 

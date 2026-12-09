@@ -98,6 +98,10 @@ deployed_is() { [ "$(cat "$t/state/app/deployed")" = "$1" ]; }
 released_is() { [ "$(cut -d' ' -f2 "$t/state/app/released")" = "$1" ]; }
 last_event() { [ "$(tail -n 1 "$t/state/app/history" | cut -d' ' -f2-)" = "$1" ]; }
 events() { wc -l < "$t/state/app/history"; }
+# runs_last "<commit> <outcome>": the last deploy attempt recorded, with its seconds a number.
+runs_last() {
+  tail -n 1 "$t/state/app/runs" | grep -Eq "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z ${1% *} [0-9]+ ${1#* }\$"
+}
 stamped() { grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z( |$)' "$t/state/app/$1"; }
 set_conf() { sed -i "s|^$1=.*|$1=$2|" "$t/etc/app.conf"; }
 
@@ -134,6 +138,8 @@ check "  as deployed" status_is deployed
 check "  and is the release" released_is "$good"
 check "  stamped" stamped released
 check "  and recorded" last_event "deployed $good"
+check "  with its run and how long it took" runs_last "$good deployed"
+check "  the start of the attempt is gone" test ! -e "$t/state/app/attempt-at"
 rm -f "$t/state/app/checked"
 check "the next look finds it current" deploy
 check "  as current" status_is current
@@ -157,6 +163,8 @@ check "  to the previous commit" deployed_is "$docs"
 check "  as rolled-back" status_is rolled-back
 check "  the release is still the good one" released_is "$good"
 check "  and recorded" last_event "rolled-back $bad"
+check "  its run is recorded as failed" runs_last "$bad failed"
+check "  the start of the attempt is gone" test ! -e "$t/state/app/attempt-at"
 
 set_conf ROLLBACK false
 worse=$(commit six)
@@ -193,6 +201,16 @@ commit slowbad > /dev/null
 check "a rollback stamps the look too" fails_the_unit
 check "  rolled back" status_is rolled-back
 check "  checked" stamped checked
+
+# The deploy can see when it began, and the runs file keeps the last 30 attempts.
+for _ in $(seq 1 35); do echo "2026-01-01T00:00:00Z $good 5 deployed"; done > "$t/state/app/runs"
+set_conf DEPLOY "'test -s $t/state/app/attempt-at'"
+timed=$(commit timed)
+check "a deploy sees when it began" deploy
+check "  deployed" deployed_is "$timed"
+check "  its run is the last line" runs_last "$timed deployed"
+check "  and the file keeps 30 lines" [ "$(wc -l < "$t/state/app/runs")" -eq 30 ]
+check "  the start of the attempt is gone" test ! -e "$t/state/app/attempt-at"
 
 echo "-- state files"
 for f in status released checked; do

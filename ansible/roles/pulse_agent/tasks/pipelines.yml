@@ -1,0 +1,138 @@
+---
+# The Pipelines screen's producer: the GitHub Actions runs of the apps the deployer gates on
+# (role deploy_after_merge). It runs on the node that has the deployer's token and settings.
+- name: Check the approved pipelines
+  ansible.builtin.assert:
+    that:
+      - pulse_agent_pipelines is mapping
+      - pulse_agent_pipelines | length <= 8
+      - item.key is match('^p-[a-z][a-z0-9_-]{0,29}\Z')
+      - item.value is string and item.value is match('^[a-z0-9-]{1,32}\Z')
+    quiet: true
+  loop: "{{ pulse_agent_pipelines | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+
+- name: Install the pipeline producer
+  when: pulse_agent_pipelines | length > 0
+  block:
+    # What the unit reads is /etc/homelab-deploy: the deployer's token (as a credential) and each
+    # app's settings, so a pipeline can only be one that the deployer gates a release on.
+    - name: Look for the deployer's token and its settings of each app
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop: >-
+        {{ ['/etc/homelab-deploy/github-token']
+           + (pulse_agent_pipelines.values() | unique | map('regex_replace', '^', '/etc/homelab-deploy/')
+              | map('regex_replace', '$', '.conf') | list) }}
+      register: pulse_agent_deployer_files
+
+    - name: Name what the deployer has not written yet
+      ansible.builtin.set_fact:
+        pulse_agent_deployer_missing: >-
+          {{ pulse_agent_deployer_files.results | rejectattr('stat.exists') | map(attribute='item') | list }}
+
+    # Not an error: on a controller built from scratch the deployer comes after this playbook
+    # (its first run needs the receiver). The Pipelines screen then says it has no reading.
+    - name: Say that the pipelines are not read yet
+      ansible.builtin.debug:
+        msg: >-
+          Pipelines are not read: {{ pulse_agent_deployer_missing | join(', ') }} missing.
+          Run playbooks/deploy-after-merge.yml, then this playbook again.
+      when: pulse_agent_deployer_missing | length > 0
+
+    - name: Install the producer
+      when: pulse_agent_deployer_missing | length == 0
+      block:
+        - name: Create the producer's account (it holds the token, so it has nothing else)
+          ansible.builtin.user:
+            name: pulse-pipelines
+            group: pulse-agent
+            system: true
+            create_home: false
+            shell: /usr/sbin/nologin
+
+        - name: Write the approved pipelines
+          ansible.builtin.copy:
+            content: "{{ {'pipelines': pulse_agent_pipelines} | to_nice_json }}\n"
+            dest: /etc/pulse-agent/pipelines.json
+            owner: root
+            group: root
+            mode: "0600"
+          no_log: true
+
+        - name: Install the pipeline systemd units
+          ansible.builtin.template:
+            src: "{{ item }}.j2"
+            dest: "/etc/systemd/system/{{ item }}"
+            owner: root
+            group: root
+            mode: "0644"
+          loop:
+            - pulse-pipelines.service
+            - pulse-pipelines.timer
+
+        - name: Enable pipeline polling
+          ansible.builtin.systemd_service:
+            name: pulse-pipelines.timer
+            daemon_reload: true
+            enabled: true
+            state: started
+          # A check run has not installed the unit yet, so the first one cannot find it.
+          ignore_errors: "{{ ansible_check_mode }}"
+
+        # The effect: GitHub answered, for every pipeline. A rejected token, a wrong repository in the
+        # deployer's settings, or no route to api.github.com would each leave a reading unavailable.
+        - name: Require every pipeline to be read from GitHub
+          when: not ansible_check_mode
+          block:
+            # The timer's first look is up to 15 s away, and its units may just have changed.
+            - name: Look once now
+              ansible.builtin.command:
+                argv: [systemctl, start, pulse-pipelines.service]
+              changed_when: false
+
+            - name: Read what the producer wrote
+              ansible.builtin.slurp:
+                src: "/run/pulse-pipelines/{{ item }}.json"
+              loop: "{{ pulse_agent_pipelines | list }}"
+              register: pulse_agent_pipeline_readings
+              no_log: true  # a failed item prints every item's content, job names of a private run included
+              until: >-
+                pulse_agent_pipeline_readings.content is defined
+                and (pulse_agent_pipeline_readings.content | b64decode | from_json).status | default('') == 'available'
+              retries: 6
+              delay: 10
+          rescue:
+            - name: Say where to look
+              ansible.builtin.fail:
+                msg: >-
+                  The producer failed, or a pipeline could not be read from GitHub within a minute (a
+                  bad deployer setting makes the whole look fail). The reason is in
+                  journalctl -u pulse-pipelines.service.
+
+- name: Disable unused pipeline polling
+  when: pulse_agent_pipelines | length == 0
+  block:
+    - name: Check for the installed pipeline timer
+      ansible.builtin.stat:
+        path: /etc/systemd/system/pulse-pipelines.timer
+      register: pulse_agent_pipelines_timer
+
+    - name: Stop and disable the installed pipeline timer
+      ansible.builtin.systemd_service:
+        name: pulse-pipelines.timer
+        enabled: false
+        state: stopped
+      when: pulse_agent_pipelines_timer.stat.exists
+
+    - name: Stop any in-flight pipeline reading
+      ansible.builtin.systemd_service:
+        name: pulse-pipelines.service
+        state: stopped
+      when: pulse_agent_pipelines_timer.stat.exists
+
+    - name: Remove the unused pipeline list
+      ansible.builtin.file:
+        path: /etc/pulse-agent/pipelines.json
+        state: absent

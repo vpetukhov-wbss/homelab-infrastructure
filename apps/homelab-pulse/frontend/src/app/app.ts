@@ -16,6 +16,7 @@ export class App {
     { href: '/', label: 'Overview', desktop: '7196a', mobile: '02e23' },
     { href: '/machines', label: 'Machines', desktop: '1e930', mobile: '0fa55' },
     { href: '/services', label: 'Services', desktop: '47465', mobile: 'e92d4' },
+    { href: '/pipelines', label: 'Pipelines', desktop: '3c1f8', mobile: '3c1f9' },
     { href: '/engineering', label: 'Engineering', desktop: '07ea0', mobile: 'b4e37' },
   ];
 }

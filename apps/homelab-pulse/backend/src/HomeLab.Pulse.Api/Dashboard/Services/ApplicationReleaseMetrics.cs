@@ -133,20 +133,20 @@ internal sealed record ReleaseMetrics
         return events;
     }
 
-    private static string? Word(JsonElement source, string name, HashSet<string> allowed)
+    internal static string? Word(JsonElement source, string name, HashSet<string> allowed)
     {
         var value = HostTelemetry.Property(source, name);
         return value.ValueKind == JsonValueKind.String && value.GetString() is { } word && allowed.Contains(word) ? word : null;
     }
 
-    private static string? ShortCommit(JsonElement source, string name)
+    internal static string? ShortCommit(JsonElement source, string name)
     {
         var value = HostTelemetry.Property(source, name);
         return value.ValueKind == JsonValueKind.String && value.GetString() is { Length: 7 } text
             && text.All(char.IsAsciiHexDigitLower) ? text : null;
     }
 
-    private static DateTimeOffset? Time(JsonElement source, string name)
+    internal static DateTimeOffset? Time(JsonElement source, string name)
     {
         var value = HostTelemetry.Property(source, name);
         return value.ValueKind == JsonValueKind.String && value.TryGetDateTimeOffset(out var at) ? at : null;

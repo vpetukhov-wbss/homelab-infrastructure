@@ -1,0 +1,56 @@
+[Unit]
+Description=Read the GitHub Actions runs of the approved pipelines for HomeLab Pulse
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=pulse-pipelines
+Group=pulse-agent
+WorkingDirectory=/opt/pulse-agent
+# ${CREDENTIALS_DIRECTORY}, not %d: the specifier needs systemd 250, and 22.04 has 249.
+# The token is the deployer's read-only one: this unit gets it as a credential, a copy that only it
+# sees, and its own account cannot read the original (root, 0600). The deployer's settings are world-readable
+# and hold no secret; the checkouts under /srv and /opt/homelab, which are, are hidden below.
+ExecStart={{ pulse_agent_python_path }} -B -m pulse_agent.pipelines_probe ${CREDENTIALS_DIRECTORY}/pipelines ${CREDENTIALS_DIRECTORY}/token /run/pulse-pipelines
+LoadCredential=pipelines:/etc/pulse-agent/pipelines.json
+LoadCredential=token:/etc/homelab-deploy/github-token
+RuntimeDirectory=pulse-pipelines
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
+UMask=0027
+# The probe stops asking after 12 s on its own; this is the hard cap, so a look every 15 s cannot pile up.
+TimeoutStartSec=20s
+MemoryMax=128M
+TasksMax=16
+CapabilityBoundingSet=
+NoNewPrivileges=true
+# The one Pulse unit that reaches the Internet, and that only for GitHub's API: nothing private is
+# reachable from here, so a flaw in what it reads from GitHub cannot be turned on this machine, its
+# overlay or its LAN. Only the resolver's stub (systemd-resolved, 127.0.0.53) is let through.
+# IPAddressAllow wins over IPAddressDeny.
+# IPv4 only: the deny list below cannot name every global IPv6 prefix, and the name is resolved by the stub.
+RestrictAddressFamilies=AF_INET
+IPAddressDeny=0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.168.0.0/16 224.0.0.0/3 ::/128 ::1/128 fc00::/7 fe80::/10 ff00::/8
+IPAddressAllow=127.0.0.53
+PrivateDevices=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectProc=invisible
+ProcSubset=pid
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+LockPersonality=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+InaccessiblePaths=-/etc/pulse-agent -/var/lib/pulse-agent -/run/docker.sock -/run/pulse-smart -/run/pulse-docker -/run/pulse-actions -/run/pulse-volume -/srv -/opt/homelab -/var/lib/homelab-deploy

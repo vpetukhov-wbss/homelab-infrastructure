@@ -12,6 +12,8 @@ pulse_agent_smart_devices: {}
 pulse_agent_docker_containers: {}
 pulse_agent_docker_applications: {}
 pulse_agent_releases: {}
+# snapshot alias (p-<public alias>) -> the deployer app whose GitHub Actions runs are read
+pulse_agent_pipelines: {}
 pulse_agent_docker_volumes: {}
 pulse_agent_docker_volume_paths: {}
 pulse_agent_nginx_status_url: ""

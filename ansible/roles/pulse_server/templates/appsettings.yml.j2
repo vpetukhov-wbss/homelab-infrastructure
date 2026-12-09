@@ -55,3 +55,13 @@ Dashboard:
     {{ alias }}: {Node: {{ node.alias }}, Source: r-{{ alias }}, Detail: {{ release.detail }}}
 {% endfor %}
 {% endfor %}
+  # A release flagged `pipeline` also has a Pipelines screen: the GitHub Actions snapshot p-<alias>
+  # of the agent, and the release's reading r-<alias> for the deploy stage.
+  PublicPipelines:
+{% for host, node in pulse_nodes | dictsort %}
+{% for alias, release in node.releases | default({}) | dictsort %}
+{% if release.pipeline | default(false) %}
+    {{ alias }}: {Node: {{ node.alias }}, Source: p-{{ alias }}, Release: r-{{ alias }}, Detail: {{ release.detail }}}
+{% endif %}
+{% endfor %}
+{% endfor %}

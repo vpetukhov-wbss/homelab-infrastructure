@@ -91,6 +91,12 @@
           "propertyNames": { "$ref": "#/$defs/alias" },
           "additionalProperties": { "$ref": "#/$defs/releaseReading" }
         },
+        "pipelines": {
+          "type": "object",
+          "maxProperties": 8,
+          "propertyNames": { "$ref": "#/$defs/alias" },
+          "additionalProperties": { "$ref": "#/$defs/pipelineReading" }
+        },
         "tls": {
           "$ref": "#/$defs/tlsReading"
         },
@@ -130,6 +136,8 @@
     "utcTime": { "type": "string", "format": "date-time", "pattern": "Z$" },
     "shortCommit": { "type": "string", "pattern": "^[0-9a-f]{7}$" },
     "memberCount": { "type": "integer", "minimum": 0, "maximum": 32 },
+    "runCount": { "type": "integer", "minimum": 0, "maximum": 1000 },
+    "seconds": { "type": "integer", "minimum": 0, "maximum": 86400 },
     "dockerApplicationReading": {
       "type": "object",
       "additionalProperties": false,
@@ -167,6 +175,19 @@
           "enum": ["live", "deploying", "waiting", "auth-failed", "ci-failed", "refused", "rolled-back", "rollback-failed"]
         },
         "candidate": { "$ref": "#/$defs/shortCommit" },
+        "attemptAt": { "$ref": "#/$defs/utcTime" },
+        "deploys": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["count", "failed"],
+          "properties": {
+            "count": { "$ref": "#/$defs/runCount" },
+            "failed": { "$ref": "#/$defs/runCount" },
+            "medianSeconds": { "$ref": "#/$defs/seconds" },
+            "lastSeconds": { "$ref": "#/$defs/seconds" }
+          },
+          "dependentRequired": { "medianSeconds": ["lastSeconds"], "lastSeconds": ["medianSeconds"] }
+        },
         "events": {
           "type": "array",
           "maxItems": 8,
@@ -191,6 +212,87 @@
         "if": { "properties": { "status": { "const": "stale" } } },
         "then": { "required": ["observedAt"] }
       }
+    },
+    "pipelineReading": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status"],
+      "properties": {
+        "status": { "enum": ["available", "unavailable", "stale"] },
+        "observedAt": { "$ref": "#/$defs/utcTime" },
+        "windowDays": { "type": "integer", "minimum": 1, "maximum": 30 },
+        "runs": { "$ref": "#/$defs/runCount" },
+        "succeeded": { "$ref": "#/$defs/runCount" },
+        "failed": { "$ref": "#/$defs/runCount" },
+        "cancelled": { "$ref": "#/$defs/runCount" },
+        "medianSeconds": { "$ref": "#/$defs/seconds" },
+        "slowestSeconds": { "$ref": "#/$defs/seconds" },
+        "recent": {
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["workflows", "commit", "result", "startedAt", "seconds"],
+            "properties": {
+              "workflows": { "$ref": "#/$defs/pushWorkflows" },
+              "commit": { "$ref": "#/$defs/shortCommit" },
+              "result": { "enum": ["success", "failure", "cancelled"] },
+              "startedAt": { "$ref": "#/$defs/utcTime" },
+              "seconds": { "$ref": "#/$defs/seconds" }
+            }
+          }
+        },
+        "active": {
+          "type": "array",
+          "maxItems": 2,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["workflows", "commit", "state", "startedAt"],
+            "properties": {
+              "workflows": { "$ref": "#/$defs/pushWorkflows" },
+              "commit": { "$ref": "#/$defs/shortCommit" },
+              "state": { "enum": ["queued", "running"] },
+              "startedAt": { "$ref": "#/$defs/utcTime" },
+              "jobs": {
+                "type": "array",
+                "maxItems": 12,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["name", "state"],
+                  "properties": {
+                    "name": { "type": "string", "pattern": "^[ -~]{1,64}$" },
+                    "state": { "enum": ["queued", "running", "success", "failure", "cancelled", "skipped"] },
+                    "startedAt": { "$ref": "#/$defs/utcTime" },
+                    "step": { "type": "string", "pattern": "^[ -~]{1,64}$" },
+                    "stepsDone": { "type": "integer", "minimum": 0, "maximum": 99 },
+                    "stepsTotal": { "type": "integer", "minimum": 1, "maximum": 99 }
+                  },
+                  "dependentRequired": { "stepsDone": ["stepsTotal"], "stepsTotal": ["stepsDone"] }
+                }
+              }
+            }
+          }
+        }
+      },
+      "if": { "properties": { "status": { "const": "available" } } },
+      "then": {
+        "required": ["observedAt", "windowDays", "runs", "succeeded", "failed", "cancelled", "recent", "active"]
+      },
+      "else": {
+        "propertyNames": { "enum": ["status", "observedAt"] },
+        "if": { "properties": { "status": { "const": "stale" } } },
+        "then": { "required": ["observedAt"] }
+      }
+    },
+    "pushWorkflows": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 4,
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/alias" }
     },
     "dockerVolumeReading": {
       "type": "object",

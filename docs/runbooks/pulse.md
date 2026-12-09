@@ -19,9 +19,10 @@ Pulse sends no alerts. Alerts to the phone stay with the `alerts` role
 
 | Part | Where | Runs as | Listens on |
 |---|---|---|---|
-| `pulse-agent.timer`: host metrics, and the TLS, Gitea, SQLite, PostgreSQL and Redis checks where listed; on node4 also the deployer's release records, read-only | every node, every 15 s | `pulse-agent`, unprivileged; starts only while `wg1` and the overlay guard are active | nothing; it posts to node4 |
+| `pulse-agent.timer`: host metrics, and the TLS, Gitea, SQLite, PostgreSQL and Redis checks where listed; on node4 also the deployer's release records, read-only, and the producer's pipeline snapshots | every node, every 15 s | `pulse-agent`, unprivileged; starts only while `wg1` and the overlay guard are active | nothing; it posts to node4 |
 | `pulse-smart.timer`: SMART of the system disk | every node, every 60 s | root, no network, only the listed disk | nothing |
 | `pulse-docker.timer`: the listed containers and Compose projects | every node, every 60 s | `pulse-docker`, with the `docker` group while it runs; no network | nothing |
+| `pulse-pipelines.timer`: the GitHub Actions runs of the apps the deployer gates on ([Pipelines](#pipelines)) | node4 only, every 15 s | `pulse-pipelines`, which holds the deployer's read-only token as a credential; **the only Pulse unit with Internet egress**, to GitHub, with every private address cut off | nothing |
 | receiver, container `pulse-receiver` (.NET, SQLite) | node4, Compose project `pulse` in `/opt/homelab/pulse` | uid 1654 | `10.44.0.4:5080`: agents' ingest `/internal/v1/telemetry`, the API, `/health/*` |
 | dashboard, container `pulse-web` (Angular, served by nginx) | node4, same project | uid 101 | `10.44.0.4:8088`: `/`, `/api/`, `/hubs/` (SignalR); `/internal/*` and `/health/*` answer 404 |
 | public name `pulse.homelab.<domain>` | Caddy on node1, public listener (`edge_public_sites`) | — | proxies to `http://10.44.0.4:8088`, with HSTS |
@@ -55,6 +56,12 @@ samples (3.3 KB before, 4.8 KB after, measured the same day), about 60 MB over t
 Once a minute the Docker producer reads `docker stats` for their 15 containers: about 9 s of
 wall clock and 1.2 s of CPU on node4 per run, 22 MB of memory at the peak.
 
+The pipelines ([below](#pipelines)) add, on node4: a producer run every 15 s of about 1.1 to
+1.8 s of wall clock (mostly the network), 0.15 to 0.2 s of CPU and 29 MB at the peak for two
+pipelines (measured 2026-12-09), and 1.8 KB to each of node4's samples. At 5,760 samples a
+day that is about 10 MB a day and about 70 MB more over the 7 days. GitHub's rate limit is
+not touched by the looks that change nothing: 20 of them left `x-ratelimit-used` where it was.
+
 ## Applications, releases and memory by application
 
 **Applications** (`applications` in `pulse.yml`, node4): one row per Compose project, with
@@ -79,9 +86,10 @@ five minutes like the fleet history. The dashboard draws each application's memo
 where every application has a reading; the line of all memory in use is always drawn. The
 history starts when the agents start sending applications.
 
-**Order of a change to the telemetry format** (this one, 2026-12-09): the deployer first if
-it records something new, then the receiver and dashboard (the deployer ships them from
-`main`), then the agents with `playbooks/pulse.yml`. A receiver that does not know the new
+**Order of a change to the telemetry format** (used for applications and releases, and for
+the pipelines, 2026-12-09): the deployer first if it records something new
+(`playbooks/deploy-after-merge.yml`), then the receiver and dashboard (the deployer ships them
+from `main`), then the agents with `playbooks/pulse.yml`. A receiver that does not know the new
 sections (older, or rolled back) refuses the whole sample; the agent then sends it once
 more without them, so a rollback costs only the new readings.
 
@@ -95,6 +103,108 @@ status chip as the Services page, and one line for each reading that needs atten
 reads the public `/api/v1/services.json` the Services page already reads. It adds no
 endpoint, no telemetry and no cost on the nodes, and it shows nothing the public catalog
 does not already list for that machine. A machine with no published service says so.
+
+## Pipelines
+
+**State:** built and tested on 2026-12-09, and rehearsed end to end on a copy of the stack
+against the real GitHub (the real producer, agent, receiver and nginx, with a browser on the
+page); **not live until the rollout below is done**. The rollout is recorded in the
+[roadmap](../roadmap.md).
+
+The Pipelines screen (`/pipelines`) has a card for each pipeline: what it is doing now (idle,
+queued, running, deploying, or waiting for CI), the last seven days (runs, success rate,
+median and slowest successful run), the recent runs with a bar for each duration, and the
+deploy (what is live and since when, deploys in the week, the median deploy time). While a run
+goes the card has a live block: how long it has run, how far it has got in jobs, each job and
+the step it is on, and what that pipeline usually takes. At most two runs are shown going,
+those that run before those that wait, then the oldest: two stuck in a queue do not hide a newer
+one. A run with more than 12 jobs is shown without them. When GitHub cannot be read the chip
+says so, not "Idle".
+
+**What a pipeline is.** An app of the deployer (role `deploy_after_merge`) that has
+`pipeline: true` in its `releases` entry in
+[`pulse.yml`](../../inventory/group_vars/all/pulse.yml): today `pulse` and `company-site`. The
+repository, the live branch and the workflows come from the deployer's own settings
+(`/etc/homelab-deploy/<app>.conf`), so what is shown is what a release is gated on and the two
+cannot drift. **A run is a push:** the runs of every required workflow for one commit. Its
+result is the worst of theirs, its duration the longest of theirs (they start together, and a
+re-run hours later must not stretch it), and it is going while any of them is. The deploy comes
+from the same sample's reading of the deployer, in the receiver, by the release's name (`r-<alias>`).
+
+**How it gets to the page, and how fast:**
+
+1. `pulse-pipelines.timer` runs the producer every 15 s. It asks GitHub for the last week's push
+   runs of the branch with a conditional request (a `304` costs nothing against the rate
+   limit), and for the jobs of each push that is going. It writes
+   `/run/pulse-pipelines/p-<alias>.json`: words, numbers, times and 7-character commits.
+2. The agent (every 15 s) reads it with the strictest checks of any collector: every field, the
+   shape, the sizes (16 KiB), the freshness (older than 90 s reads `stale`). One thing out of
+   place makes the whole reading `unavailable`, and nothing from GitHub passes untouched. It
+   goes to node4 as `values.pipelines` of the sample.
+3. The receiver projects it every 2 s, answers `GET /api/v1/pipelines.json` (anonymous,
+   `no-store`, 503 while it has nothing) and, when something changes, pushes
+   `PipelinesUpdated` to the browsers on the same SignalR connection as the header's Live chip.
+
+A change on GitHub is therefore on the page within about 30 s (15 s of producer, 15 s of agent,
+up to 2 s of receiver). That is live for a run that takes minutes, not instant. The clock of a
+running push is the age the receiver reports plus the time the browser has held it, so it moves
+every second and does not depend on the browser's own date. Without the hub the page asks again
+every 15 s, and a reading nobody has confirmed for 90 s is shown as old.
+
+**What is public.** A pipeline's `detail` is that of its release. With `all` (Pulse, a public
+repository): everything above, with the failures, the workflow names, the shortened commits,
+and the job and step names. With `releases` (the company site, a private repository): only the
+successful runs and their durations, that something is running and how many of how many jobs
+have finished, and what went live; never a failed or cancelled run, a workflow, a commit of a
+run, a job or step name, a candidate commit or a failed deploy. The receiver's projection sets
+those values to null, so they are in neither the answer nor the hub's push. A public name for a
+pipeline may not be an agent id or a collector source (the receiver refuses to start).
+
+**The producer is the one Pulse unit that reaches the Internet**, so it is built to be the
+least trusted:
+- an account of its own (`pulse-pipelines`) with nothing else, and the token only as a systemd
+  credential: a copy that only this unit sees. `/etc/homelab-deploy/github-token` stays root 0600;
+- GitHub's API only, in the code: the host is fixed, redirects are not followed (a redirect would
+  carry the header), an answer over 4 MiB is refused, a request is cut at 5 s and the whole look stops asking at 12 s (systemd's hard cap is 20 s);
+- the network sandbox lets no private address through: IPv4 sockets only, and `IPAddressDeny` for
+  loopback, the LAN, the overlay, link-local, shared (CGNAT) and multicast ranges, with only
+  the resolver's stub (127.0.0.53) allowed (the deny list cannot name every global IPv6 prefix,
+  so IPv6 is not offered at all). A flaw in what it reads from GitHub cannot be turned
+  on this node, its overlay or its LAN;
+- an empty capability set, no new privileges, a system-call filter, a read-only file system but
+  its own `/run/pulse-pipelines`, no view of other processes, no access to the agent's
+  configuration and state or to the company's checkout (`/srv`, `/opt/homelab`) and the deployer's
+  records, `MemoryMax=128M`.
+
+Rehearsed on 2026-12-09 on node4 in a throwaway unit with the same settings, as `nobody` with
+the group `pulse-agent` (not the live unit, which is checked again after the rollout): from inside
+it `10.44.0.4:5080` (the receiver), `10.44.0.1:443`, the LAN router `192.168.0.1:80` and
+`127.0.0.1` get no answer, and an IPv6 socket cannot be created; without the filter (the
+control) the first three connect and loopback answers "refused"; `api.github.com` connects, the
+token file, the agent's configuration, `/srv/deploy/company`, `/opt/homelab` and
+`/var/lib/homelab-deploy` give `EACCES`, and `systemd-analyze security` scores it 1.6 (OK). **Left open:** every public address is reachable at
+the IP level, because GitHub's ranges move; only the code restricts it to GitHub.
+
+**Rollout, in this order** (a receiver or agent that does not know a piece refuses it or sends the
+sample without it, so a wrong order costs only the new readings):
+
+1. the deployer, `playbooks/deploy-after-merge.yml`: it starts to record `attempt-at` and `runs`
+   (the deploy time). Until the first deploy after that the page shows no deploy times and no
+   count of deploys, not a count of none; after it the count is of the deployer's record, so
+   the first week may undercount;
+2. the receiver and the dashboard: node4's deployer ships them from `main` after the signed merge
+   once CI is green (the timer looks every 5 minutes, the build takes a few more);
+3. the agents and the producer, `playbooks/pulse.yml` with the deployer's timer stopped around it
+   ([Deploy](#deploy)). On node4 it installs the producer, looks once, requires every pipeline to
+   read `available` (the reason of a failed one is in `journalctl -u pulse-pipelines`), and
+   waits until `/api/v1/pipelines.json` reports every pipeline whose app the deployer has
+   recorded. On a controller built from scratch the deployer comes after this playbook: the
+   play says the pipelines are not read yet, and a second run after
+   `deploy-after-merge.yml` installs the producer.
+
+**Add or remove a pipeline:** set or drop `pipeline: true` on the app's `releases` entry, commit,
+and run the steps above. At most 8 per node and 16 in the receiver. The app must be one of the
+deployer's.
 
 ## Deploy
 
@@ -144,7 +254,10 @@ Every run asserts:
 - all four nodes read `available` in `/api/v1/overview.json`, within 150 s;
 - every listed application reads `available` with at least one container, and every release
   the deployer has recorded reads `available`, within three minutes (`playbooks/pulse.yml`
-  only). It names the releases without a record: run `deploy-after-merge.yml` for them.
+  only). It names the releases without a record: run `deploy-after-merge.yml` for them;
+- on node4, the producer ran and every pipeline reads `available`, and
+  `/api/v1/pipelines.json` reports each one whose app the deployer has recorded, within three
+  minutes (`playbooks/pulse.yml` only).
 
 ## Manual checks
 
@@ -224,8 +337,9 @@ the dashboard. The receiver restarts when the catalog or a hardware profile chan
 - Containers: at most eight per node, public alias to exact container name.
 - Applications: at most eight per node, public alias to `{project, containers}`: the Compose
   project name and how many containers it runs when healthy.
-- Releases: public alias to `{app, detail}`: an app of the deployer on that node, `detail`
-  `releases` or `all`. Use the application's alias to show the release beside it.
+- Releases: public alias to `{app, detail, pipeline}`: an app of the deployer on that node, `detail`
+  `releases` or `all`, and `pipeline: true` to give it a card on the Pipelines screen. Use the
+  application's alias to show the release beside it.
 - Disks: whole disks only (`sda`, not `sda1`). They are also the disks SMART reads.
 
 ## Rotate an agent token
@@ -268,6 +382,8 @@ every 15 s that covers about two hours. They deliver the backlog when it returns
 | A node reads "unavailable" | On that node: `journalctl -u pulse-agent -n 50`. The agent starts only while `wg1` and the overlay guard are active. A 401 means its token and the receiver's digest differ: run the playbook |
 | A Docker workload, an application or SMART reads "unavailable" | `journalctl -u pulse-docker` or `journalctl -u pulse-smart` on that node |
 | A release reads "unavailable", or "has not looked for releases lately" | `journalctl -u homelab-deploy@<app>` and `ls /var/lib/homelab-deploy/<app>` on node4 |
+| A pipeline reads "unavailable" or "no reading" | `journalctl -u pulse-pipelines -n 20` on node4: one line per failed look, such as `p-pulse: ValueError: GitHub answered 401` (the token expired or was revoked: `scripts/set-github-token.sh`, as for the deployer; 403 is a permission or the rate limit) or a timeout (the network). "No reading" means no agent has reported it yet: the rollout above, in order |
+| A pipeline shows no deploys or deploy times | the deployer on node4 is older than the Pipelines screen: `playbooks/deploy-after-merge.yml` |
 | The receiver does not start | `sudo docker logs pulse-receiver` on node4. It validates the catalog and the hardware profiles at startup, and stops on a bad entry. Fix `pulse.yml` and run the playbook |
 | A temperature is missing after a reboot | hwmon numbers follow probe order. Run the playbook, which finds the sensor again. The same after a kernel or hardware change |
 | "Commit these first" | The role refuses uncommitted changes to the receiver or the dashboard |

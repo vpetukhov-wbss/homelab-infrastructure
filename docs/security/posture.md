@@ -280,6 +280,49 @@ On node4 the unprivileged agent also reads the deployer's records in
 `/var/lib/homelab-deploy/<app>` (world-readable, no secrets), and sends only fixed words,
 times and 7-character commits from them, never the deployer's free text.
 
+**Pipelines producer** (built 2026-12-09, [runbook](../runbooks/pulse.md#pipelines); **planned
+until the rollout there is done**). `pulse-pipelines.service` on node4 is the only Pulse
+unit that reaches the Internet: HTTPS to `api.github.com`, every 15 s, read-only, to list the
+Actions runs of the deployer's apps. It holds the deployer's GitHub token, which reads Actions
+on the two repositories and nothing else (an Actions read token on a private repository also
+reads its run logs and artifacts, and it is the deployer's own token, so they share GitHub's
+rate budget and one revocation). Its controls, rehearsed on 2026-12-09 in a throwaway unit with
+the same settings, as `nobody` with the group `pulse-agent`, and **to be checked again on the live
+unit after the rollout**:
+- an account of its own (`pulse-pipelines`), the token only as a systemd credential (the
+  original stays root 0600, and the account gets `EACCES` on it), no access to the agent's
+  configuration and state or the Docker socket, a read-only system but `/run/pulse-pipelines`;
+- the network sandbox: IPv4 sockets only (`RestrictAddressFamilies=AF_INET`; the IPv6 sockets
+  cannot even be created), `IPAddressDeny` for loopback, LAN, overlay, link-local, shared and
+  multicast ranges, with only the resolver stub allowed. From inside,
+  the receiver (`10.44.0.4:5080`), node1's overlay address, the LAN router and loopback got no
+  answer, and connected without the filter; the code asks `api.github.com` only, follows no
+  redirect (the token goes in a header that a redirect would copy), and refuses an answer over
+  4 MiB;
+- no capabilities, no new privileges, a system-call filter, `MemoryMax=128M`; exposure 1.6 by
+  `systemd-analyze security`; the checkouts of the private company repository (`/srv`,
+  `/opt/homelab`) and the deployer's records are hidden from it (`EACCES` from inside), and
+  the world-readable deployer settings are the only files of the deployer it can still read;
+- what it writes is checked again by the agent, field by field, before it leaves the machine: one
+  thing out of place makes the reading unavailable; only fixed words, numbers, times and
+  7-character commits go on, and of GitHub's own strings only the names of jobs and steps,
+  reduced to printable ASCII (64 characters at most), and for a private repository not even
+  those. The workflow names are the deployer's own file names.
+
+**Accepted:** every public address is reachable from it at the IP level (GitHub's ranges move,
+so only the code restricts it to GitHub), and the account that holds the token is the one that
+parses GitHub's answers. A flaw there yields a read-only Actions token for two repositories,
+no network beyond the Internet, and no private file on this machine: the unit sees neither the
+company's checkout nor the agent's state.
+
+The public screen shows CI of the public repository in full (including failures, workflow, job
+and step names) and, for the private company repository, only successful runs, their durations
+and what went live: the receiver's projection nulls the rest, so it is in neither the REST answer
+nor the hub's push. Two things a watcher can still infer, accepted: the producer keeps the last 8
+pushes before the receiver drops the unsuccessful ones, so fewer than 8 rows beside a larger count
+of successes says that some recent pushes did not succeed; and a `deploying` state that ends on
+the same commit says that a deploy failed and was rolled back.
+
 On node2 and node3 the agent also reads its node's PostgreSQL and Redis over the overlay,
 as `pulse-monitor` (2026-12-07, role `pulse_monitoring`, created without a restart):
 - on PostgreSQL a login in `pg_monitor`, statistics only, at most 3 connections, no
@@ -437,6 +480,7 @@ already holds every ansible-vault secret, so this adds no new holder.
 | **No disk is encrypted** | Whoever takes node4's disk gets the vault password file and three SSH keys without a passphrase | Owner's decision: disk encryption at a reinstall, a typed vault password, or accept it |
 | **node4's account is root on every node** | The vault password file opens the sudo passwords; the account takes logins from the Internet | M4 removes the Internet path; plan R8.9 |
 | **`docker` group = root** | The admin SSH key alone is root on node1–3; node4's account is in neither `docker` nor `lxd` | Move compose tasks to `become`, drop the group |
+| **Pulse's pipelines producer reaches the Internet** | Planned with the Pipelines screen (built 2026-12-09, not yet rolled out): `pulse-pipelines.service` on node4 asks GitHub's API every 15 s with the deployer's read-only Actions token. Any public address is reachable at the IP level; a flaw in parsing GitHub's answers is in a unit with that token | Accepted. Compensating: its own account, the token only as a credential, every private address cut off by the unit's network sandbox (rehearsed from inside a copy; to be checked on the live unit), no capabilities, a read-only system, strict re-validation in the agent ([above](#homelab-pulse-agents)) |
 | **Pulse's Docker producer holds the `docker` group** | `pulse-docker.service` on every node runs with the `docker` group while it inspects containers, which is root on that host. A flaw in the producer could be used as root | Accepted (2026-12-07). Compensating: no network, no capabilities, a read-only system and an allowlist of container names ([above](#homelab-pulse-agents)) |
 | **node4 SSH is Internet-forwarded** | Besides node1's Caddy (public by design since 2026-12-07), the one public attack surface; key-only auth and Fail2Ban stand in front of it, and the firewall has to let 2345 in from anywhere | M4: remove the forward and the exception (`inventory/group_vars/controller/firewall.yml`), use WireGuard for remote access |
 | **CI job containers reach overlay services** | A job can open connections to PostgreSQL, Redis and RabbitMQ; only passwords stop it | Rules in `DOCKER-USER` before the first pipeline (plan R4.8) |

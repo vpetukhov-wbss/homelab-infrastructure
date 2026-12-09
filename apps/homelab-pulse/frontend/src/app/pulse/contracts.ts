@@ -121,6 +121,84 @@ export interface ReleaseMetrics {
   events: ReleaseEvent[];
 }
 
+/** What a pipeline is doing now; the receiver leaves it null when nothing fresh is known. */
+export type PipelineActivity = 'idle' | 'queued' | 'running' | 'deploying' | 'waiting';
+export type PipelineResult = 'success' | 'failure' | 'cancelled';
+
+export interface PipelineRun {
+  /** The workflows the push ran; null, with the commit, where a repository publishes only its releases. */
+  workflows: string[] | null;
+  commit: string | null;
+  result: PipelineResult;
+  startedAt: string;
+  seconds: number;
+}
+
+export interface PipelineJob {
+  name: string;
+  state: 'queued' | 'running' | 'success' | 'failure' | 'cancelled' | 'skipped';
+  startedAt: string | null;
+  step: string | null;
+  stepsDone: number | null;
+  stepsTotal: number | null;
+}
+
+export interface ActivePipelineRun {
+  workflows: string[] | null;
+  commit: string | null;
+  state: 'queued' | 'running';
+  startedAt: string;
+  jobsTotal: number | null;
+  jobsDone: number | null;
+  /** Null where the jobs' names are not published. */
+  jobs: PipelineJob[] | null;
+}
+
+/** `runs`, `failed`, `cancelled` and `successRate` are null where only the releases are published. */
+export interface PipelineCi {
+  windowDays: number;
+  runs: number | null;
+  succeeded: number;
+  failed: number | null;
+  cancelled: number | null;
+  successRate: number | null;
+  medianSeconds: number | null;
+  slowestSeconds: number | null;
+  recent: PipelineRun[];
+  active: ActivePipelineRun[];
+}
+
+export interface PipelineDeploy {
+  state: string | null;
+  commit: string | null;
+  releasedAt: string | null;
+  candidate: string | null;
+  attemptAt: string | null;
+  checkedAt: string | null;
+  /** Null while the deployer records none: that is not the same as none made. */
+  deploys: number | null;
+  failedDeploys: number | null;
+  medianSeconds: number | null;
+  lastSeconds: number | null;
+}
+
+export interface Pipeline {
+  alias: string;
+  node: string;
+  /** Of the CI reading; the deploy comes with its own freshness. */
+  status: ServiceStatus;
+  observedAt: string | null;
+  state: PipelineActivity | null;
+  ci: PipelineCi | null;
+  deploy: PipelineDeploy | null;
+}
+
+export interface Pipelines extends Snapshot {
+  /** When the receiver made what is shown: a push and the answers after it carry the same time. */
+  publishedAt: string;
+  pipelines: Pipeline[];
+}
+
 export interface ApplicationHistoryPoint {
   startedAt: string;
   endedAt: string;

@@ -7,7 +7,8 @@ pulse_server_repo: "{{ playbook_dir | dirname | dirname }}"
 pulse_server_source: https://github.com/vpetukhov-wbss/homelab-infrastructure
 # APP_UID of the .NET runtime image: the receiver's user, owner of its data directory.
 pulse_server_app_uid: 1654
-# Raw samples are kept this many days (the receiver allows 7-30). About 1 MB per node a day.
+# Raw samples are kept this many days (the receiver allows 7-30). A sample is 2-3.5 KB every 15 s,
+# so about 12-20 MB per node a day (measured 2026-12-09), and the database file is about 1.5 times that.
 pulse_server_retention_days: 7
 # Measured idle: the receiver about 90 MB, nginx under 10 MB.
 pulse_server_receiver_memory: 384m
