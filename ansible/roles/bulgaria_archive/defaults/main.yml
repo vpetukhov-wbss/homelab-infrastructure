@@ -4,8 +4,9 @@
 # node1's Caddy reaches it, under bulgaria.<homelab_names>, over WireGuard.
 # docs/runbooks/bulgaria-archive.md
 bulgaria_repo: "https://github.com/{{ bulgaria_github_repo }}.git"
-# A commit of main whose CI passed ("PR quality and API contract", 2026-12-05).
-bulgaria_release: ca9082c720f91da2f711737c0dd8acf2c4f3dc11
+# A commit of main whose CI passed ("PR quality and API contract", 2026-12-09): its PR #109,
+# the production portal's new screens. The release before it was ca9082c720f91da2f711737c0dd8acf2c4f3dc11.
+bulgaria_release: 640bcb80944b63887c78df35aee8da16a530e9d9
 bulgaria_project: the-bulgaria-we-lost-staging     # the project's own Compose name
 bulgaria_dir: /srv/bulgaria/checkout               # a clean checkout, root's
 bulgaria_etc: /etc/bulgaria-archive                # settings, keys, overrides (root 0700)

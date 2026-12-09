@@ -62,6 +62,28 @@ commit that changes the project's Caddyfile or Compose files until the role's ow
 are compared with them and the hashes updated. To go back, set the previous commit and run
 it again; if the newer release changed the database, restore the copy.
 
+**Releases so far.** `ca9082c` (2026-12-07, the first) and `640bcb8` (2026-12-09: its
+PR #109, the production portal's new screens; web and API code only, the project's edge
+files unchanged, so the hashes stayed). Before the second, a copy
+(`archive-bulgaria-20261209T073748Z`, on node3); the run took 18 minutes, nearly all of it the
+three image builds on node4's four cores, and the web, API and Media API containers were
+recreated within 12 seconds (07:56:41 to 07:56:53 UTC). The project's check passed, and over
+WireGuard the home page, the archive search and the web app's pages answered 200, the
+private paths 404 and the administration 401. The archive does not deploy itself: a merge
+into its `main` changes nothing on node4 until the pin moves and `bulgaria.yml` runs
+([deploy after merge](deploy-after-merge.md)).
+
+Two things that run showed, neither caused by the new release:
+
+- The web app's fonts (Open Sans, from Fontsource) are requested at `/media/…woff2`, a path
+  the project's Caddyfile sends to the Media API, which answers 404; browsers fall back to
+  their own sans-serif font. The previous release's image has the same fonts under the same
+  path. The fix is the project's (the build's `media` output folder), not this role's.
+- The project's check prints one active alert, `storage_probe_stale`: no administrator has
+  run the storage connection check for its storage location, so it has none recorded in
+  the last 24 hours (the probe that the check itself runs, an SFTP write, read and delete,
+  passes). Running the check from the administration records one.
+
 **The control certificate** (between its Caddy and the Media API): with under 30 days left
 the role stops. Move `/etc/bulgaria-archive/control-tls` aside and run `bulgaria.yml`.
 
