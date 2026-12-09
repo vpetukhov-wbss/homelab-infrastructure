@@ -17,6 +17,7 @@
     </div>
   </header>
   <nav class="jump-links" aria-label="Machine sections">
+    <a class="button compact" [routerLink]="[]" fragment="services">Services ↓</a>
     <a class="button compact" [routerLink]="[]" fragment="hardware">Hardware ↓</a>
     <a class="button compact" [routerLink]="[]" fragment="storage">Disks ↓</a>
     <a class="button compact" [routerLink]="[]" fragment="network">Network ↓</a>
@@ -41,6 +42,11 @@
       </article>
     }
   </div>
+  <app-machine-services
+    [services]="services()"
+    [alias]="machine.alias"
+    [failed]="servicesFailed()"
+  />
   <section id="hardware" class="panel page-section">
     <h2>Hardware profile</h2>
     @if (machine.hardware; as hardware) {

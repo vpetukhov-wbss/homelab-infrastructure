@@ -726,6 +726,53 @@ app-root {
   align-items: center;
   gap: 10px;
 }
+.service-group {
+  margin: 20px 0 4px;
+  color: var(--mute);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.panel-heading + .service-group {
+  margin-top: 4px;
+}
+.service-list {
+  list-style: none;
+  padding: 0;
+}
+.service-row {
+  display: grid;
+  grid-template-columns: auto minmax(120px, 1fr) minmax(0, 2fr) auto;
+  gap: 4px 12px;
+  align-items: center;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+.service-name {
+  min-width: 0;
+}
+.service-name strong {
+  display: block;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.service-name small {
+  display: block;
+  margin-top: 2px;
+  color: var(--mute);
+  font-size: 11px;
+}
+.service-facts {
+  color: var(--sub);
+  font: 400 12px var(--mono);
+  overflow-wrap: anywhere;
+}
+.service-ask {
+  grid-column: 2 / -1;
+  color: var(--amber);
+  font-size: 12px;
+}
 .pipeline {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
@@ -1193,6 +1240,13 @@ app-root {
   .machine-row > :nth-child(5),
   .machine-row > .row-arrow {
     display: none;
+  }
+  .service-row {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+  .service-facts {
+    grid-column: 2 / -1;
+    grid-row: 2;
   }
   .app-table,
   .app-table tbody {
