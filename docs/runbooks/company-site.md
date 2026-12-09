@@ -14,8 +14,10 @@
 >   node4's disk loses them, though the database comes back from node3;
 > - an alert when a night's database copy is missing (Pulse does not watch it yet);
 > - the company's legal details that the privacy notice shows: the registered legal form
->   with the name, and the full address (the owner's to confirm);
-> - the first administration account (none exists yet).
+>   with the name, and the full address (the owner's to confirm).
+>
+> The owner made the first administration account (two passkeys, recovery codes on paper)
+> on 2026-12-07.
 
 The company's site is its own repository and deployment kit (wbss: a public site, an
 administration, a recipients' portal and PostgreSQL 18, with its own Caddy). It is not

@@ -548,6 +548,14 @@ booted without a watchdog. The role now asks which driver owns `watchdog0`.
   the group may read it, and silently sends no password ("fe_sendauth: no password
   supplied"), so Pulse showed node2's PostgreSQL as "unavailable" while node3's worked
   and the same file worked as root. The agent now gives psql a private `0600` copy.
+- **PostgreSQL's `stats_reset` is NULL until the first reset.** Pulse compared two readings
+  only when both carried it, so the transaction rate, cache hits and deadlocks showed "—" on
+  both servers while their cards read "available" (until 2026-12-09). Reading only the
+  connected database also measured the idle `postgres`, not the applications'.
+- **A sample the receiver refuses is deleted.** The agent drops what is answered 400, 413 or
+  422, so agents updated before the receiver would have thrown away every reading of the
+  whole node. It now sends such a sample once more without the newer sections; update the
+  receiver first anyway.
 - **A clean deploy checkout needs every git-ignored input.** The deployer's Pulse checkout
   had the inventory and the vault files but not node4's own `host_vars` (its sudo
   password), so the first automatic deploy failed at sudo. Its rollback failed too: the
@@ -690,6 +698,8 @@ booted without a watchdog. The role now asks which driver owns `watchdog0`.
 - **Ansible ad-hoc `-a` chokes on Docker Go templates** (`{{.Names}}`) because Jinja
   parses them first. Use `docker ps | awk` instead.
 - **The ansible shell module uses `/bin/sh` (dash)**, not bash — no `${var:0:8}`.
+- **A command run by ansible may have a terminal,** so `psql` opens its pager and waits
+  forever. Pass `-P pager=off` (or `PAGER=cat`).
 - **`ansible-vault` needs blocking stdio**; redirect its output to a file. And
   `ansible-vault view` corrupts binary payloads — use `decrypt --output=FILE`.
 - **YAML folded scalars (`>`) preserve newlines** on more-indented continuation lines.
@@ -948,7 +958,7 @@ alert the owner saw dates from before the init. Its "recovered" came at 10:05 on
 | **100 Mb/s links, BIOS power-on-after-AC-loss** | Physical/BIOS. |
 | **node4's SSH on 2345** | node4 rebooted onto kernel -44 on 2026-12-07 and came back by itself. Its SSH (2345, key-only) stays open to any source until M4. |
 | **TLS at the edge** | Certificates and both Caddy listeners since 2026-12-07, and the router forward of TCP 443 and 80 to node1 the same day (the owner's step), checked through it from inside the home. Left: the check from a network outside the home (for example mobile data). |
-| **The company's site** | Live behind the edge since 2026-12-07, public through the router's forward the same day, the administration on the overlay only ([runbook](runbooks/company-site.md)). Left: the kit's check from outside the home; the kit's own "Before launch" gates; its secrets (`settings.env`) into ansible-vault or the recovery bundle; an alert on its backup's age; the owner's confirmation of the legal form and full address; the first administration account. |
+| **The company's site** | Live behind the edge since 2026-12-07, public through the router's forward the same day, the administration on the overlay only ([runbook](runbooks/company-site.md)). Left: the kit's check from outside the home; the kit's own "Before launch" gates; its secrets (`settings.env`) into ansible-vault or the recovery bundle; an alert on its backup's age; the owner's confirmation of the legal form and full address. The owner made the first administration account on 2026-12-07. |
 | **TheBulgariaWeLost** | Live and private since 2026-12-07 ([runbook](runbooks/bulgaria-archive.md)). Left: the first administrator (the owner's step); a restore onto the live stack has not been run; whether it goes public is the owner's decision. |
 | **Remote access over WireGuard** | Works for the Windows laptop and the iPhone (2026-12-05, tested from outside the house); the Mac's file is made, not imported ([runbook](runbooks/remote-access.md)). Port 2345 stays open until the owner decides to close it. |
 | **node1 stops on its own** | Five stops without a shutdown since 2026-11-05, the last on 11-30. netconsole records the next one (2026-12-04); memtest86+ and the power supply are the owner's (plan R2.6). |

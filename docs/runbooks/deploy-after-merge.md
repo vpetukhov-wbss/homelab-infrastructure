@@ -17,6 +17,10 @@ inbound port, no CI runner with a key to the servers, and no homelab credential 
 The Pulse agents on the four nodes are not deployed this way: they run as root there, so
 they stay a manual run of `playbooks/pulse.yml`.
 
+TheBulgariaWeLost is not deployed this way either: a merge into its `main` changes nothing
+on node4. Its release is pinned in `bulgaria_release` and moves by hand
+([runbook](bulgaria-archive.md#deploy)), after a copy.
+
 ## What a commit must be
 
 `/usr/local/sbin/homelab-deploy <app>` (role `deploy_after_merge`), started by
@@ -48,7 +52,25 @@ commit arrives. A deploy is bounded (40 minutes, systemd's 45 as the backstop), 
 that was cut off by a timeout, a kill or a reboot is rolled back at the next look.
 `/var/lib/homelab-deploy/<app>/status` holds the last decision (`current`, `skipped`,
 `waiting`, `ci-failed`, `deployed`, `refused`, `rolled-back`, `rollback-failed`) and
-`deployed` the commit counted as running.
+`deployed` the commit counted as running. While a deploy runs, `status` still shows the
+decision before it (`current <old commit>`, or `waiting`): that the unit is running
+(`systemctl is-active homelab-deploy@<app>` says `activating`, and the timer's NEXT column
+is empty) and the `attempt` file are what show a deploy going on.
+
+## What it records
+
+Besides `status` and `deployed`, each app's directory holds, for HomeLab Pulse
+([runbook](pulse.md#applications-releases-and-memory-by-application)):
+
+| File | Holds | Written |
+|---|---|---|
+| `checked` | when it last looked | after every successful fetch, and when a deploy or a rollback ends |
+| `released` | `<UTC> <commit>`: the last commit it actually deployed | after a successful deploy only; a skipped commit (nothing it is built from changed) leaves it |
+| `history` | the last 20 events: `deployed`, `refused` (with `unsigned`, `untrusted-key` or `not-descendant`), `ci-failed`, `rolled-back`, `rollback-failed` | when each happens |
+
+A failed write of these never stops a deploy. On 2026-12-09 the role started `released` and
+`history` from the journal, so the releases before that date show too. `scripts/test-homelab-deploy.sh`
+runs the deployer against a local origin and checks every case.
 
 Each app deploys from a clean checkout of its own under `/srv/deploy/`, never from a
 working tree. The Pulse checkout gets the real inventory and the ansible-vault files as
@@ -112,6 +134,14 @@ The first deploy, on 2026-12-07, failed at sudo: the checkout lacked node4's own
 `host_vars` (its sudo password), now linked too. Its rollback failed as well, because the
 commit running then predates `pulse-server.yml`; both stopped before changing anything,
 and the retry deployed.
+
+The third, on 2026-12-09, was the signed merge `a445278` (applications and releases in
+Pulse). It was pushed at 07:23:54 UTC; the look at 07:25:02 found CI green and deployed,
+and `deployed a445278` was written at 07:27:07, three minutes after the push, without a
+manual run. The new deployer script had been installed before the push, by
+`playbooks/deploy-after-merge.yml` from the controller's checkout; afterwards, with the
+timer stopped, `playbooks/pulse.yml` updated the agents (the receiver and dashboard were
+already the new ones).
 
 ## Credentials (all on node4)
 

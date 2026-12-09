@@ -7,8 +7,7 @@
 > - the first administrator with two-factor sign-in (the owner's step, below);
 > - a restore onto the live stack has not been run (the drill restores into a copy);
 > - nothing watches the 365-day control certificate between playbook runs (it was issued
->   on 2026-12-07);
-> - HomeLab Pulse does not show its containers (see [Watching it](#watching-it)).
+>   on 2026-12-07).
 
 The archive is the owner's own project in its own public repository; `bulgaria_github_repo`
 in the private inventory names it, and `bulgaria_release` (role `bulgaria_archive`) pins a
@@ -158,9 +157,10 @@ take the whole machine. Images take about 3 GB of disk.
 ## Watching it
 
 The homelab's health check covers every container on node4: one that stops or turns
-unhealthy sends an alert. HomeLab Pulse does not show these seven: its agent takes at most
-eight containers per node, and node4 uses them for other services. Raising the limit is a
-change to HomeLab Pulse itself.
+unhealthy sends an alert. Since 2026-12-09 HomeLab Pulse shows the stack as one application,
+`archive`: containers running of seven, memory, CPU and restarts, with no names, address or
+content. It does not show the seven one by one (the agent takes at most eight single
+containers per node, and node4 uses them for other services).
 
 ## Remove
 

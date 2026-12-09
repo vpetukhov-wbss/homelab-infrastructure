@@ -76,7 +76,13 @@ Content-Security-Policy, HSTS, `nosniff` and exactly one `X-Frame-Options: DENY`
 through that forward, from inside the home, `pulse.homelab.<domain>` answered 200 and 80
 redirected (308) to HTTPS. Not yet checked from a network outside the home. It shows node
 aliases (`gateway`, `data-1`, `data-2`, `controller`), metrics, hardware models and which
-services run and in what state; never host names or serial numbers. The nginx in front:
+services run and in what state; never host names or serial numbers. Since 2026-12-09 it
+also shows node4's applications by public alias (never the Compose project or container
+names): containers, memory, CPU, restarts and their memory over time; and releases: a
+7-character commit and its time. For this public repository also refused commits (with one
+of three fixed reasons), failed CI and rollbacks; for the company's private repository only
+successful releases. A signal such as "has not looked for releases" can show for both. The
+nginx in front:
 - trusts `X-Forwarded-For` only from private ranges;
 - limits each visitor to 10 requests/s (burst 40) on `/api/` and `/hubs/`, and to 10 hub
   connections;
@@ -111,8 +117,9 @@ second hop is encrypted and verified, not skipped.
 
 Tested the same day: on node1's public listener (from the LAN, as for Pulse) the apex 200 with its page (6.9 KB and the kit's headers), `www` 308 to the apex, `portal` 404 with its page at `/` (its sign-in has its own path), the administration `000` on 443; over the overlay the administration answered 302 to its sign-in. After the router's forward, through it from inside the home: the apex 200 with its page, `www` 308 to the apex, `portal` 404 with its page at `/`, 80 redirecting each (308) to HTTPS, and `admin.`, `vault.`, `git.` and `rabbitmq.homelab.<domain>` no answer (`000`) on 443 and 80; from a network outside the home not yet. On node4's
 LAN address 80 and 443 do not answer, and from node3 along a LAN route to `10.44.0.4` neither
-did. The kit's
-database has no copy off node4 yet (Known gaps), and no administration account exists.
+did. The owner made the
+first administration account (two passkeys) on 2026-12-07; the database's nightly copy off
+node4 is [below](#company-site-database-backup).
 
 **MongoDB and TheBulgariaWeLost on node4** (2026-12-07). MongoDB requires a password and
 binds loopback and `10.44.0.4` on the host network; ufw admits the owner's devices to
@@ -263,10 +270,15 @@ Its compensating controls (`pulse-docker.service`):
 - no capabilities (empty `CapabilityBoundingSet`), `NoNewPrivileges`;
 - a read-only system (`ProtectSystem=strict`), no home directories, private `/dev` and
   `/tmp`; the agent's config, state and SMART snapshots are hidden from it;
-- it reads an allowlist of container names (root 0600, through `LoadCredential`), inspects
-  only those, and writes normalized snapshots to `/run/pulse-docker`.
+- it reads an allowlist of container names and Compose project names (root 0600, through
+  `LoadCredential`), inspects only those containers and the projects' members (found by
+  their labels), and writes normalized snapshots to `/run/pulse-docker`.
 
 It takes no input from the network; what it reads comes from Docker's own API.
+
+On node4 the unprivileged agent also reads the deployer's records in
+`/var/lib/homelab-deploy/<app>` (world-readable, no secrets), and sends only fixed words,
+times and 7-character commits from them, never the deployer's free text.
 
 On node2 and node3 the agent also reads its node's PostgreSQL and Redis over the overlay,
 as `pulse-monitor` (2026-12-07, role `pulse_monitoring`, created without a restart):
@@ -294,6 +306,8 @@ node4 can sign a release. That account already has sudo and the vault password, 
 no escalation. The deploy runs as the owner (Pulse) or root (the company site, not on yet).
 The GitHub token can read Actions on the two repositories and nothing else.
 A security review on 2026-12-07 found no critical or high issue; its findings are applied.
+Since 2026-12-09 it also records each release and refusal in its state directory, for
+Pulse; a failed write never stops a deploy.
 
 ### Vault
 
