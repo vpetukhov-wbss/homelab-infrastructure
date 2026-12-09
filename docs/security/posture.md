@@ -280,15 +280,14 @@ On node4 the unprivileged agent also reads the deployer's records in
 `/var/lib/homelab-deploy/<app>` (world-readable, no secrets), and sends only fixed words,
 times and 7-character commits from them, never the deployer's free text.
 
-**Pipelines producer** (built 2026-12-09, [runbook](../runbooks/pulse.md#pipelines); **planned
-until the rollout there is done**). `pulse-pipelines.service` on node4 is the only Pulse
+**Pipelines producer** (live since 2026-12-09, [runbook](../runbooks/pulse.md#pipelines)). `pulse-pipelines.service` on node4 is the only Pulse
 unit that reaches the Internet: HTTPS to `api.github.com`, every 15 s, read-only, to list the
 Actions runs of the deployer's apps. It holds the deployer's GitHub token, which reads Actions
 on the two repositories and nothing else (an Actions read token on a private repository also
 reads its run logs and artifacts, and it is the deployer's own token, so they share GitHub's
-rate budget and one revocation). Its controls, rehearsed on 2026-12-09 in a throwaway unit with
-the same settings, as `nobody` with the group `pulse-agent`, and **to be checked again on the live
-unit after the rollout**:
+rate budget and one revocation). Its controls, checked on 2026-12-09 first in a throwaway unit with
+the same settings and then on the live unit's own file and account (`pulse-pipelines`, group
+`pulse-agent`):
 - an account of its own (`pulse-pipelines`), the token only as a systemd credential (the
   original stays root 0600, and the account gets `EACCES` on it), no access to the agent's
   configuration and state or the Docker socket, a read-only system but `/run/pulse-pipelines`;
@@ -480,7 +479,7 @@ already holds every ansible-vault secret, so this adds no new holder.
 | **No disk is encrypted** | Whoever takes node4's disk gets the vault password file and three SSH keys without a passphrase | Owner's decision: disk encryption at a reinstall, a typed vault password, or accept it |
 | **node4's account is root on every node** | The vault password file opens the sudo passwords; the account takes logins from the Internet | M4 removes the Internet path; plan R8.9 |
 | **`docker` group = root** | The admin SSH key alone is root on node1–3; node4's account is in neither `docker` nor `lxd` | Move compose tasks to `become`, drop the group |
-| **Pulse's pipelines producer reaches the Internet** | Planned with the Pipelines screen (built 2026-12-09, not yet rolled out): `pulse-pipelines.service` on node4 asks GitHub's API every 15 s with the deployer's read-only Actions token. Any public address is reachable at the IP level; a flaw in parsing GitHub's answers is in a unit with that token | Accepted. Compensating: its own account, the token only as a credential, every private address cut off by the unit's network sandbox (rehearsed from inside a copy; to be checked on the live unit), no capabilities, a read-only system, strict re-validation in the agent ([above](#homelab-pulse-agents)) |
+| **Pulse's pipelines producer reaches the Internet** | Live since 2026-12-09 with the Pipelines screen: `pulse-pipelines.service` on node4 asks GitHub's API every 15 s with the deployer's read-only Actions token. Any public address is reachable at the IP level; a flaw in parsing GitHub's answers is in a unit with that token | Accepted. Compensating: its own account, the token only as a credential, every private address cut off by the unit's network sandbox (checked from inside the live unit's account and settings on 2026-12-09), no capabilities, a read-only system, strict re-validation in the agent ([above](#homelab-pulse-agents)) |
 | **Pulse's Docker producer holds the `docker` group** | `pulse-docker.service` on every node runs with the `docker` group while it inspects containers, which is root on that host. A flaw in the producer could be used as root | Accepted (2026-12-07). Compensating: no network, no capabilities, a read-only system and an allowlist of container names ([above](#homelab-pulse-agents)) |
 | **node4 SSH is Internet-forwarded** | Besides node1's Caddy (public by design since 2026-12-07), the one public attack surface; key-only auth and Fail2Ban stand in front of it, and the firewall has to let 2345 in from anywhere | M4: remove the forward and the exception (`inventory/group_vars/controller/firewall.yml`), use WireGuard for remote access |
 | **CI job containers reach overlay services** | A job can open connections to PostgreSQL, Redis and RabbitMQ; only passwords stop it | Rules in `DOCKER-USER` before the first pipeline (plan R4.8) |
