@@ -1,3 +1,4 @@
+import { formatDate } from '@angular/common';
 import { httpResource } from '@angular/common/http';
 import { DestroyRef, inject } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -58,6 +59,40 @@ export const serviceIcons: Record<ServiceKind, string> = {
   releases: 'd19c4',
 };
 
+/** What a row calls one reading (singular); `labels` names a whole kind, as in "Docker workloads". */
+export const kindNames: Record<ServiceKind, string> = {
+  postgresql: 'PostgreSQL',
+  redis: 'Redis',
+  rabbitmq: 'RabbitMQ',
+  sqlite: 'SQLite database',
+  gitea: 'Gitea',
+  giteaActions: 'Gitea Actions',
+  nginx: 'NGINX',
+  nginxAccess: 'NGINX access log',
+  tls: 'TLS certificate',
+  dockerWorkloads: 'Container',
+  dockerVolumes: 'Docker volume',
+  applications: 'Application',
+  releases: 'Release',
+};
+
+/** The sections of the Services page, and of a machine's own list of services. */
+export const serviceGroups: readonly {
+  id: string;
+  title: string;
+  kinds: readonly ServiceKind[];
+}[] = [
+  { id: 'applications', title: 'Applications and releases', kinds: ['applications', 'releases'] },
+  {
+    id: 'databases',
+    title: 'Databases and queues',
+    kinds: ['postgresql', 'redis', 'rabbitmq', 'sqlite'],
+  },
+  { id: 'ci', title: 'Git and CI/CD', kinds: ['gitea', 'giteaActions'] },
+  { id: 'proxy', title: 'NGINX and TLS', kinds: ['nginx', 'nginxAccess', 'tls'] },
+  { id: 'docker', title: 'Docker', kinds: ['dockerWorkloads', 'dockerVolumes'] },
+];
+
 export function serviceRows(snapshot: Services | undefined) {
   return (
     snapshot?.nodes.flatMap((node) =>
@@ -73,6 +108,41 @@ export function serviceRows(snapshot: Services | undefined) {
       ),
     ) ?? []
   );
+}
+
+/** The chip of a service: green when it answers and asks for nothing, amber when it asks. */
+export function serviceChip(reading: { status: ServiceStatus; signals: readonly HealthSignal[] }): {
+  text: string;
+  good: boolean;
+  warn: boolean;
+} {
+  const available = reading.status === 'available';
+  const asks = available && needsAttention(reading.signals);
+  return {
+    text: asks ? 'Needs attention' : readingStatus(reading.status),
+    good: available && !asks,
+    warn: asks,
+  };
+}
+
+/** "connectedBackends" as "Connected backends". */
+export function fieldLabel(field: string): string {
+  return field
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .replace(/^./, (initial) => initial.toUpperCase());
+}
+
+/** One reading as text: sizes, times, roles and counts each in their own form. */
+export function formatServiceValue(field: string, value: ServiceValue): string {
+  if (field.endsWith('At') && typeof value === 'string')
+    return formatDate(value, 'd MMM, HH:mm', 'en-US');
+  if (field === 'inRecovery' && typeof value === 'boolean') return value ? 'Replica' : 'Primary';
+  if (field.endsWith('Bytes') && typeof value === 'number') return bytes(value);
+  if (value == null) return '—';
+  if (typeof value === 'number')
+    return new Intl.NumberFormat('en', { maximumFractionDigits: 2 }).format(value);
+  if (typeof value === 'boolean') return value ? 'Yes' : 'No';
+  return value;
 }
 
 function isServiceValue(value: unknown): value is ServiceValue {

@@ -36,16 +36,9 @@
                   <p>{{ item.alias }} · {{ item.node }}</p>
                 </div>
               </div>
-              <span
-                class="chip"
-                [class.good]="item.status === 'available' && !attention(item.signals)"
-                [class.warn]="item.status === 'available' && attention(item.signals)"
-              >
-                {{
-                  item.status === 'available' && attention(item.signals)
-                    ? 'Needs attention'
-                    : status(item.status)
-                }}
+              @let state = chip(item);
+              <span class="chip" [class.good]="state.good" [class.warn]="state.warn">
+                {{ state.text }}
               </span>
             </div>
             @if (item.observedAt) {

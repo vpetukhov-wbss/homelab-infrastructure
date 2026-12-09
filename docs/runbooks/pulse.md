@@ -85,6 +85,17 @@ it records something new, then the receiver and dashboard (the deployer ships th
 sections (older, or rolled back) refuses the whole sample; the agent then sends it once
 more without them, so a rollback costs only the new readings.
 
+## Services on each machine's page
+
+A machine's page (`/machines/<alias>`) has a "Services on this machine" panel (2026-12-09).
+It lists what that machine hosts in the groups of the Services page (applications and
+releases, databases and queues, CI, proxy, Docker): the name, the kind, up to four facts
+(for example `7/7 up · 1.1 GiB · 0.27 cores`, or `running · healthy · 54.8 MiB`), the same
+status chip as the Services page, and one line for each reading that needs attention. It
+reads the public `/api/v1/services.json` the Services page already reads. It adds no
+endpoint, no telemetry and no cost on the nodes, and it shows nothing the public catalog
+does not already list for that machine. A machine with no published service says so.
+
 ## Deploy
 
 Commit first. The images are built from the commit, not from the working tree. Stop the

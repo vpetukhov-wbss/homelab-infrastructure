@@ -3,8 +3,9 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { toSignal } from '@angular/core/rxjs-interop';
-import { Machine } from '../pulse/contracts';
+import { Machine, Services } from '../pulse/contracts';
 import { FleetChart } from '../pulse/fleet-chart';
+import { MachineServices } from '../pulse/machine-services';
 import {
   bytes,
   diskUsed,
@@ -19,7 +20,7 @@ import {
 
 @Component({
   selector: 'app-machine-detail',
-  imports: [DatePipe, RouterLink, FleetChart],
+  imports: [DatePipe, RouterLink, FleetChart, MachineServices],
   templateUrl: './machine-detail.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -28,6 +29,13 @@ export class MachineDetailPage {
   protected readonly alias = computed(() => this.params().get('alias') ?? '');
   protected readonly request = pulseResource<Machine>(() =>
     this.alias() ? `/api/v1/machines/${encodeURIComponent(this.alias())}.json` : undefined,
+  );
+  private readonly serviceRequest = pulseResource<Services>(() => '/api/v1/services.json');
+  protected readonly services = computed(() =>
+    this.serviceRequest.hasValue() ? this.serviceRequest.value() : undefined,
+  );
+  protected readonly servicesFailed = computed(
+    () => !this.serviceRequest.hasValue() && !!this.serviceRequest.error(),
   );
   protected readonly missing = computed(() => {
     const error = this.request.error();

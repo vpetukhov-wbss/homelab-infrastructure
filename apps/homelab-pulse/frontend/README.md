@@ -12,6 +12,6 @@ Run `npm test -- --watch=false`, `npm run check:format`, and `npm run build` bef
 
 The dashboard reads the public overview, machine, service, fleet history and application history endpoints. It applies newer overview revisions from REST and SignalR and resynchronizes after reconnect. Polling keeps REST data available when the live transport is interrupted. The service worker caches the application shell and assets. API and hub traffic remains network-only.
 
-Missing measurements display an em dash, and the interface marks stale readings. The Engineering page links to documented practices and reports the absence of verified operational outcomes.
+Each machine's page also lists the services that machine hosts, from the same service endpoint. Missing measurements display an em dash, and the interface marks stale readings. The Engineering page links to documented practices and reports the absence of verified operational outcomes.
 
 Deploy under the same origin as the public REST and SignalR routes. The private ingest route stays on WireGuard.
