@@ -346,6 +346,19 @@ Each service goes through `/service-onboard`, which produces:
     deadlocks, which had shown "—", read every database.
   - [x] node4's applications, their releases and memory by application (2026-12-09):
     TheBulgariaWeLost appears as one application.
+  - [x] Each machine's page lists the services it hosts (2026-12-09, merged as
+    `d1c7b70`, deployed and checked on the dashboard).
+  - [ ] A Pipelines screen (built and tested 2026-12-09, **planned until its rollout is
+    checked live**): per pipeline the runs of the last 7 days, success rate, durations,
+    what went live and when, and a run in progress shown within about 30 s (its jobs,
+    the time running, then the result). The company's pipeline shows only what is safe
+    to show; Pulse's own shows everything. It is the first thing on these machines that
+    talks to the Internet on purpose (a sandboxed producer asks GitHub every 15 s, a 304
+    costs no rate limit). Rollout order: the new deployer (`deploy-after-merge.yml`),
+    the receiver and dashboard by the signed merge, then the agents (`pulse.yml`). Done
+    when a real push to `main` is seen running on the page and then finished, and the
+    producer's sandbox is checked on the live unit
+    ([runbook](runbooks/pulse.md#pipelines)).
   - [ ] Collectors for backup age, Vault's seal, quorum and replication lag, and a RabbitMQ
     probe (it needs a monitoring account).
   - [ ] A sender. Until then the `alerts` role covers these.

@@ -1,5 +1,6 @@
 using System.Threading.Channels;
 using HomeLab.Pulse.Api.Dashboard.Overview;
+using HomeLab.Pulse.Api.Dashboard.Pipelines;
 using Microsoft.AspNetCore.SignalR;
 
 namespace HomeLab.Pulse.Api.Dashboard.Realtime;
@@ -7,30 +8,47 @@ namespace HomeLab.Pulse.Api.Dashboard.Realtime;
 internal sealed partial class PulseBroadcastWorker(
     IHubContext<PulseHub, IPulseClient> hub, ILogger<PulseBroadcastWorker> logger) : BackgroundService
 {
-    private readonly Channel<OverviewSnapshot> _updates = Channel.CreateBounded<OverviewSnapshot>(new BoundedChannelOptions(1)
+    // Each kind of update has a channel of its own that keeps only the newest: a slow client
+    // never makes the receiver queue what it would be told again.
+    private readonly Channel<OverviewSnapshot> _overviews = Newest<OverviewSnapshot>();
+    private readonly Channel<PipelinesSnapshot> _pipelines = Newest<PipelinesSnapshot>();
+
+    public void Publish(OverviewSnapshot snapshot) => _overviews.Writer.TryWrite(snapshot);
+
+    public void Publish(PipelinesSnapshot snapshot) => _pipelines.Writer.TryWrite(snapshot);
+
+    protected override Task ExecuteAsync(CancellationToken stoppingToken) => Task.WhenAll(
+        RelayAsync(_overviews.Reader, (snapshot, token) => hub.Clients.All.TelemetryUpdated(snapshot, token),
+            (snapshot, failure) => LogBroadcastFailure(logger, snapshot.Revision, failure), stoppingToken),
+        RelayAsync(_pipelines.Reader, (snapshot, token) => hub.Clients.All.PipelinesUpdated(snapshot, token),
+            (_, failure) => LogPipelinesBroadcastFailure(logger, failure), stoppingToken));
+
+    private static Channel<T> Newest<T>() => Channel.CreateBounded<T>(new BoundedChannelOptions(1)
     {
         FullMode = BoundedChannelFullMode.DropOldest,
         SingleReader = true,
         SingleWriter = true,
     });
 
-    public void Publish(OverviewSnapshot snapshot) => _updates.Writer.TryWrite(snapshot);
-
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    private static async Task RelayAsync<T>(
+        ChannelReader<T> updates, Func<T, CancellationToken, Task> send, Action<T, string> logFailure, CancellationToken stoppingToken)
     {
-        await foreach (var snapshot in _updates.Reader.ReadAllAsync(stoppingToken))
+        await foreach (var update in updates.ReadAllAsync(stoppingToken))
         {
             try
             {
-                await hub.Clients.All.TelemetryUpdated(snapshot, stoppingToken);
+                await send(update, stoppingToken);
             }
             catch (Exception error) when (error is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
             {
-                LogBroadcastFailure(logger, snapshot.Revision, error.GetType().Name);
+                logFailure(update, error.GetType().Name);
             }
         }
     }
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Overview broadcast for revision {Revision} failed ({FailureType}).")]
     private static partial void LogBroadcastFailure(ILogger logger, long revision, string failureType);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Pipelines broadcast failed ({FailureType}).")]
+    private static partial void LogPipelinesBroadcastFailure(ILogger logger, string failureType);
 }

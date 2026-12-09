@@ -56,6 +56,12 @@ export class OverviewStore {
     void this.connect();
   }
 
+  /** Lets a page hear another event on the connection that is already open; returns how to stop. */
+  listen<T>(event: string, handler: (payload: T) => void): () => void {
+    this.hub.on(event, handler);
+    return () => this.hub.off(event, handler);
+  }
+
   refresh(): void {
     if (this.lifetime.destroyed) return;
     if (this.fetching) {

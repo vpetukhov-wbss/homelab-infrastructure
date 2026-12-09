@@ -1,5 +1,6 @@
 import json
 import os
+import stat
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -20,13 +21,17 @@ def write_snapshot(path: Path, snapshot: dict[str, object]) -> None:
 
 
 def read_snapshot(
-    path: Path, now: datetime, extract: Callable[[dict], dict], fresh_seconds: int,
+    path: Path, now: datetime, extract: Callable[[dict], dict], fresh_seconds: int, max_bytes: int = 2048,
 ) -> dict[str, object]:
     unavailable = {"status": "unavailable"}
     try:
-        with path.open(encoding="utf-8") as stream:
-            payload = stream.read(2048 + 1)
-        if len(payload) > 2048:
+        # O_NONBLOCK: a FIFO planted by a less trusted producer must not hold the agent's cycle.
+        fd = os.open(path, os.O_RDONLY | os.O_CLOEXEC | os.O_NONBLOCK)
+        with os.fdopen(fd, encoding="utf-8") as stream:
+            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                return unavailable
+            payload = stream.read(max_bytes + 1)
+        if len(payload) > max_bytes:
             return unavailable
         snapshot = json.loads(payload)
         observed = snapshot["observedAt"]

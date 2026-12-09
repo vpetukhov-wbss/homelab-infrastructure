@@ -11,3 +11,5 @@ TestResults/
 *.machines.json.*.tmp
 *.services.json
 *.services.json.*.tmp
+*.pipelines.json
+*.pipelines.json.*.tmp

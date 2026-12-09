@@ -17,6 +17,7 @@
     <Content Include="../../../agent/src/pulse_agent/collectors/__init__.py" Link="Fixtures/pulse_agent/collectors/__init__.py" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../../agent/src/pulse_agent/collectors/docker.py" Link="Fixtures/pulse_agent/collectors/docker.py" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../../agent/src/pulse_agent/collectors/releases.py" Link="Fixtures/pulse_agent/collectors/releases.py" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../../agent/src/pulse_agent/collectors/pipelines.py" Link="Fixtures/pulse_agent/collectors/pipelines.py" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="../../src/HomeLab.Pulse.Api/HomeLab.Pulse.Api.csproj" />
   </ItemGroup>
 </Project>

@@ -1,7 +1,7 @@
 """Send a synthetic sample using the agent's production encoder and HTTP transport."""
 
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import os
 from pathlib import Path
 import sys
@@ -20,7 +20,7 @@ values = {
     "temperaturesCelsius": {},
 }
 if directory := os.environ.get("PULSE_TEST_FILES"):
-    from pulse_agent.collectors import docker, releases
+    from pulse_agent.collectors import docker, pipelines, releases
     from pulse_agent.snapshots import write_snapshot
 
     root = Path(directory)
@@ -36,8 +36,21 @@ if directory := os.environ.get("PULSE_TEST_FILES"):
     (root / "history").write_text(
         f"2026-01-05T10:00:00Z refused {'c' * 40} unsigned\n2026-01-06T10:00:00Z deployed {'b' * 40}\n"
     )
+    # A day ago: two deploys, one of which failed.
+    earlier = (datetime.now(timezone.utc) - timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    (root / "runs").write_text(f"{earlier} {'b' * 40} 80 deployed\n{earlier} {'c' * 40} 20 failed\n")
+    write_snapshot(root / "p-pulse.json", {
+        "status": "available", "observedAt": now, "windowDays": 7, "runs": 5, "succeeded": 4, "failed": 1,
+        "cancelled": 0, "medianSeconds": 95, "slowestSeconds": 130,
+        "recent": [{"workflows": ["ci"], "commit": "ddddddd", "result": "success", "startedAt": now, "seconds": 95}],
+        "active": [{
+            "workflows": ["ci"], "commit": "eeeeeee", "state": "running", "startedAt": now,
+            "jobs": [{"name": "build", "state": "running", "startedAt": now, "step": "Run tests", "stepsDone": 2, "stepsTotal": 5}],
+        }],
+    })
     values["dockerApplications"] = docker.collect_applications({"a-private-shop": str(root / "a-shop.json")})
     values["releases"] = releases.collect({"r-private-pulse": str(root)})
+    values["pipelines"] = pipelines.collect({"p-private-pulse": str(root / "p-pulse.json")})
 sample = Sample.host(values)
 if len(sys.argv) > 2:
     sample = replace(sample, observed_at=datetime.fromisoformat(sys.argv[2]))

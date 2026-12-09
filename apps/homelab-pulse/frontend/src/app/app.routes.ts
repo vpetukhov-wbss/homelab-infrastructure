@@ -23,6 +23,11 @@ export const routes: Routes = [
     loadComponent: () => import('./dashboard/services').then((m) => m.ServicesPage),
   },
   {
+    path: 'pipelines',
+    title: 'Pipelines · HomeLab Pulse',
+    loadComponent: () => import('./dashboard/pipelines').then((m) => m.PipelinesPage),
+  },
+  {
     path: 'engineering',
     title: 'Engineering · HomeLab Pulse',
     loadComponent: () => import('./dashboard/engineering').then((m) => m.EngineeringPage),

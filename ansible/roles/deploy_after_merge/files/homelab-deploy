@@ -18,6 +18,8 @@
 #   checked   when it last read the live branch, or ended a deploy or a rollback
 #   released  when the running release went live, and its commit; a skipped commit is not one
 #   history   the last 20 events: deployed, refused, ci-failed, rolled-back, rollback-failed
+#   attempt-at  when the deploy that is running began (beside the marker "attempt")
+#   runs      the last 30 deploy attempts: <UTC end> <commit> <seconds it took> deployed|failed
 #
 # Usage: homelab-deploy <app>     (the settings are /etc/homelab-deploy/<app>.conf)
 set -Eeuo pipefail
@@ -49,6 +51,20 @@ record() {
   { tail -n 19 "$state/history" 2>/dev/null || true; echo "$(date -u +%FT%TZ) $*"; } > "$state/.history.tmp" ||
     { log "could not record $1 in history"; return 0; }
   mv -f "$state/.history.tmp" "$state/history" || log "could not record $1 in history"
+}
+# ran OUTCOME SHA: a line in runs, how long the attempt took from attempt-at to now. An attempt
+# that was cut off (a reboot) has no end to measure and leaves none. Like record, it never
+# stops a deploy.
+ran() {
+  local began now
+  began=$(cat "$state/attempt-at" 2>/dev/null || true)
+  [[ $began =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]] || return 0
+  began=$(date -u -d "$began" +%s 2>/dev/null) || return 0
+  now=$(date -u +%s)
+  [ "$now" -ge "$began" ] || return 0
+  { tail -n 29 "$state/runs" 2>/dev/null || true; echo "$(date -u -d "@$now" +%FT%TZ) $2 $((now - began)) $1"; } > "$state/.runs.tmp" ||
+    { log "could not record the run of $2"; return 0; }
+  mv -f "$state/.runs.tmp" "$state/runs" || log "could not record the run of $2"
 }
 g() {
   git -C "$DIR" -c safe.directory="$DIR" -c transfer.fsckObjects=true \
@@ -86,7 +102,7 @@ rollback() {
     log "THE ROLLBACK TO $cur FAILED TOO"
   fi
   put refused "$1"
-  rm -f "$state/attempt"
+  rm -f "$state/attempt" "$state/attempt-at"
   looked
 }
 # ci SHA: success | pending: ... | failure: ... | auth: ...  The token goes in through stdin.
@@ -176,10 +192,12 @@ esac
 
 log "deploying $new (running: $cur)"
 put attempt "$new"
+put attempt-at "$(date -u +%FT%TZ)" || log "could not write attempt-at"
 co "$new"
 if run "$DEPLOY"; then
   put deployed "$new"
-  rm -f "$state/attempt" "$state/refused" "$state/ci-failed"
+  ran deployed "$new"
+  rm -f "$state/attempt" "$state/attempt-at" "$state/refused" "$state/ci-failed"
   status deployed "$new"
   put released "$(date -u +%FT%TZ) $new" || log "could not write released"
   record deployed "$new"
@@ -187,5 +205,6 @@ if run "$DEPLOY"; then
   log "deployed $new"
   exit 0
 fi
+ran failed "$new"
 rollback "$new"
 exit 1

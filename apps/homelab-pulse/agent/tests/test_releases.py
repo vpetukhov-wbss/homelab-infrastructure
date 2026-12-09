@@ -1,6 +1,7 @@
 import json
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -85,6 +86,52 @@ class ReleaseTests(unittest.TestCase):
                 self.assertNotIn("GitHub", json.dumps(reading))
         deploying = self.read(deployed=OLD, attempt=NEW, status=f"2026-01-08T09:00:00Z waiting {NEW}")
         self.assertEqual((deploying["state"], deploying["candidate"]), ("deploying", "bbbbbbb"))
+
+    def test_when_the_running_deploy_began(self):
+        deploying = self.read(deployed=OLD, attempt=NEW, **{"attempt-at": "2026-01-08T09:01:00Z"})
+        self.assertEqual((deploying["state"], deploying["attemptAt"]), ("deploying", "2026-01-08T09:01:00Z"))
+        for what, text in {"no time": "", "a bad time": "2026-13-08T09:01:00Z", "two words": "2026-01-08T09:01:00Z later"}.items():
+            with self.subTest(what):
+                self.assertNotIn("attemptAt", self.read(deployed=OLD, attempt=NEW, **{"attempt-at": text}))
+        # A time left from an attempt that is over says nothing about the state.
+        self.assertNotIn("attemptAt", self.read(deployed=OLD, status=f"2026-01-08T09:00:00Z current {OLD}",
+                                                **{"attempt-at": "2026-01-08T09:01:00Z"}))
+
+    def test_how_the_deploys_of_the_last_week_went(self):
+        now = datetime(2026, 1, 8, 12, 0, tzinfo=timezone.utc)
+        runs = "\n".join([
+            f"2025-12-31T11:59:00Z {OLD} 900 deployed",       # just over a week ago
+            f"2026-01-02T10:00:00Z {OLD} 120 deployed",
+            f"2026-01-03T10:00:00Z {BAD} 300 failed",
+            f"2026-01-05T10:00:00Z {NEW} 180 deployed",
+            f"2026-01-07T10:00:00Z {NEW} 60 deployed",
+            f"2026-01-07T11:00:00Z {NEW} 61 shouted",         # not what the deployer writes, from here on
+            f"2026-01-07T11:00:00Z not-a-commit 61 deployed",
+            f"2026-01-07T11:00:00Z {NEW} -1 deployed",
+            f"2026-01-07T11:00:00Z {NEW} 99999 deployed",
+            f"2026-01-07T11:00:00Z {NEW} 61",
+            f"2026-13-07T11:00:00Z {NEW} 61 deployed",
+            f"2026-02-01T11:00:00Z {NEW} 61 deployed",         # in the future
+        ])
+        with tempfile.TemporaryDirectory() as temp:
+            write(Path(temp) / "app", deployed=NEW, runs=runs)
+            reading = releases.collect({"r-app": str(Path(temp) / "app")}, now)["r-app"]
+            self.assertEqual(reading["deploys"], {"count": 3, "failed": 1, "medianSeconds": 120, "lastSeconds": 60})
+            write(Path(temp) / "app", runs=f"2026-01-03T10:00:00Z {BAD} 300 failed")
+            self.assertEqual(releases.collect({"r-app": str(Path(temp) / "app")}, now)["r-app"]["deploys"], {"count": 0, "failed": 1})
+            # a quiet week, with the deployer's record of an older one: none, not unknown
+            write(Path(temp) / "app", runs=f"2025-01-03T10:00:00Z {BAD} 300 failed")
+            self.assertEqual(releases.collect({"r-app": str(Path(temp) / "app")}, now)["r-app"]["deploys"], {"count": 0, "failed": 0})
+            # nothing the deployer wrote: unknown
+            for nothing in ("", f"2026-01-07T11:00:00Z {NEW} 61 shouted"):
+                write(Path(temp) / "app", runs=nothing)
+                self.assertNotIn("deploys", releases.collect({"r-app": str(Path(temp) / "app")}, now)["r-app"])
+            # the file full of this week's lines may have lost the oldest of them: unknown
+            full = "\n".join(f"2026-01-0{day}T10:00:00Z {NEW} 60 deployed" for day in (2, 3, 4, 5, 6) for _ in range(6))
+            write(Path(temp) / "app", runs=full)
+            self.assertNotIn("deploys", releases.collect({"r-app": str(Path(temp) / "app")}, now)["r-app"])
+            write(Path(temp) / "app", runs="\n".join(full.splitlines()[1:]))
+            self.assertEqual(releases.collect({"r-app": str(Path(temp) / "app")}, now)["r-app"]["deploys"]["count"], 29)
 
     def test_a_skipped_commit_is_not_a_release_and_nothing_readable_is_unavailable(self):
         skipped = self.read(deployed=NEW, status=f"2026-01-08T09:00:00Z skipped {NEW}")

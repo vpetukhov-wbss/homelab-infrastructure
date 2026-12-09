@@ -155,6 +155,10 @@ An unsuccessful inspect records `unavailable`. A snapshot over three minutes old
 
 `pulse_agent_releases` maps up to eight aliases to the state directory of an app of the deployer (`/var/lib/homelab-deploy/<app>`). The unprivileged agent reads its `released`, `checked`, `status`, `attempt` and `history` files and reports `releases`: the running commit and since when, the last look, the deployer's state, and up to four releases and four other events. Only fixed words, times and 7-character commits leave the machine. `[releases]` in the INI.
 
+## Pipelines
+
+`pulse_agent_pipelines` maps up to eight `p-<alias>` names to apps of the deployer. A separate `pulse-pipelines.timer` (every 15 seconds) runs `python -m pulse_agent.pipelines_probe`, the one part of the agent that reaches the Internet. It reads the repository, the live branch and the required workflows from `/etc/homelab-deploy/<app>.conf` (so they cannot drift from what the deployer gates a release on), asks GitHub for the push runs of the last seven days and for the jobs of those still going, and writes `/run/pulse-pipelines/p-<alias>.json`. A pipeline run is a push: all the required workflows of one commit, with the worst result and the longest time. A conditional request answered 304 costs nothing against GitHub's rate limit, so the list is asked on every look. The unit runs as the account `pulse-pipelines`, receives the deployer's read-only token and its own settings through `LoadCredential=`, may open only IPv4 and IPv6 sockets and, by `IPAddressDeny`, reach nothing but the resolver and the Internet (no loopback, LAN or overlay), has no capabilities, and gets 128 MiB, 16 tasks and 20 seconds. The agent collector then validates each snapshot again (16 KiB, 90 seconds, fixed words, numbers, times and 7-character commits) and any deviation is `unavailable`. `[pipeline_snapshots]` reads the files for local runs; the role installs the unit only when the token and the deployer settings exist.
+
 ## Delivery
 
 The versioned request format lives in [the shared contract](../contracts/telemetry-sample.v1.schema.json). A `tick` persists a sample in the local outbox and sends it to `POST /internal/v1/telemetry` over the private network. The API associates the bearer credential with the node and returns `204` for a stored or already accepted sample.
@@ -179,6 +183,7 @@ PYTHONPATH=src python3 -m pulse_agent --config private/agent.ini --token-file pr
 - `pulse_agent_docker_containers` enables the separate Docker workload producer.
 - `pulse_agent_docker_applications` adds Compose applications to that producer.
 - `pulse_agent_releases` maps aliases to deployer state directories.
+- `pulse_agent_pipelines` maps `p-` aliases to deployer apps and enables the GitHub Actions producer.
 - `pulse_agent_tls_host` enables the TLS expiry probe. `pulse_agent_tls_port`, `pulse_agent_tls_server_name` and `pulse_agent_tls_ca_file` are optional.
 - `pulse_agent_nginx_access_log` enables aggregate request and error metrics from a local log file.
 - `pulse_agent_nginx_status_url` enables probes against an existing private NGINX status endpoint.
@@ -193,4 +198,4 @@ The role uses the host Python interpreter, stores samples in a systemd-managed s
 
 ## Scope
 
-The agent covers the fast host cycle, managed SMART polling, Docker workloads, applications and volume storage, releases, NGINX status and access-log aggregates, TLS expiry, SQLite storage, Redis INFO, PostgreSQL statistics, RabbitMQ queue depth, Gitea health and Actions, the local outbox, HTTP transport and deployment templates. The .NET receiver owns history, retention, public projection and SignalR.
+The agent covers the fast host cycle, managed SMART polling, Docker workloads, applications and volume storage, releases, NGINX status and access-log aggregates, TLS expiry, SQLite storage, Redis INFO, PostgreSQL statistics, RabbitMQ queue depth, Gitea health and Actions, the pipelines' GitHub runs, the local outbox, HTTP transport and deployment templates. The .NET receiver owns history, retention, public projection and SignalR.

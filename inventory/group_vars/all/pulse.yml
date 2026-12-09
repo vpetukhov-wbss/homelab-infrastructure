@@ -12,9 +12,13 @@
 #   applications  public application alias -> {project, containers}: a Compose project and how
 #               many containers it runs when healthy (finished one-shot jobs do not count);
 #               the dashboard shows it as one row, with its memory and CPU
-#   releases    public alias -> {app, detail}: an app of the deployer (role deploy_after_merge).
+#   releases    public alias -> {app, detail, pipeline}: an app of the deployer (role deploy_after_merge).
 #               detail `releases` publishes only successful releases (a private repository),
 #               `all` also refused commits, failed CI and rollbacks
+#               pipeline: true also shows the app on the Pipelines screen: its GitHub Actions runs
+#               (the repository, branch and workflows the deployer gates on, read from its settings),
+#               the run in progress, and the deploy. It needs the deployer's token on the node and
+#               detail says what is public of it, as for the release
 #   tls         one TLS endpoint, checked with full verification
 #   gitea       Gitea's health URL (a private IP literal)
 #   sqlite      public service alias -> absolute path of an SQLite database (stat only)
@@ -90,7 +94,7 @@ pulse_nodes:
       mongodb: {project: mongodb, containers: 1}
       pulse: {project: pulse, containers: 2}
     releases:
-      company-site: {app: company, detail: releases}
-      pulse: {app: pulse, detail: all}
+      company-site: {app: company, detail: releases, pipeline: true}
+      pulse: {app: pulse, detail: all, pipeline: true}
     sqlite:
       pulse-db: /opt/homelab/pulse/data/pulse.db

@@ -560,6 +560,19 @@ booted without a watchdog. The role now asks which driver owns `watchdog0`.
   had the inventory and the vault files but not node4's own `host_vars` (its sudo
   password), so the first automatic deploy failed at sudo. Its rollback failed too: the
   commit running then predated the playbook it rolls back with.
+- **A pipeline's run is a push, not a workflow run.** The company site's CI is two workflows
+  on every push, one of 12 minutes and one of 11 seconds. Counted as separate runs, the median
+  read 13 s and the table listed pairs of rows with the same start time. The real data showed
+  it (2026-12-09), not the mocks: runs are now rolled up by commit (worst result, longest
+  duration), as the deployer waits for them.
+- **A missing record is not a zero.** With the old deployer (no `runs` file) the Pipelines card
+  said "0 deploys in 7 days" while several had been made. The count is now unknown, and
+  shown as nothing, until the deployer has recorded a deploy; after that it counts from
+  that record (the first week after an upgrade may undercount), and it is unknown again if
+  `runs` (30 lines) holds only this week's, because its oldest may be gone.
+- **A blocked TCP connect times out; it does not fail.** `IPAddressDeny=` drops the packets
+  silently, so a test that expects "permission denied" proves nothing. Run the same unit once
+  without the filter as a control: the overlay and LAN connect there and time out with it.
 
 - **An apostrophe in a `community.general.ufw` comment** fails the task with "Invalid
   command syntax in run_command", which names neither the comment nor the quote.
@@ -965,7 +978,7 @@ alert the owner saw dates from before the init. Its "recovered" came at 10:05 on
 | **Backup key offline (`age`), off-site copy** | Design decision on where the key and the off-site copy live. |
 | **Gitea has no user** | Registration is off and no admin was ever created, so nobody can sign in (found 2026-11-24). The owner creates the first one in their own terminal. |
 | **Alerts** | Deployed on 2026-12-04 ([runbook](runbooks/alerts.md)). The owner's iPhone is subscribed (test message received 2026-12-05). Left: an outside heartbeat (decision) for a whole-house outage. |
-| **Monitoring and metrics** | HomeLab Pulse deployed on 2026-12-07 ([runbook](runbooks/pulse.md)); the same day PostgreSQL and Redis on both data nodes (account `pulse-monitor`, role `pulse_monitoring`) and the company site's containers: 28 of 28 cards available. Since then node4 deploys its receiver and dashboard by itself after a signed merge whose CI passed ([deploy after merge](runbooks/deploy-after-merge.md)). Left: RabbitMQ (no queue yet), Gitea Actions, the app host's nginx and LocalStack; the public name, public since 2026-12-07, is not yet checked from outside the home. Pulse sends no alerts; the `alerts` role does. |
+| **Monitoring and metrics** | HomeLab Pulse deployed on 2026-12-07 ([runbook](runbooks/pulse.md)); the same day PostgreSQL and Redis on both data nodes (account `pulse-monitor`, role `pulse_monitoring`) and the company site's containers: 28 of 28 cards available. Since then node4 deploys its receiver and dashboard by itself after a signed merge whose CI passed ([deploy after merge](runbooks/deploy-after-merge.md)). Left: RabbitMQ (no queue yet), Gitea Actions, the app host's nginx and LocalStack; the public name, public since 2026-12-07, is not yet checked from outside the home. Pulse sends no alerts; the `alerts` role does. Since 2026-12-09: each machine's page lists the services it hosts (live), and a Pipelines screen with the CI runs of the deployer's apps, the deploy, and a live view of a run in progress is built and tested but **planned until its rollout is done** ([runbook](runbooks/pulse.md#pipelines)); it adds the first Internet egress of Pulse, a sandboxed producer on node4. |
 
 ### The single largest risk
 

@@ -33,6 +33,14 @@
       {{ dict(pulse_node.releases | default({}) | list | map('regex_replace', '^', 'r-')
               | zip(pulse_node.releases | default({}) | dict2items | map(attribute='value.app')
                     | map('regex_replace', '^', '/var/lib/homelab-deploy/'))) }}
+    # The releases flagged `pipeline`: the Pipelines screen reads their GitHub Actions runs. The
+    # snapshot alias p-<alias> pairs with the release's r-<alias> (the deploy stage of the same app).
+    pulse_pipeline_releases: >-
+      {{ pulse_node.releases | default({}) | dict2items | selectattr('value.pipeline', 'defined')
+         | selectattr('value.pipeline') | list }}
+    pulse_agent_pipelines: >-
+      {{ dict(pulse_pipeline_releases | map(attribute='key') | map('regex_replace', '^', 'p-')
+              | zip(pulse_pipeline_releases | map(attribute='value.app'))) }}
     pulse_agent_tls_host: "{{ pulse_node.tls.host | default('') }}"
     pulse_agent_tls_server_name: "{{ pulse_node.tls.server_name | default('') }}"
     pulse_agent_gitea_health_url: "{{ pulse_node.gitea.url | default('') }}"
@@ -130,6 +138,29 @@
         pulse_services.status == 200
         and (applications_with_containers | int) == (expected_applications | int)
         and (reported_releases | int) >= (expected_releases | int)
+      retries: 36
+      delay: 5
+      when: not ansible_check_mode
+
+    # The pipelines are read by the producer on the node that has the deployer's token (every 15 s)
+    # and reported by its agent (every 15 s), so within a minute. A pipeline counts once the deployer
+    # has recorded its app (the releases above): until then there is nothing to read it with.
+    - name: Wait until every pipeline's runs are reported
+      ansible.builtin.uri:
+        url: "http://{{ wg_overlay_ip }}:{{ pulse_web_port }}/api/v1/pipelines.json"
+        return_content: true
+        status_code: [200, 503]
+      register: pulse_pipelines
+      vars:
+        expected_pipelines: >-
+          {{ pulse_release_records.results | selectattr('stat.exists') | selectattr('item.value.pipeline', 'defined')
+             | selectattr('item.value.pipeline') | map(attribute='item.key') | list }}
+        reported_pipelines: >-
+          {{ pulse_pipelines.json.pipelines | default([]) | selectattr('status', 'equalto', 'available')
+             | map(attribute='alias') | list }}
+      until: >-
+        pulse_pipelines.status == 200
+        and (expected_pipelines | difference(reported_pipelines) | length) == 0
       retries: 36
       delay: 5
       when: not ansible_check_mode

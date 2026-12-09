@@ -1,0 +1,239 @@
+<header class="section-head">
+  <div>
+    <h1>Pipelines</h1>
+    <p>What CI runs on every push, and what the deployer does with it, as it happens.</p>
+  </div>
+  @if (store.snapshot(); as snapshot) {
+    <span>Updated {{ snapshot.generatedAt | date: 'mediumTime' }}</span>
+  }
+</header>
+@if (!store.snapshot()) {
+  @if (store.unavailable()) {
+    <p class="empty" role="status">Pipeline readings are temporarily unavailable.</p>
+    <button class="button" type="button" (click)="store.refresh()">Retry</button>
+  } @else {
+    <p class="empty" role="status">Loading pipelines…</p>
+  }
+} @else {
+  @if (store.unavailable()) {
+    <div class="notice" role="status">
+      Connection interrupted. Pipelines are shown as of the last update.
+      <button class="button compact" type="button" (click)="store.refresh()">Retry</button>
+    </div>
+  }
+  <div class="pl-grid">
+    @for (pipeline of store.pipelines(); track pipeline.alias) {
+      @let chip = chipOf(pipeline);
+      @let ci = pipeline.ci;
+      @let deploy = pipeline.deploy;
+      <article class="panel pl-card">
+        <div class="panel-heading">
+          <div class="service-identity">
+            <span class="icon-tile blue"><img src="assets/3c1f8.svg" alt="" /></span>
+            <div>
+              <h2>{{ pipeline.alias }}</h2>
+              <p>{{ pipeline.node }}</p>
+            </div>
+          </div>
+          <span
+            class="chip"
+            role="status"
+            [class.good]="chip.tone === 'good' || chip.tone === 'live'"
+            [class.warn]="chip.tone === 'warn'"
+          >
+            @if (chip.live) {
+              <span class="pl-dot" aria-hidden="true"></span>
+            }
+            {{ chip.text }}
+          </span>
+        </div>
+
+        @if (note(pipeline); as text) {
+          <p class="small-muted">{{ text }}</p>
+        }
+
+        @if (ci) {
+          @for (run of ci.active; track $index) {
+            <section
+              class="pl-now"
+              [attr.aria-label]="run.state === 'queued' ? 'Queued run' : 'Running now'"
+            >
+              <div class="pl-now-head">
+                <strong>{{ run.state === 'queued' ? 'Queued' : 'Running' }}</strong>
+                @if (run.workflows) {
+                  <span>{{ run.workflows.join(' + ') }}</span>
+                }
+                @if (run.commit) {
+                  <code>{{ run.commit }}</code>
+                }
+                <span class="pl-clock">{{ clock(run.startedAt) }}</span>
+              </div>
+              @if (progress(run); as jobs) {
+                <div
+                  class="pl-progress"
+                  role="progressbar"
+                  aria-label="Jobs finished"
+                  aria-valuemin="0"
+                  [attr.aria-valuemax]="jobs.total"
+                  [attr.aria-valuenow]="jobs.done"
+                >
+                  <span [style.width.%]="jobs.percent"></span>
+                </div>
+                <p class="small-muted">
+                  {{ jobs.done }} of {{ jobs.total }}
+                  {{ jobs.total === 1 ? 'job' : 'jobs' }} finished
+                  @if (ci.medianSeconds != null) {
+                    · usually {{ duration(ci.medianSeconds) }}
+                  }
+                </p>
+              }
+              @if (run.jobs?.length) {
+                <ul class="pl-jobs">
+                  @for (job of run.jobs; track $index) {
+                    <li [class]="'job-' + job.state">
+                      <span class="job-mark" aria-hidden="true">{{ jobOf(job.state).glyph }}</span>
+                      <span class="sr-only">{{ jobOf(job.state).text }}:</span>
+                      <span class="job-name">{{ job.name }}</span>
+                      @if (step(job); as text) {
+                        <small>{{ text }}</small>
+                      }
+                      @if (job.state === 'running') {
+                        <span class="pl-clock">{{ clock(job.startedAt) }}</span>
+                      }
+                    </li>
+                  }
+                </ul>
+              }
+            </section>
+          }
+        }
+        @if (deploy && deploy.state === 'deploying') {
+          <section class="pl-now" aria-label="Deploying now">
+            <div class="pl-now-head">
+              <strong>Deploying</strong>
+              @if (deploy.candidate) {
+                <code>{{ deploy.candidate }}</code>
+              }
+              @if (deploy.attemptAt) {
+                <span class="pl-clock">{{ clock(deploy.attemptAt) }}</span>
+              }
+            </div>
+            <p class="small-muted">
+              The deployer is switching to the new release and checking it
+              @if (deploy.medianSeconds !== null) {
+                · usually {{ duration(deploy.medianSeconds) }}
+              }
+            </p>
+          </section>
+        }
+
+        @if (ci) {
+          <dl class="readout-grid pl-tiles">
+            @for (tile of tiles(ci); track tile.label) {
+              <div>
+                <dt>{{ tile.label }}</dt>
+                <dd>{{ tile.value }}</dd>
+                @if (tile.hint) {
+                  <small>{{ tile.hint }}</small>
+                }
+              </div>
+            }
+          </dl>
+          @if (ci.recent.length) {
+            @let named = showsNames(ci);
+            <h3 class="pl-subhead">Recent runs</h3>
+            <table class="pl-runs">
+              <caption class="sr-only">
+                Recent runs of
+                {{
+                  pipeline.alias
+                }}, newest first
+              </caption>
+              <thead>
+                <tr>
+                  <th scope="col">Result</th>
+                  @if (named) {
+                    <th scope="col">Workflow</th>
+                    <th scope="col">Commit</th>
+                  }
+                  <th scope="col">Started</th>
+                  <th scope="col">Duration</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (item of bars(ci.recent); track $index) {
+                  @let verdict = resultOf(item.run.result);
+                  <tr>
+                    <td data-label="Result">
+                      <span
+                        class="chip"
+                        [class.good]="verdict.tone === 'good'"
+                        [class.warn]="verdict.tone === 'warn'"
+                      >
+                        <span aria-hidden="true">{{ verdict.glyph }}</span> {{ verdict.text }}
+                      </span>
+                    </td>
+                    @if (named) {
+                      <td data-label="Workflow">{{ item.run.workflows?.join(' + ') }}</td>
+                      <td data-label="Commit">
+                        <code>{{ item.run.commit }}</code>
+                      </td>
+                    }
+                    <td data-label="Started">{{ item.run.startedAt | date: 'd MMM, HH:mm' }}</td>
+                    <td data-label="Duration" class="pl-duration">
+                      <span class="pl-bar" aria-hidden="true">
+                        <span
+                          [class]="'bar-' + item.run.result"
+                          [style.width.%]="item.percent"
+                        ></span>
+                      </span>
+                      <span>{{ duration(item.run.seconds) }}</span>
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          } @else if (!ci.active.length) {
+            <p class="small-muted">No runs in the last {{ ci.windowDays }} days.</p>
+          }
+        }
+
+        @if (deploy) {
+          <div class="pl-deploy">
+            <h3 class="pl-subhead">Deploy</h3>
+            @if (deploy.commit) {
+              <p class="pl-line">
+                <strong>Live</strong>
+                <code>{{ deploy.commit }}</code>
+                <span>{{ deploy.releasedAt | date: 'd MMM, HH:mm' }}</span>
+              </p>
+            } @else {
+              <p>Nothing released yet.</p>
+            }
+            @if (deploy.state !== 'live' && deploy.state !== 'deploying') {
+              @if (stateText(deploy.state); as text) {
+                <p class="pl-line">
+                  <span class="chip warn">{{ text }}</span>
+                  @if (deploy.candidate) {
+                    <code>{{ deploy.candidate }}</code>
+                  }
+                </p>
+              }
+            }
+            @let sentence = summary(deploy);
+            @if (sentence || deploy.checkedAt) {
+              <p class="small-muted">
+                {{ sentence }}
+                @if (deploy.checkedAt) {
+                  {{ sentence ? '·' : '' }} checked {{ deploy.checkedAt | date: 'HH:mm' }}
+                }
+              </p>
+            }
+          </div>
+        }
+      </article>
+    } @empty {
+      <p class="panel empty">No pipelines are published.</p>
+    }
+  </div>
+}

@@ -10,7 +10,7 @@ from .transport import Outcome, Transport
 LOG = logging.getLogger(__name__)
 # Sections a receiver older than this agent does not know (a rolled-back receiver, or agents
 # updated first). It rejects the whole sample for them, so the rest is sent once more.
-NEWER_SECTIONS = ("dockerApplications", "releases")
+NEWER_SECTIONS = ("dockerApplications", "releases", "pipelines")
 
 
 def tick(config: Config, transport: Transport) -> int:

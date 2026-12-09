@@ -329,6 +329,38 @@ successful releases. Its signals are `release.rollback_failed`, `release.rolled_
 `release.not_checked` when the deployer last looked 15 minutes ago or more.
 Application snapshots use the three-minute freshness window, releases 90 seconds.
 
+### Pipelines
+
+`GET /api/v1/pipelines.json` and the hub event `PipelinesUpdated` carry the CI and
+deploy of each approved pipeline, apart from the overview: a running pipeline has to
+reach the browser within seconds, and the overview is rebuilt less often. The catalog
+is its own section, keyed by public alias (at most 16, at most 8 per node; an alias
+may not equal any private name):
+
+```sh
+export Dashboard__PublicPipelines__shop__Node=demo-edge
+export Dashboard__PublicPipelines__shop__Source=p-shop       # the agent's alias of the CI snapshot
+export Dashboard__PublicPipelines__shop__Release=r-shop      # optional: the deployer's reading
+export Dashboard__PublicPipelines__shop__Detail=releases     # or all
+```
+
+`Detail=all` (a public repository) publishes everything the snapshot holds: failed
+runs, workflow names, commits and the jobs of a running pipeline. `Detail=releases`
+(a private repository) publishes only successful runs, counts and durations, the
+count and state of running or queued runs, and what went live; failed runs, workflow
+and job names, candidates and failed deploys are `null`. The model is per push: one
+entry per commit, however many workflows it started, with the worst result and the
+longest time. The number of deploys is `null` when the deployer keeps no record
+(unknown, not none).
+
+A projection runs every two seconds and the hub pushes it only when it changes. The
+REST answer is stamped with the time it is given (`generatedAt`), so a browser that
+counts the age of a running pipeline needs no clock that agrees with GitHub's. `publishedAt`
+is when the content was made, the same on a push and on the answers after it: a client orders
+by it, so an answer made from the state before a push never replaces the push.
+Samples older than 90 seconds, or that break a limit (16 KiB, the field sets), give
+`unavailable`. The route answers `503` until the first projection is ready.
+
 ## Health signals
 
 Overview nodes, machine details and individual service readings expose a typed
