@@ -69,9 +69,10 @@ and the API were recreated within 12 seconds (11:17:09 to 11:17:21 UTC); the oth
 containers were not touched. The role then reads the health check from the running MongoDB
 container and fails if it differs from `bulgaria_mongo_healthcheck`.
 
-**Releases so far.** `ca9082c` (2026-12-07, the first) and `640bcb8` (2026-12-09: its
+**Releases so far.** `ca9082c` (2026-12-07, the first), `640bcb8` (2026-12-09: its
 PR #109, the production portal's new screens; web and API code only, the project's edge
-files unchanged, so the hashes stayed). Before the second, a copy
+files unchanged, so the hashes stayed) and `04e4893` (2026-12-11, described after the
+second). Before the second, a copy
 (`archive-bulgaria-20261209T073748Z`, on node3); the run took 18 minutes, nearly all of it the
 three image builds on node4's four cores, and the web, API and Media API containers were
 recreated within 12 seconds (07:56:41 to 07:56:53 UTC). The project's check passed, and over
@@ -79,6 +80,24 @@ WireGuard the home page, the archive search and the web app's pages answered 200
 private paths 404 and the administration 401. The archive does not deploy itself: a merge
 into its `main` changes nothing on node4 until the pin moves and `bulgaria.yml` runs
 ([deploy after merge](deploy-after-merge.md)).
+
+The third, `04e4893`, is the head of the project's PR #110 (branch
+`codex/atlas-of-decades-home`), pinned before the merge at the project author's request,
+once all six check runs of that commit (read from GitHub) had succeeded (12:44 UTC). It
+adds the Atlas of Decades landing page at `/`, moves the Bulgarian home
+page to `/bulgaria`, and records an author's consent for the archive's YouTube channel in
+an optional field of MongoDB; no migration, no new dependency, and the three files that
+the role hashes were identical to the pins. A copy first
+(`archive-bulgaria-20261211T124440Z`, on node3). The run took 1 minute 23 seconds: the API
+and web images were rebuilt on a warm cache, the Media API's image was unchanged. The
+API, Media API and web containers were recreated within 18 seconds (12:45:50 to 12:46:08
+UTC; the Media API's only because its image tag carries the release). MongoDB, OpenSearch,
+SFTP and the edge Caddy were not touched. The project's check passed, with the same one
+active alert as before (`storage_probe_stale`, above). By name over WireGuard the new
+flags under `/assets/flags/` answered 200 with their sizes, the API's and the Media API's
+health 200, and the private path 404; Pulse showed seven of seven running, none unhealthy.
+A pin that is a pull-request head must move to a commit of `main` after the merge: a fresh
+checkout fetches branches and tags, and a merged branch can be deleted.
 
 Two things that run showed, neither caused by the new release:
 
