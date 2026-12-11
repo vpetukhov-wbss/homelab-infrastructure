@@ -42,7 +42,7 @@ Vaultwarden running: 2.8 GB of 7.3 available.
 | Service | RAM |
 |---|---|
 | MongoDB (WiredTiger cache capped at 1 GB, container at 1.5 GB; ~140 MB idle on 2026-12-07) | ~1.5 GB |
-| TheBulgariaWeLost (seven containers, ~1.5 GB idle on 2026-12-07, two thirds of it OpenSearch; ceilings add up to 5 GB) | ~1.5 GB |
+| TheBulgariaWeLost (seven containers, ~1.5 GB idle on 2026-12-07 and 964 MiB on 2026-12-11, two thirds of it OpenSearch; ceilings add up to 5 GB) | ~1.5 GB |
 | LocalStack (capped at 1.5 GB; 96 MB idle on 2026-12-06) | ~1 GB |
 | HomeLab Pulse receiver and dashboard (budget, capped at 384 + 64 MB; idle on 2026-12-07 with four agents: receiver ~93 MB, nginx ~3 MB) | ~0.7 GB |
 | Vaultwarden | ~0.1 GB |

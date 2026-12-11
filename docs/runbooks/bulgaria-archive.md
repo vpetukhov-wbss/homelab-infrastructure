@@ -61,6 +61,14 @@ commit that changes the project's Caddyfile or Compose files until the role's ow
 are compared with them and the hashes updated. To go back, set the previous commit and run
 it again; if the newer release changed the database, restore the copy.
 
+**A change to the homelab's own files** (the Compose override, the settings) needs no new
+release: take the same copy and run `bulgaria.yml` again. Compose recreates only what
+changed. The first such run (2026-12-11, MongoDB's health check, below) took 3 minutes
+because it also rebuilt the API image, whose build cache was no longer complete. MongoDB
+and the API were recreated within 12 seconds (11:17:09 to 11:17:21 UTC); the other five
+containers were not touched. The role then reads the health check from the running MongoDB
+container and fails if it differs from `bulgaria_mongo_healthcheck`.
+
 **Releases so far.** `ca9082c` (2026-12-07, the first) and `640bcb8` (2026-12-09: its
 PR #109, the production portal's new screens; web and API code only, the project's edge
 files unchanged, so the hashes stayed). Before the second, a copy
@@ -175,6 +183,20 @@ Measured idle on 2026-12-07: about 1.5 GB of RAM for the seven containers, two t
 OpenSearch. Their ceilings add up to 5 GB (MongoDB 1.5 GB with a 0.5 GB cache, OpenSearch
 1.5 GB, Media API 1 GB, API 768 MB, the rest 128 MB each), so that a runaway part cannot
 take the whole machine. Images take about 3 GB of disk.
+
+Measured again on 2026-12-11, when Pulse's tile for `archive` read 964 MiB: OpenSearch 632
+MiB, MongoDB 149, API 90, Media API 68, the other three about 28 together. The daily average
+was 1169 MiB on 12-09 (the day the release was built), then 900 and 965.
+
+CPU, from the cgroup counters over 30 s that day: 0.45 of a core for the seven containers,
+0.29 of it MongoDB. The project's health check for MongoDB runs every 3 s and each run
+starts `mongosh`, about 0.9 CPU-seconds. Pulse's tile for `archive` read 1.06 cores that
+day because its figure is a one-second sample, which can land on such a run.
+
+The Compose override now runs that check every 15 s, with six tries (the same 90 s before
+MongoDB counts as unhealthy) and the project's 3 s pace while the container starts (it was
+healthy 3.7 s after its start). After, over 30 s: 0.26 of a core for the seven (MongoDB
+0.09, API 0.07, OpenSearch 0.03, SFTP 0.03, Media API 0.02, web 0.02), and the tile 0.06.
 
 ## Watching it
 

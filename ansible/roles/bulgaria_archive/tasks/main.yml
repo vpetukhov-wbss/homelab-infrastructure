@@ -215,6 +215,36 @@
     quiet: true
   when: not ansible_check_mode
 
+# What the container has, not what the Compose file says: until Compose recreates it, the
+# two differ.
+- name: Read MongoDB's health check as Docker holds it
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      c="$(docker ps -q --filter label=com.docker.compose.project={{ bulgaria_project }} \
+        --filter label=com.docker.compose.service=mongo)"
+      {% raw %}
+      docker inspect "$c" --format '{{.Config.Healthcheck.Interval}} {{.Config.Healthcheck.Retries}} {{.Config.Healthcheck.StartInterval}}'
+      {% endraw %}
+    executable: /bin/bash
+  register: bulgaria_mongo_hc
+  changed_when: false
+  become: true
+  when: not ansible_check_mode
+
+- name: Assert that MongoDB is checked as seldom as asked
+  vars:
+    hc: "{{ bulgaria_mongo_healthcheck }}"
+  ansible.builtin.assert:
+    that:
+      - bulgaria_mongo_hc.stdout == [hc.interval, hc.retries, hc.start_interval] | join(' ')
+    fail_msg: >-
+      MongoDB's container has "{{ bulgaria_mongo_hc.stdout }}" (interval, retries, start
+      interval), not what bulgaria_mongo_healthcheck asks for. Docker prints times like
+      15s and 1m0s: write them that way.
+    quiet: true
+  when: not ansible_check_mode
+
 - name: Ask its Caddy for the site, the API's health and a private path
   ansible.builtin.shell:
     cmd: |
