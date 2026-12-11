@@ -703,6 +703,14 @@ booted without a watchdog. The role now asks which driver owns `watchdog0`.
   "пак там" were written literally into an e-mail field and the hosting location, and the
   company's administration refused to start ("Email:From is required and must be an email
   address").
+- **Pulse's CPU figure for a container is a one-second sample, so a health check that starts
+  a process reads as a whole core.** The Docker producer asks Docker for each container's
+  stats once a minute, and Docker answers with the change over about the last second. The
+  archive's MongoDB check started `mongosh` every 3 s (about 0.9 CPU-seconds a run), so a
+  sample that met one read 1.06 cores for the whole archive while the cgroup's `cpu.stat`
+  over 30 s said 0.45 (MongoDB alone 0.29). Measure `cpu.stat` over half a minute before
+  acting on the tile. The role has run that check every 15 s since 2026-12-11; the archive
+  then measured 0.26 cores (MongoDB 0.09) and the tile 0.06.
 
 ### Toolchain mechanics
 

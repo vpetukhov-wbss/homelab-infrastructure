@@ -7,6 +7,12 @@ services:
     # The project's own command, plus the cache cap.
     command: ["mongod", "--replSet", "rs0", "--bind_ip_all", "--wiredTigerCacheSizeGB", "{{ bulgaria_mongo_cache_gb }}"]
     mem_limit: {{ bulgaria_memory_limits.mongo }}
+    # The project's own check (it also forms the replica set on the first start), run less
+    # often: it starts mongosh each time. Only these keys; its command and timeout stay.
+    healthcheck:
+      interval: {{ bulgaria_mongo_healthcheck.interval }}
+      retries: {{ bulgaria_mongo_healthcheck.retries }}
+      start_interval: {{ bulgaria_mongo_healthcheck.start_interval }}
   opensearch:
     mem_limit: {{ bulgaria_memory_limits.opensearch }}
   api:

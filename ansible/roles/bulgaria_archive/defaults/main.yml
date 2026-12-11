@@ -31,6 +31,16 @@ bulgaria_memory_limits:
   web: 128m
   sftp: 128m
   edge: 128m
+# The project checks MongoDB every 3 s, and each check starts mongosh: about 0.9
+# CPU-seconds a run, a third of a core of node4 for nothing (measured 2026-12-11). The
+# homelab checks every 15 s and still calls it unhealthy after the same 90 s (the project's
+# 30 tries of 3 s); while it starts, the project's 3 s pace stays, so that the API and the
+# Media API do not wait longer for it. Write the times the way Docker prints them (15s, not
+# 15000ms): the run compares them with what the container has.
+bulgaria_mongo_healthcheck:
+  interval: 15s
+  retries: 6
+  start_interval: 3s
 # This role's Caddyfile and Compose override follow the project's at this release. A new
 # release that changes one of these files fails the run until they are compared and these
 # updated.
