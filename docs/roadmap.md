@@ -584,6 +584,7 @@ The audit added more, with recommendations, in
 | Off-site backups | where they go (a cloud bucket or a second location) and who holds the key. On 2026-12-06 the owner answered: onto a USB stick in every machine. Those stay in the house, so this stays open | M8 |
 | ~~Who sees the Pulse dashboard~~ | decided 2026-12-06: public behind Caddy with TLS (its anonymous read endpoints are written for it), so after M6 | — |
 | TheBulgariaWeLost in public | today private over WireGuard, in staging mode. Going public needs a public name, the project's own launch gates and the owner's word; node4's RAM budget would be revisited with it | nothing today |
+| The public edge on a machine that stops | node1 is the only public edge and its journal has ended without a shutdown ten times since 2026-11-05; on 2026-12-11 it stayed off for 85 minutes and every public and private name was down. Cheapest first: another socket, a new power supply, memtest86+ ([plan R2.6](audit-remediation-plan.md)). If it keeps stopping: a second machine ready to take the edge (its own certificate copy by the edge role; the router forward is the owner's step), or a replacement for node1 | every stop takes all names with it |
 
 ## Not doing
 
