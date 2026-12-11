@@ -817,6 +817,61 @@ alert the owner saw dates from before the init. Its "recovered" came at 10:05 on
 
 ---
 
+### 2026-12-11: node1 stopped and stayed off for 85 minutes
+
+At 08:10:28 UTC node1's journal stops on a routine ufw line. Pulse's last report from it was
+at 08:10:39, the Sentinels on node2 and node3 marked its Sentinel down at 08:11:11, and the
+`wg1` check opened its problem on node2, node3 and node4 at 08:14. It did not reboot this
+time. node2 and node3 (wired) and node4 (Wi-Fi) got no ARP answer from it, and
+`arp-scan --localnet` from node3 listed four devices (the router, node2, node4 and a second
+address of the router's make) and not node1. Someone at home pressed its power button at
+09:35 UTC; SSH answered a minute later.
+
+The stopped boot ended with no shutdown record, no panic and an empty `pstore`; the
+watchdog's `bootstatus` is 0 and node3's netconsole log has no line from node1 for it. The
+disk is not the cause (SMART PASSED, 0 reallocated, 0 pending sectors). A hang that prints
+nothing and a power loss at its plug both still fit. The watchdog is active and would have
+reset a hang, and a plain power cut would have restarted the machine by itself if its BIOS
+starts after AC loss (not known: the owner's checklist asks them to write that setting
+down), so a machine that stays off fits a power supply or board that dropped out better than
+a hang. That is a reading, not a finding.
+
+The pattern got worse. Its journal also ended without a shutdown record on 12-08 at 20:07,
+12-09 at 21:56 and 12-09 at 22:39, each followed by a boot about two minutes later (all on
+kernel 5.15.0-208, so no update explains it), and on 12-05 at 18:54, whose cause is not
+known. That is ten silent stops since 2026-11-05, four of them since the entry above. Most
+ended in a reboot after two to four minutes; two stayed off until someone powered the
+machine on: 11-15 (four days) and this one.
+
+**Cost.** For 85 minutes (08:10 to 09:35 UTC) every public name (the company's site, its
+portal, Pulse's public name) and every private name (`git.`, `vault.`, `rabbitmq.`,
+`bulgaria.`, `admin.`) did not answer, because node1 carries both listeners, and Vault,
+RabbitMQ and SFTP were down with it. Nothing else was lost: PostgreSQL's primary (node2) and
+standby (node3, streaming, 0 bytes behind), Redis, Gitea, the archive and Pulse kept
+answering over WireGuard, and Sentinel kept quorum with two of three, so no failover was
+needed. The last node1 copy on node3 was from 00:04 that day.
+
+**What came back by itself,** checked with the steps of
+[the restart runbook](runbooks/node-restart.md): all five containers within a minute; the
+overlay guard (6 rules) and the unreachable routes; ufw and Fail2Ban; `wg1` handshakes with
+every peer within 34 s; no failed unit; RabbitMQ fully booted; the backup timer; lsyncd;
+`scripts/probe-as-device.sh` 21 of 21; the public names through node1's LAN address with a
+valid Let's Encrypt certificate (Pulse 200, the apex 200, `www` 308, `portal` 404 with its
+page); Pulse 4 of 4 available; the Sentinels cleared their down mark at 09:37. The `wg1`
+problems on the other three nodes cleared on their next run (09:40). **What did not:** Vault,
+sealed as after every restart. It holds no secrets, and its "sealed" alert is expected.
+
+**What it showed.**
+
+- The check that reports a dead node by the others worked: four minutes after the stop.
+- A node that stays off needs a person at the machine. There is no remote power control,
+  and Wake-on-LAN did not work in November.
+- node1 is the only public edge, so a stop that does not end by itself is an outage of
+  every public name, not a blip. Whether the edge should stay on this machine is open
+  ([roadmap, decisions](roadmap.md#decisions-pending-owner)).
+
+---
+
 ## 9. Current state
 
 ### Deployed and verified (against the running systems; last on 2026-11-29)
@@ -974,7 +1029,7 @@ alert the owner saw dates from before the init. Its "recovered" came at 10:05 on
 | **The company's site** | Live behind the edge since 2026-12-07, public through the router's forward the same day, the administration on the overlay only ([runbook](runbooks/company-site.md)). Left: the kit's check from outside the home; the kit's own "Before launch" gates; its secrets (`settings.env`) into ansible-vault or the recovery bundle; an alert on its backup's age; the owner's confirmation of the legal form and full address. The owner made the first administration account on 2026-12-07. |
 | **TheBulgariaWeLost** | Live and private since 2026-12-07 ([runbook](runbooks/bulgaria-archive.md)). Left: the first administrator (the owner's step); a restore onto the live stack has not been run; whether it goes public is the owner's decision. |
 | **Remote access over WireGuard** | Works for the Windows laptop and the iPhone (2026-12-05, tested from outside the house); the Mac's file is made, not imported ([runbook](runbooks/remote-access.md)). Port 2345 stays open until the owner decides to close it. |
-| **node1 stops on its own** | Five stops without a shutdown since 2026-11-05, the last on 11-30. netconsole records the next one (2026-12-04); memtest86+ and the power supply are the owner's (plan R2.6). |
+| **node1 stops on its own** | Ten stops without a shutdown record since 2026-11-05, four of them since 12-05 (12-08, 12-09 twice, 12-11). Most ended in a reboot after two to four minutes; two stayed off until someone powered the machine on, the last for 85 minutes on 2026-12-11 ([incident](#2026-12-11-node1-stopped-and-stayed-off-for-85-minutes)). The disk is fine. The socket it is plugged into, the power supply and memtest86+ are the owner's (plan R2.6); whether the edge stays on this machine is open. |
 | **Backup key offline (`age`), off-site copy** | Design decision on where the key and the off-site copy live. |
 | **Gitea has no user** | Registration is off and no admin was ever created, so nobody can sign in (found 2026-11-24). The owner creates the first one in their own terminal. |
 | **Alerts** | Deployed on 2026-12-04 ([runbook](runbooks/alerts.md)). The owner's iPhone is subscribed (test message received 2026-12-05). Left: an outside heartbeat (decision) for a whole-house outage. |

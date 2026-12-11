@@ -1,8 +1,30 @@
 # Runbook — a node restarted on its own
 
 **When:** a node's uptime is lower than expected, or it was away for a while. node1 did
-this on 2026-11-26 and Vault stayed sealed for two days before anyone noticed. Nothing
-alerts yet.
+this on 2026-11-26 and Vault stayed sealed for two days before anyone noticed. Since
+2026-12-04 `homelab-check` sends a message for a new boot, and the other nodes send one
+when a node stops answering on `wg1` ([alerts](alerts.md)); a node that is sealed or away
+is therefore no longer silent.
+
+## 0. It does not come back
+
+A node that answers nothing is off, hung or cut off from the LAN. From node4:
+
+~~~bash
+ping -c 2 192.168.0.101 ; ip neigh show 192.168.0.101   # FAILED or INCOMPLETE: no ARP answer
+curl -s http://10.44.0.4:8088/api/v1/overview.json      # Pulse: the node is "stale"
+~~~
+
+Then from a **wired** node, where no firewall can hide a machine from ARP:
+`sudo arp-scan --localnet --interface=<the wired interface>`. If the machine is missing from
+the list and the other nodes are fine, it needs a person: there is no remote power control
+and Wake-on-LAN did not work in November. Ask the owner to look at its lights and screen
+first (and to photograph anything printed there), then to press the power button. Nothing
+on the node is touched meanwhile. When it answers, go on with step 1.
+
+How long it ran and how each earlier boot ended is in `journalctl --list-boots` (the end
+time of each boot); a boot whose last lines are routine ones, with no `systemd-shutdown`,
+ended by a reset or a power cut ([PROJECT-CONTEXT](../PROJECT-CONTEXT.md) §8 lists them).
 
 ## 1. What happened
 

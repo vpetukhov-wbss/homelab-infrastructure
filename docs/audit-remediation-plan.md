@@ -211,7 +211,10 @@ nowhere. This stage is a stopgap. Pulse replaces it when it can send the same al
 - [ ] R2.6 Owner: memtest86+ on node1 and node2 (each is offline for hours), a look at
   the power supplies, a BIOS update if Lenovo has one. Say whether node1 was reset by
   hand on 2026-11-05, 2026-11-14 or 2026-11-30: its journal stops the same way on all
-  three days.
+  three days. **2026-12-11:** the stops became more frequent (ten since 2026-11-05, four
+  since 12-05), and the last one did not end in a reboot: node1 stayed off for 85 minutes
+  until someone pressed its power button (`PROJECT-CONTEXT.md` §8). Cheapest first: another
+  socket and a look at the power cable, then the power supply, then memtest86+.
 
 **Done when** each alert was provoked once and arrived on the owner's phone, and a test
 kernel message written on node1 shows up on node3. **State on 2026-12-05:** the kernel
