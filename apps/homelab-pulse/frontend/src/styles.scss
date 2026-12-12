@@ -157,14 +157,130 @@ app-root {
   color: var(--mint);
   background: var(--mint-bg);
 }
-.network {
+.header-status {
   justify-self: end;
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
-.page {
+/* The page and, beside it on a wide screen or below it otherwise, the visitors panel. */
+.page-frame {
   width: min(1440px, 100%);
   flex: 1;
-  margin: auto;
+  margin: 0 auto;
   padding: 36px clamp(24px, 3.89vw, 56px) 40px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 24px;
+}
+.page {
+  min-width: 0;
+}
+@media (min-width: 1360px) {
+  .page-frame {
+    width: min(1720px, 100%);
+    grid-template-columns: minmax(0, 1fr) 264px;
+    align-items: start;
+  }
+  .visitors-aside {
+    position: sticky;
+    top: 24px;
+  }
+}
+.visitors-panel {
+  display: block;
+}
+.visitors-panel .panel-heading {
+  margin-bottom: 14px;
+}
+.visitor-totals {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.visitor-totals > div {
+  background: var(--elevate);
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+.visitor-totals dt {
+  color: var(--mute);
+  font-size: 11px;
+}
+.visitor-totals dd {
+  margin-top: 2px;
+  font-size: 22px;
+  font-weight: 650;
+  color: var(--text);
+}
+.visitor-list {
+  list-style: none;
+  padding: 0;
+  display: grid;
+}
+.visitor-list li {
+  padding: 8px 0;
+  border-top: 1px solid var(--quiet);
+}
+.visitor-list li:first-child {
+  border-top: 0;
+}
+.visitor-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.visitor-address {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--text);
+}
+.visitor-age {
+  color: var(--mute);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.visitor-client {
+  margin-top: 2px;
+  color: var(--sub);
+  font-size: 12px;
+}
+.visitor-client .chip {
+  padding: 2px 6px;
+  font-size: 10px;
+}
+.visitor-visits {
+  margin-left: auto;
+  color: var(--mute);
+  font-family: var(--mono);
+  font-size: 11px;
+}
+.visitor-empty,
+.visitor-note {
+  color: var(--mute);
+  font-size: 12px;
+}
+.visitor-note {
+  margin-top: 12px;
+  font-size: 11px;
+}
+/* On a narrower header the words stay for screen readers only. */
+@media (max-width: 1280px) {
+  .chip-wide {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
 }
 .site-footer > div {
   width: min(1440px, 100%);
@@ -1343,8 +1459,12 @@ app-root {
     min-height: 52px;
     padding: 5px 2px;
   }
-  .page {
+  .page-frame {
     padding: 18px 18px 32px;
+    gap: 16px;
+  }
+  .header-status {
+    gap: 6px;
   }
   .site-footer {
     margin-bottom: 69px;

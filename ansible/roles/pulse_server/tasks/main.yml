@@ -207,6 +207,23 @@
                               or 'content_security_policy' not in pulse_origin))
   when: not ansible_check_mode
 
+# A visitor who comes through the edge sees only the network part of each address. This request
+# comes from node4's overlay address, which nginx trusts, so nginx forwards the public address
+# named here, as it does Caddy's, and the receiver answers as it would answer that visitor.
+- name: Check that the public sees visitors' addresses masked
+  ansible.builtin.uri:
+    url: "http://{{ wg_overlay_ip }}:{{ pulse_web_port }}/api/v1/visitors.json"
+    headers:
+      X-Forwarded-For: 192.0.2.1
+    return_content: true
+  register: pulse_visitors
+  failed_when: >-
+    pulse_visitors.status != 200
+    or not pulse_visitors.json.masked
+    or (pulse_visitors.json.recent | map(attribute='address')
+        | reject('match', '^([0-9]+[.][0-9]+[.]x[.]x|[0-9a-f]+:[0-9a-f]+:x:x::)$') | list | length) > 0
+  when: not ansible_check_mode
+
 # The agents queue their samples while the receiver starts; within a minute every node
 # should be reporting.
 - name: Wait until every node reports

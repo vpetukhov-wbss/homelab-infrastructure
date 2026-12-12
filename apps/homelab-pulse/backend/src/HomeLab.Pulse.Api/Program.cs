@@ -10,6 +10,7 @@ using HomeLab.Pulse.Api.Hosting;
 using HomeLab.Pulse.Api.Telemetry.Ingest;
 using HomeLab.Pulse.Api.Telemetry.Persistence;
 using HomeLab.Pulse.Api.Telemetry.Retention;
+using HomeLab.Pulse.Api.Visitors;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.EntityFrameworkCore;
 
@@ -78,6 +79,7 @@ builder.Services.AddHostedService<PipelinesWorker>();
 builder.Services.AddSingleton<HistoryPublication>();
 builder.Services.AddScoped<HistoryProjection>();
 builder.Services.AddHostedService<HistoryWorker>();
+builder.Services.AddVisitors(builder.Configuration);
 builder.Services.AddHealthChecks().AddCheck<TelemetryReadiness>("telemetry-storage", tags: ["ready"]);
 
 var app = builder.Build();
@@ -106,6 +108,7 @@ app.MapDashboardMachine();
 app.MapDashboardServices();
 app.MapDashboardPipelines();
 app.MapDashboardHistory();
+app.MapVisitors();
 app.MapHub<PulseHub>("/hubs/pulse").AllowAnonymous();
 
 await app.RunAsync();
