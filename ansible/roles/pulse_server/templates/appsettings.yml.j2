@@ -4,6 +4,8 @@ Telemetry:
   DatabasePath: /data/pulse.db
   Retention:
     Days: {{ pulse_server_retention_days }}
+Visitors:
+  HomeName: {{ pulse_server_home_name }}
 Dashboard:
   PublicNodes:
 {% for host, node in pulse_nodes | dictsort %}

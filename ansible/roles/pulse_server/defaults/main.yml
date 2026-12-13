@@ -10,6 +10,9 @@ pulse_server_app_uid: 1654
 # Raw samples are kept this many days (the receiver allows 7-30). A sample is 2-3.5 KB every 15 s,
 # so about 12-20 MB per node a day (measured 2026-12-09), and the database file is about 1.5 times that.
 pulse_server_retention_days: 7
+# The visitor counter does not count the home's own address, the one the machines' traffic leaves
+# from: the receiver resolves this name (homelab-ddns keeps its A record on that address) every 5 minutes.
+pulse_server_home_name: "pulse.{{ homelab_names }}"
 # Measured idle: the receiver about 90 MB, nginx under 10 MB.
 pulse_server_receiver_memory: 384m
 pulse_server_web_memory: 64m

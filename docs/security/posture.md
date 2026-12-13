@@ -88,6 +88,36 @@ nginx in front:
   connections;
 - sends a strict CSP (`script-src 'self'`, no inline script) and a Permissions-Policy.
 
+**Visitor counter** (built 2026-12-12; planned until its rollout is checked,
+[runbook](../runbooks/pulse.md#visitors)). It adds the first public endpoint that writes:
+`POST /api/v1/visits` records the visitor's IP address in the receiver's SQLite file.
+- **Which address is recorded.** The address comes from `X-Forwarded-For`, and it is
+  trusted along this chain only:
+  - Caddy on node1 replaces whatever a visitor sends in that header with the address it
+    saw;
+  - nginx believes the header only from private ranges;
+  - the receiver believes it only from the same ranges.
+
+  A visitor cannot pass for the owner's network. One who sends a private address in the
+  header is still recorded, and sees, under their real address. Anything that reaches 8088
+  or 5080 from a private range can name any address, though. That includes the owner's
+  devices and the containers on node4, among them the company site's and LocalStack's
+  Lambdas. Such a client can record any address as a visitor, or hide one for 7 days.
+- **What the public sees.** Only the network part of each address (`a.b.x.x`; IPv6 the
+  first 32 bits), how long ago, a browser label, and a page-load count. Full addresses go
+  only to a request from the owner's networks: the overlay, the LAN, and also anything on
+  node4 that can reach 8088 or 5080 from a Docker bridge. The `pulse_server` role asserts
+  that a public address gets masked addresses.
+- **What a forged report can do.** The body carries one flag, `owner`. It hides the
+  sender's own address and nothing else.
+- **How much is stored.** One row per address, kept 30 days after the last visit. The
+  `User-Agent` is reduced to a short label, and the receiver logs nothing about visitors.
+  nginx accepts at most 5 reports a second from all visitors together (burst 20), so many
+  addresses at once cannot hold the database long enough to stall the agents' ingest.
+- **What the proxies log.** Their access logs (nginx on node4, Caddy on node1) keep every
+  request's full address and `User-Agent`, as they did before the counter. Docker's
+  json-file logs limit them by size only (3 × 10 MB per container).
+
 Both containers run with a read-only root, no capabilities, `no-new-privileges`, memory and
 pids limits, as unprivileged users. The nginx base image is pinned by digest.
 
@@ -480,6 +510,7 @@ already holds every ansible-vault secret, so this adds no new holder.
 | **node4's account is root on every node** | The vault password file opens the sudo passwords; the account takes logins from the Internet | M4 removes the Internet path; plan R8.9 |
 | **`docker` group = root** | The admin SSH key alone is root on node1–3; node4's account is in neither `docker` nor `lxd` | Move compose tasks to `become`, drop the group |
 | **Pulse's pipelines producer reaches the Internet** | Live since 2026-12-09 with the Pipelines screen: `pulse-pipelines.service` on node4 asks GitHub's API every 15 s with the deployer's read-only Actions token. Any public address is reachable at the IP level; a flaw in parsing GitHub's answers is in a unit with that token | Accepted. Compensating: its own account, the token only as a credential, every private address cut off by the unit's network sandbox (checked from inside the live unit's account and settings on 2026-12-09), no capabilities, a read-only system, strict re-validation in the agent ([above](#homelab-pulse-agents)) |
+| **Pulse keeps visitors' IP addresses** | Since the visitor counter (2026-12-12, planned until its rollout is checked), the receiver stores each public visitor's address, with times and a browser label, for 30 days after the last visit. IP addresses are personal data. The public sees only the network part; the owner's networks see them in full | Accepted by the owner's decision (2026-12-12: masked publicly, full over WireGuard). Compensating: 30-day retention, no `User-Agent` and no log in the receiver, the page says what is kept, and the database is not copied anywhere ([above](#exposure-map)). Open: the proxies' access logs keep full addresses, limited by size and not by age; anything on node4 that reaches 8088 or 5080 sees full addresses and can name any address |
 | **Pulse's Docker producer holds the `docker` group** | `pulse-docker.service` on every node runs with the `docker` group while it inspects containers, which is root on that host. A flaw in the producer could be used as root | Accepted (2026-12-07). Compensating: no network, no capabilities, a read-only system and an allowlist of container names ([above](#homelab-pulse-agents)) |
 | **node4 SSH is Internet-forwarded** | Besides node1's Caddy (public by design since 2026-12-07), the one public attack surface; key-only auth and Fail2Ban stand in front of it, and the firewall has to let 2345 in from anywhere | M4: remove the forward and the exception (`inventory/group_vars/controller/firewall.yml`), use WireGuard for remote access |
 | **CI job containers reach overlay services** | A job can open connections to PostgreSQL, Redis and RabbitMQ; only passwords stop it | Rules in `DOCKER-USER` before the first pipeline (plan R4.8) |

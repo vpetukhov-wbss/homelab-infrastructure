@@ -65,6 +65,75 @@ namespace HomeLab.Pulse.Api.Telemetry.Persistence.Migrations
 
                     b.ToTable("TelemetrySamples", (string)null);
                 });
+
+            modelBuilder.Entity("HomeLab.Pulse.Api.Visitors.OwnerAddress", b =>
+                {
+                    b.Property<string>("Address")
+                        .HasMaxLength(45)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("UntilUtcTicks")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Address");
+
+                    b.ToTable("OwnerAddresses", (string)null);
+                });
+
+            modelBuilder.Entity("HomeLab.Pulse.Api.Visitors.Visitor", b =>
+                {
+                    b.Property<string>("Address")
+                        .HasMaxLength(45)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Client")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("FirstSeenUtcTicks")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("IsBot")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("LastSeenUtcTicks")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Visits")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Address");
+
+                    b.HasIndex("LastSeenUtcTicks");
+
+                    b.ToTable("Visitors", (string)null);
+                });
+
+            modelBuilder.Entity("HomeLab.Pulse.Api.Visitors.VisitorTotals", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("Counted")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("StartedUtcTicks")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("VisitorTotals", (string)null);
+
+                    b.HasData(
+                        new
+                        {
+                            Id = 1,
+                            Counted = 0L,
+                            StartedUtcTicks = 0L
+                        });
+                });
 #pragma warning restore 612, 618
         }
     }

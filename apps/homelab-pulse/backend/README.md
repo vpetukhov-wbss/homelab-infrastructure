@@ -443,3 +443,28 @@ Machine details include the same bounded 1-hour history for that approved alias.
 The larger fleet windows stay on the dedicated history routes to keep each
 machine document small. The public history never includes agent IDs, boot IDs,
 sample IDs, raw counters or source selectors.
+
+## Visitors
+
+`POST /api/v1/visits` takes `{"owner": false}` (JSON) for each page load and answers
+204. `GET /api/v1/visitors.json` returns `schemaVersion`, UTC `generatedAt`, `total`
+(distinct addresses seen with a browser, without bots and the owner), `lastDay`,
+`countingSince`, `masked` and `recent`: the latest 20 visitors, newest first, without
+the address asking. Each entry has `address`, `lastSeen`, `client` (a short label such
+as `Chrome · Windows`; the `User-Agent` is not stored), `bot` and `visits`. Both are
+anonymous, with `Cache-Control: no-store`. A locked database answers 503.
+
+The visitor's address is the last `X-Forwarded-For` entry when the TCP peer is on one
+of the ranges the dashboard's nginx trusts (10/8, 172.16/12, 192.168/16, loopback), and
+the peer otherwise. A visitor on a private range is never recorded. Neither is any
+address of `Visitors:HomeName`. That name is resolved every 5 minutes, or every 30 s
+until it first resolves, and rows already recorded for its addresses are removed.
+These requests are the owner's or the machines'. `owner: true` deletes the address's
+row, takes it out of the total and ignores the address for 7 days. Addresses are masked
+(`a.b.x.x`, IPv6 the first 32 bits) unless the request comes from a private range. Rows
+expire 30 days after the last visit; the total is kept apart from them and does not go
+down when they expire.
+
+```sh
+export Visitors__HomeName=pulse.homelab.example.com   # optional
+```

@@ -206,6 +206,61 @@ sample without it, so a wrong order costs only the new readings):
 and run the steps above. At most 8 per node and 16 in the receiver. The app must be one of the
 deployer's.
 
+## Visitors
+
+**State:** built and tested 2026-12-12; planned until its rollout is checked live.
+
+The header shows the number of unique visitors and how many came in the last 24 hours. A
+"Recent visitors" panel lists the latest 20. On a screen at least 1360 px wide the panel is
+to the right of the page; on a narrower screen it is below the page. A visitor is a public
+IP address that opened the dashboard in a browser. The page reports one page load to
+`POST /api/v1/visits` and reads `GET /api/v1/visitors.json`, then reads it again once a
+minute. Both endpoints are in the receiver. They are public, and nginx limits them like the
+rest of `/api/`. On top of that, the report has a limit for all visitors together: 5 a
+second, with a burst of 20. Above it the answer is 429, and the visit is not counted.
+
+What is counted, and what is not:
+- **The owner's networks and the machines are never recorded:** the LAN, the overlay,
+  Docker's bridges, loopback, link-local, carrier-grade NAT, IPv6 unique-local, and the home's
+  public address. The receiver resolves `pulse_server_home_name`, the public name that
+  `homelab-ddns` keeps on that address, every 5 minutes. Inside the home, a visit through
+  the public name arrives with its LAN address, so it is not recorded either.
+- **The owner's browsers:** open `https://pulse.homelab.<domain>/?me` once in each of your
+  browsers. The browser keeps a mark, and every page load from it then reports "owner". That
+  address is then left out for 7 days: its earlier row is deleted and removed from the
+  total, and every visit from it during those 7 days is ignored, whichever browser sends it.
+  `?me=off` clears the mark. Anyone can set the mark in their own browser, but it hides
+  only their own address.
+- **Bots:** these are crawlers known by their `User-Agent` and anything that says it is
+  automated. They are listed and marked "bot", and they are not counted. An address becomes a
+  person once a browser visits from it.
+- **Who sees what:** a visitor through the edge sees `a.b.x.x` (IPv6: the first 32 bits).
+  The owner's networks see full addresses. Open `http://10.44.0.4:8088` over WireGuard to
+  see them. Nobody sees their own address in the list.
+- **The home's address** is looked up again every 30 s until the first answer, and then every
+  5 minutes. A row that came from it before the address was known is removed, and its count
+  is taken off the total.
+
+**Kept:** in the receiver's SQLite file, one row per address: the first and the last visit, the
+number of page loads, and a short browser label such as `Chrome · Windows`. The
+`User-Agent` itself is not stored. A row is deleted 30 days after its last visit. The total
+is stored on its own and does not go down when a row expires. An address that comes back
+after its row has expired is counted again. The receiver does not log visitors. The access
+logs of the two proxies do, as they did before the counter: nginx on node4 and Caddy on node1
+record each request with its full address and `User-Agent`. Those logs live in Docker's
+json-file logs, which are limited by size (3 × 10 MB per container), not by age.
+
+**Cost:** about 100 bytes per address, and one small write per page load on node4's SSD.
+There is no new container or port.
+
+**Check** (the role checks the second item on every run):
+~~~bash
+curl -s http://10.44.0.4:8088/api/v1/visitors.json | jq '.total, .masked, .recent[0]'
+# Expect: masked false (you are on the overlay) and full addresses
+curl -s -H 'X-Forwarded-For: 192.0.2.1' http://10.44.0.4:8088/api/v1/visitors.json | jq '.masked, [.recent[].address]'
+# Expect: masked true, only a.b.x.x (as a visitor through the edge sees it)
+~~~
+
 ## Deploy
 
 Commit first. The images are built from the commit, not from the working tree. Stop the
@@ -251,6 +306,8 @@ Every run asserts:
 - `/health/ready` on 5080 answers 200, and ingest without a token answers 401;
 - on 8088, `/` answers 200 with the app and a Content-Security-Policy, while
   `/internal/v1/telemetry` and `/health/ready` answer 404;
+- `/api/v1/visitors.json` on 8088, asked as a public address (`X-Forwarded-For: 192.0.2.1`),
+  answers 200 with `masked` true and only `a.b.x.x` addresses;
 - all four nodes read `available` in `/api/v1/overview.json`, within 150 s;
 - every listed application reads `available` with at least one container, and every release
   the deployer has recorded reads `available`, within three minutes (`playbooks/pulse.yml`
@@ -317,7 +374,9 @@ cd ansible && ~/homelab/.venv/bin/ansible-playbook playbooks/pulse.yml
 
 The older commit also brings back its agents and its catalog. If the newer commit added
 a database migration, the older receiver may not work with the database. The data is only
-telemetry, so then remove it (see Data, below). Once the fix is committed,
+telemetry, so then remove it (see Data, below). The visitor counter's migration
+(`AddVisitors`, 2026-12-12) only adds tables. An older receiver ignores them, so a rollback
+past it keeps the database and the count. Once the fix is committed,
 `git checkout main` and run the playbook again.
 
 To stop Pulse: `cd /opt/homelab/pulse && sudo docker compose down`. Every agent then fails
@@ -365,7 +424,9 @@ and group `pulse-agent`, mode 0750, so the agent can measure the file. Raw sampl
 kept 7 days (`pulse_server_retention_days`; the receiver allows 7 to 30).
 
 **Not backed up, on purpose.** It is telemetry that rebuilds itself. Every setting is in
-Git and in ansible-vault. Restore means redeploy, and history starts again:
+Git and in ansible-vault. The visitor count and the visitors' addresses (kept 30 days) are
+in this file too. They do not rebuild: removing the file starts the count at zero. Restore
+means redeploy, and history starts again:
 
 ~~~bash
 cd /opt/homelab/pulse && sudo docker compose down && sudo rm -f data/pulse.db*

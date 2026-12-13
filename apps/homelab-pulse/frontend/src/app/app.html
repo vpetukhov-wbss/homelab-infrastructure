@@ -21,28 +21,50 @@
         </a>
       }
     </nav>
-    <span class="chip network" role="status" [class.good]="overview.status() === 'Live'">
-      <img [src]="overview.status() === 'Live' ? 'assets/5a575.svg' : 'assets/1a074.svg'" alt="" />
-      {{ overview.status() }}
-    </span>
+    <div class="header-status">
+      @if (visitors.snapshot(); as seen) {
+        <span
+          class="chip visitors-chip"
+          title="Unique visitors (addresses), without bots and the owner"
+        >
+          <img src="assets/e7e11.svg" alt="" />
+          <span
+            >{{ count(seen.total) }}<span class="chip-wide"> visitors</span> ·
+            {{ count(seen.lastDay) }}<span class="chip-wide"> in 24 h</span></span
+          >
+        </span>
+      }
+      <span class="chip network" role="status" [class.good]="overview.status() === 'Live'">
+        <img
+          [src]="overview.status() === 'Live' ? 'assets/5a575.svg' : 'assets/1a074.svg'"
+          alt=""
+        />
+        {{ overview.status() }}
+      </span>
+    </div>
   </div>
 </header>
 
-<main id="main-content" class="page">
-  @if (overview.unavailable()) {
-    <div class="notice" role="status">
-      {{
-        overview.snapshot()
-          ? 'Connection interrupted. Overview readings are from the last update.'
-          : 'Telemetry is temporarily unavailable.'
-      }}
-      <button class="button compact" type="button" (click)="overview.refresh()">Retry</button>
-    </div>
-  } @else if (!overview.snapshot()) {
-    <p class="sr-only" role="status">Loading telemetry…</p>
-  }
-  <router-outlet />
-</main>
+<div class="page-frame">
+  <main id="main-content" class="page">
+    @if (overview.unavailable()) {
+      <div class="notice" role="status">
+        {{
+          overview.snapshot()
+            ? 'Connection interrupted. Overview readings are from the last update.'
+            : 'Telemetry is temporarily unavailable.'
+        }}
+        <button class="button compact" type="button" (click)="overview.refresh()">Retry</button>
+      </div>
+    } @else if (!overview.snapshot()) {
+      <p class="sr-only" role="status">Loading telemetry…</p>
+    }
+    <router-outlet />
+  </main>
+  <aside class="visitors-aside" aria-label="Visitors">
+    <app-visitors-panel />
+  </aside>
+</div>
 
 <footer class="site-footer">
   <div>

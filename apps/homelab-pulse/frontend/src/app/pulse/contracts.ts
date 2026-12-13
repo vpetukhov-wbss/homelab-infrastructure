@@ -260,3 +260,26 @@ export interface Machine extends Snapshot {
     signals: HealthSignal[];
   };
 }
+
+/** `/api/v1/visitors.json`: who opened the dashboard. Bots and the owner are not in the totals. */
+export interface Visitors {
+  schemaVersion: number;
+  generatedAt: string;
+  /** Distinct addresses seen with a browser since counting began. */
+  total: number;
+  /** Of those, the ones seen in the last 24 hours. */
+  lastDay: number;
+  countingSince: string | null;
+  /** Addresses show only their network, except to the owner's own networks. */
+  masked: boolean;
+  /** Newest first, at most 20; bots included, the one asking left out. */
+  recent: RecentVisitor[];
+}
+
+export interface RecentVisitor {
+  address: string;
+  lastSeen: string;
+  client: string;
+  bot: boolean;
+  visits: number;
+}

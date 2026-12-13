@@ -363,6 +363,13 @@ Each service goes through `/service-onboard`, which produces:
     15 s; node4's sample is 6.7 KB, of which the pipelines are 2.0 KB (about 12 MB of samples a
     day, kept 7 days); 17 of the token's 5000 requests an hour used.
     ([runbook](runbooks/pulse.md#pipelines))
+  - [ ] A visitor counter (built and tested 2026-12-12, **planned until its rollout is checked
+    live**): unique visitors and the last 24 hours in the header, the latest 20 in a panel to the
+    right. Owner's decision (2026-12-12): the public sees only the network part of each address,
+    and the owner's networks see full addresses. Bots are listed but not counted. The owner's
+    networks, the home's address and a browser marked with `?me` are never counted. Addresses
+    are kept 30 days. Done when a real visit through the edge is counted and shows masked, and
+    the owner's own visit does not ([runbook](runbooks/pulse.md#visitors)).
   - [x] A real push seen going on the screen (2026-12-09): the docs push `b43568e` started
     at 22:43:22 UTC, was on the page as "running" at 22:43:54 (about 30 s, as designed) with
     its jobs counting 0, 2 and 4 of 5 done, and as a finished 52 s success at 22:44:42. Read
