@@ -208,7 +208,13 @@ deployer's.
 
 ## Visitors
 
-**State:** built and tested 2026-12-12; planned until its rollout is checked live.
+**State:** deployed 2026-12-13 (`e8006f1`). Checked live that day:
+- the public view is masked, also when a forged `X-Forwarded-For: 10.0.0.1` goes through the edge;
+- the overlay sees full addresses;
+- a visit from the home's address is not recorded;
+- the migration applied and the home name resolved (no warning in the receiver's log);
+- the first real visit from outside (13:23 UTC, Chrome on Windows) was counted and shown
+  masked to the public.
 
 The header shows the number of unique visitors and how many came in the last 24 hours. A
 "Recent visitors" panel lists the latest 20. On a screen at least 1360 px wide the panel is
