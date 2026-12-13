@@ -26,8 +26,11 @@ and the migrations. This runbook covers only how the homelab carries it.
   PostgreSQL 18 and Seq. Only its Caddy is published, on `10.44.0.4:8096`, plain HTTP inside
   WireGuard. It is Docker-published, so the overlay guard is what keeps it off the LAN. The
   database and Seq sit on the stack's internal network (`172.31.10.0/24`).
-- Its Caddy believes `X-Forwarded-For` from `10.44.0.1` only, so the API's per-visitor limits
-  see the visitor's address. Any other name, the bare address among them, gets no answer.
+- Its Caddy believes `X-Forwarded-For` from `10.44.0.1` only, read from the right, so the
+  API's per-visitor limits see the visitor's address. It answers `cunningbears-seq.` only for
+  `10.44.0.0/24` and `10.44.1.0/24`, as node1's private listener does, so Seq stays closed
+  even if node1 ever served its name publicly. Any other name, the bare address among
+  them, gets no answer.
 - The names fall under the homelab's wildcard, so there is no new certificate. The two
   public names are in `homelab-ddns`; `cunningbears-seq.` is an A record on `10.44.0.1`, like
   the other private names.
@@ -93,7 +96,8 @@ both proxies; a webhook with a wrong signature 400; `cunningbears-seq.` at the p
 address, on 443 and 80, no answer; the bare public address no answer; plain HTTP a 308 to
 HTTPS. Seven failed sign-ins from one address got 400 five times and then 429, while node4,
 through the public name at the same moment, still got 400: each visitor has a limit of
-their own. Along the LAN route (node3 sending to `10.44.0.4:8096` through
+their own. Seven sign-ins, each with a new made-up `X-Forwarded-For`, also got 429 after
+five: node1 replaces that header, and the copy's Caddy reads it from the right. Along the LAN route (node3 sending to `10.44.0.4:8096` through
 `192.168.0.35`, for that port only), no answer, and node4's overlay guard counted the
 dropped packets; the same request over WireGuard got 200.
 

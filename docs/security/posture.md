@@ -165,9 +165,10 @@ node1's public listener does not serve the name.
 [runbook](../runbooks/cunning-bears-test.md)) is public: node1's public listener serves
 `cunningbears.` and `cunningbears-api.homelab.<domain>` and proxies them to its Caddy on
 `10.44.0.4:8096`. Its database and Seq are on the stack's internal network; Seq's name is
-on the private listener only, with Seq's own login behind it. Its Caddy trusts
-`X-Forwarded-For` from `10.44.0.1` alone, so the API limits sign-ins and orders per
-visitor. Stripe is in test mode, and the webhook checks Stripe's signature. Tested the same
+on the private listener only, the copy's Caddy answers it only for the WireGuard ranges,
+and Seq's own login is behind that. Its Caddy trusts `X-Forwarded-For` from `10.44.0.1`
+alone and reads it from the right, so the API limits sign-ins and orders per visitor (a
+made-up header did not get around the limit). Stripe is in test mode, and the webhook checks Stripe's signature. Tested the same
 day: from node3 along a LAN route to `10.44.0.4`, 8096 got no answer and over `wg1` it
 answered; from a network outside the home, the private name and the bare address got no
 answer.
