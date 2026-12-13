@@ -16,10 +16,10 @@ What each machine listens on, and from where it can be reached.
 
 | Host | Reachable from the LAN | Overlay only (`10.44.0.x`, via `wg1`) | Loopback only |
 |---|---|---|---|
-| node1-gateway | 2222 SSH (LAN subnet only); 443 + 80 Caddy's public listener on the LAN address only (router: TCP 443 and 80 since 2026-12-07, so from the Internet too; public names, today `pulse.homelab.<domain>` and the company's `<domain>`, `portal.<domain>` and `www.<domain>`, the last only a redirect; 80 only redirects them); 51821/udp WireGuard (router: 51821) | 443 + 80 Caddy's private listener (the private names, the company's `admin.homelab.<domain>` among them), 2022 SFTP, 8200 Vault, 26379 Sentinel, 5672 + 15672 RabbitMQ | — |
+| node1-gateway | 2222 SSH (LAN subnet only); 443 + 80 Caddy's public listener on the LAN address only (router: TCP 443 and 80 since 2026-12-07, so from the Internet too; public names, today `pulse.homelab.<domain>`, the company's `<domain>`, `portal.<domain>` and `www.<domain>`, the last only a redirect, and since 2026-12-13 The Cunning Bears' test copy, `cunningbears.` and `cunningbears-api.homelab.<domain>`; 80 only redirects them); 51821/udp WireGuard (router: 51821) | 443 + 80 Caddy's private listener (the private names, the company's `admin.homelab.<domain>` and The Cunning Bears' `cunningbears-seq.homelab.<domain>` among them), 2022 SFTP, 8200 Vault, 26379 Sentinel, 5672 + 15672 RabbitMQ | — |
 | node2-data-replica | 22 SSH (LAN subnet only); 51821/udp WireGuard (router: 51822) | 5432 PostgreSQL, 6379 Redis, 26379 Sentinel | — |
 | node3-data | 22 SSH (LAN subnet only); 51821/udp WireGuard (router: 51823); 6666 + 6667/udp netconsole, each from one sender's address (node1, node2) | 5432 PostgreSQL, 6379 Redis, 26379 Sentinel, 8080 nginx, 3000 + 2223 Gitea | — |
-| node4 (laptop) | 2345 SSH from any source, including the router forward (the tracked exception), 51821/udp WireGuard (router: 51824) | 4566 LocalStack (since 2026-12-06; no authentication: WireGuard is its only gate; rootless Docker, so ufw applies); 5080 Pulse receiver (ingest needs a per-node token; the API and `/health/*` are open) and 8088 Pulse dashboard (since 2026-12-07; Docker-published, so the guard keeps them off the LAN); 443 + 80 the company site's own Caddy (since 2026-12-07; Docker-published, so the guard keeps them off the LAN; the public names reach it through node1's Caddy); 8095 TheBulgariaWeLost's Caddy (since 2026-12-07; plain HTTP inside WireGuard, Docker-published, so the guard keeps it off the LAN); 27017 MongoDB (since 2026-12-07; password; on the host network, so ufw applies too) | 27017 MongoDB, also on the overlay |
+| node4 (laptop) | 2345 SSH from any source, including the router forward (the tracked exception), 51821/udp WireGuard (router: 51824) | 4566 LocalStack (since 2026-12-06; no authentication: WireGuard is its only gate; rootless Docker, so ufw applies); 5080 Pulse receiver (ingest needs a per-node token; the API and `/health/*` are open) and 8088 Pulse dashboard (since 2026-12-07; Docker-published, so the guard keeps them off the LAN); 443 + 80 the company site's own Caddy (since 2026-12-07; Docker-published, so the guard keeps them off the LAN; the public names reach it through node1's Caddy); 8095 TheBulgariaWeLost's Caddy (since 2026-12-07; plain HTTP inside WireGuard, Docker-published, so the guard keeps it off the LAN); 8096 The Cunning Bears' test copy, its Caddy (since 2026-12-13; the same, and its public names reach it through node1's Caddy); 27017 MongoDB (since 2026-12-07; password; on the host network, so ufw applies too) | 27017 MongoDB, also on the overlay |
 
 node4 was reinstalled on 2026-11-22. Since 2026-11-24 it has `ufw` (default deny),
 Fail2Ban, the overlay guard with its unreachable route, and the same sshd hardening as
@@ -160,6 +160,17 @@ private listener only, under the wildcard. Tested the same day: from node3 along
 to `10.44.0.4`, 27017 and 8095 got no answer, and over `wg1` both answered;
 `scripts/probe-as-device.sh` passed 21 of 21 from the devices' range, these two among them;
 node1's public listener does not serve the name.
+
+**The Cunning Bears' test copy on node4** (2026-12-13,
+[runbook](../runbooks/cunning-bears-test.md)) is public: node1's public listener serves
+`cunningbears.` and `cunningbears-api.homelab.<domain>` and proxies them to its Caddy on
+`10.44.0.4:8096`. Its database and Seq are on the stack's internal network; Seq's name is
+on the private listener only, with Seq's own login behind it. Its Caddy trusts
+`X-Forwarded-For` from `10.44.0.1` alone, so the API limits sign-ins and orders per
+visitor. Stripe is in test mode, and the webhook checks Stripe's signature. Tested the same
+day: from node3 along a LAN route to `10.44.0.4`, 8096 got no answer and over `wg1` it
+answered; from a network outside the home, the private name and the bare address got no
+answer.
 
 **The owner's devices** (the Windows laptop and the iPhone since 2026-12-05; the Mac's key is
 in, its tunnel not yet) come in on `wg1` from their own range,

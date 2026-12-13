@@ -180,6 +180,21 @@ push и триене. На node4 стои deploy ключ с право за з�
   телефон, лаптоп). След това адресът, от който идваш, не се брои и изчезва от списъка, и то
   със задна дата. `?me=off` маха маркировката.
 
+### 15. The Cunning Bears: тестовото копие
+
+- [x] Пуснато (Claude, 13.12.2026): `https://cunningbears.homelab.<домейна>`, публично,
+  със Stripe в тестов режим и без backup. Seq е само през WireGuard:
+  `https://cunningbears-seq.homelab.<домейна>`.
+- [ ] Първият вход. В **твой терминал на node4** (паролите не отиват в чата):
+  ~~~bash
+  sudo cat /srv/deploy/thecunningbears-test/first-sign-in.txt
+  ~~~
+  Влез на `https://cunningbears.homelab.<домейна>/admin` с имейла и паролата оттам и
+  включи приложението за кодове. Запиши кодовете за възстановяване в Bitwarden.
+- [ ] После изтрий файла и изчисти `BOOTSTRAP_ADMIN_EMAIL` и `BOOTSTRAP_ADMIN_PASSWORD` в
+  `/srv/deploy/thecunningbears-test/.env`.
+- [ ] Добави продукти в менюто от администрацията: дотогава сайтът е празен.
+
 ## Когато си вкъщи
 
 ### 5. Рестарт на node4

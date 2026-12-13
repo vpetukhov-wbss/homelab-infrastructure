@@ -26,7 +26,8 @@ edge_lan_ip: "{{ lan_address.split('/')[0] }}"
 # Private names: A records on the overlay address, one wildcard certificate (DNS-01), so
 # the names stay out of Certificate Transparency logs. Each answers the servers and the
 # owner's devices only.
-edge_private_sites: "{{ edge_homelab_private_sites + (edge_company_private_sites if edge_company_site else []) }}"
+edge_private_sites: "{{ edge_homelab_private_sites + (edge_company_private_sites if edge_company_site else [])
+  + (edge_cunning_bears_private_sites if edge_cunning_bears_test else []) }}"
 edge_homelab_private_sites:
   # By service name on the stack's own network: through this node's overlay address the
   # packet would come back over the same bridge and ufw would drop it (the runner's trap).
@@ -38,7 +39,8 @@ edge_homelab_private_sites:
 
 # Public names: A records on the home address, kept current by homelab-ddns. A site
 # without an upstream answers 503 until its service is deployed.
-edge_public_sites: "{{ edge_homelab_public_sites + (edge_company_public_sites if edge_company_site else []) }}"
+edge_public_sites: "{{ edge_homelab_public_sites + (edge_company_public_sites if edge_company_site else [])
+  + (edge_cunning_bears_public_sites if edge_cunning_bears_test else []) }}"
 edge_homelab_public_sites:
   # HomeLab Pulse's dashboard (nginx) on node4, over WireGuard. Its ingest port is not
   # behind any public name.
@@ -60,6 +62,21 @@ edge_company_public_sites:
   - {name: company-portal, fqdn: "portal.{{ homelab_domain }}", company: true}
 edge_company_private_sites:
   - {name: admin, company: true}
+
+# The Cunning Bears, a test copy of the ordering site the owner builds (docs/runbooks/cunning-bears-test.md),
+# since 2026-12-13. Its own deploy kit on node4 in /srv/deploy/thecunningbears-test, with its own
+# Caddy in plain HTTP on the overlay address; that Caddy routes by name and believes
+# X-Forwarded-For from node1 alone. Stripe in test mode. With it false, nothing of it is published
+# or resolved here (the rollback).
+#   cunningbears, cunningbears-api  public (the web site; the Api for images and Stripe's webhook)
+#   cunningbears-seq                private, its logs, the overlay only
+edge_cunning_bears_test: true
+edge_cunning_bears_upstream: "http://{{ hostvars['node4-laptop'].wg_overlay_ip }}:8096"
+edge_cunning_bears_public_sites:
+  - {name: cunningbears, fqdn: "cunningbears.{{ homelab_names }}", upstream: "{{ edge_cunning_bears_upstream }}"}
+  - {name: cunningbears-api, fqdn: "cunningbears-api.{{ homelab_names }}", upstream: "{{ edge_cunning_bears_upstream }}"}
+edge_cunning_bears_private_sites:
+  - {name: cunningbears-seq, upstream: "{{ edge_cunning_bears_upstream }}"}
 
 # Only Let's Encrypt may issue for names under homelab_names (CAA).
 edge_caa_issuer: letsencrypt.org

@@ -260,7 +260,10 @@ flowcharts: [apps/homelab-pulse/README.md](apps/homelab-pulse/README.md).
   restore drill (since 2026-12-07);
 - [TheBulgariaWeLost](docs/runbooks/bulgaria-archive.md), my community archive, on
   node4 and private over WireGuard, copied to node3 every night with the restore drilled
-  (since 2026-12-07; no accounts yet).
+  (since 2026-12-07; no accounts yet);
+- [a test copy of The Cunning Bears](docs/runbooks/cunning-bears-test.md), the street-food
+  ordering site I build, on node4 and public through the edge, with Stripe in test mode and no
+  backup (since 2026-12-13; checked from outside the home).
 
 **node4** was reinstalled headless on 2026-11-22 and is the controller again. Since
 2026-11-24 it has the firewall, the overlay guard and Fail2Ban, and it is on wg1;
@@ -287,8 +290,8 @@ cd ansible && ~/homelab/.venv/bin/ansible-playbook playbooks/site.yml
 [ansible/README.md](ansible/README.md) lists the playbooks, roles and run order.
 [docs/runbooks/](docs/runbooks/) holds the runbooks: Vault initialisation, Redis
 failover and rolling reboots, PostgreSQL promotion, restoring a backup, recovering
-the controller, operating HomeLab Pulse, carrying the company's site behind the edge, and
-running TheBulgariaWeLost.
+the controller, operating HomeLab Pulse, carrying the company's site behind the edge,
+running TheBulgariaWeLost, and the test copy of The Cunning Bears.
 
 ## Repository layout
 

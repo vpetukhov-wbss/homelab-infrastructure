@@ -28,7 +28,7 @@ One owner, four machines:
 | node1 | Caddy, Vault, SFTP, RabbitMQ, Sentinel, backup job | + TLS at the edge |
 | node2 | PostgreSQL primary, Redis, Sentinel | unchanged |
 | node3 | PostgreSQL standby, Redis, Sentinel, app host, Gitea + runner, SFTP mirror, backup copy | unchanged |
-| node4 | reinstalled headless 2026-11-22: controller on Wi-Fi, firewall, Fail2Ban and `wg1` since 2026-11-24; LocalStack since 2026-12-06; HomeLab Pulse, the company's site (behind the edge), MongoDB 8 and TheBulgariaWeLost (private) since 2026-12-07 | headless server on `wg1` (10.44.0.4): controller + MongoDB 8, Vaultwarden, LocalStack, monitoring |
+| node4 | reinstalled headless 2026-11-22: controller on Wi-Fi, firewall, Fail2Ban and `wg1` since 2026-11-24; LocalStack since 2026-12-06; HomeLab Pulse, the company's site (behind the edge), MongoDB 8 and TheBulgariaWeLost (private) since 2026-12-07; a test copy of The Cunning Bears (public) since 2026-12-13 | headless server on `wg1` (10.44.0.4): controller + MongoDB 8, Vaultwarden, LocalStack, monitoring |
 
 Every node is also a WireGuard endpoint for the owner's devices (M4).
 
@@ -47,6 +47,7 @@ Vaultwarden running: 2.8 GB of 7.3 available.
 | HomeLab Pulse receiver and dashboard (budget, capped at 384 + 64 MB; idle on 2026-12-07 with four agents: receiver ~93 MB, nginx ~3 MB) | ~0.7 GB |
 | Vaultwarden | ~0.1 GB |
 | The company's site (its own kit, five containers; ~330 MB measured as the development server) | ~0.35 GB |
+| The Cunning Bears' test copy (five containers, ceilings add up to 2 GB; ~320 MB just after the start on 2026-12-13) | ~0.35 GB |
 | OS, Docker, Claude Code, Ansible | ~1.5 GB |
 | **Headroom** | **~0.7 GB** |
 
@@ -311,6 +312,11 @@ Each service goes through `/service-onboard`, which produces:
   WireGuard only ([runbook](runbooks/bulgaria-archive.md)). The project's staging check
   passed through the edge; a nightly copy goes to node3 and was restored into a throwaway
   stack. Left: the first administrator, which is the owner's step.
+- [x] **The Cunning Bears, a test copy** (the owner's ask, 2026-12-13): the street-food
+  ordering site they build, from its own repository, started by hand on node4, with Stripe in test mode
+  and no backup. Public: `cunningbears.` and `cunningbears-api.<homelab_names>`; its Seq
+  over WireGuard only ([runbook](runbooks/cunning-bears-test.md)). Left: the first
+  administrator, which is the owner's step.
 - [x] **LocalStack**: decided 2026-12-06: the last community image, pinned by digest and
   frozen (no auth token, no updates). Its state is disposable and not backed up. Deployed
   the same day: 4.14.0 (2026-02-26; `community-archive` is a later dev build), overlay

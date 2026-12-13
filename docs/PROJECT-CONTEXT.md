@@ -108,7 +108,7 @@ addresses (narrowed from .10–.254 on 2026-12-04).
 | **node1** | Caddy (public 80/443), Vault, SFTP primary, Redis Sentinel, RabbitMQ, backup job | The security boundary. Its disk is the least busy, which is why the broker and backups live here. |
 | **node2** | PostgreSQL **primary**, Redis, Sentinel | Newest CPU of the three. (It does *not* have a second data disk — see §2.) |
 | **node3** | PostgreSQL standby, Redis, Sentinel, nginx app host, SQLite, Gitea + Actions runner, SFTP mirror | Twice the disk of the others (466 G) — repositories, application data and the mirror all need space. Read-mostly database load leaves headroom. |
-| **laptop → node4** | Ansible controller, LocalStack (since 2026-12-06), HomeLab Pulse receiver and dashboard (since 2026-12-07), the company's site (since 2026-12-07: its own deployment kit, a Caddy, three ASP.NET sites and PostgreSQL 18, on the overlay only behind node1's Caddy; about 330 MB of RAM, measured as the development server), MongoDB 8 (since 2026-12-07: single-node replica set, no HA, ~140 MB idle) and TheBulgariaWeLost (since 2026-12-07: the owner's community archive, private, ~1.5 GB idle; [runbook](runbooks/bulgaria-archive.md)). Planned: Vaultwarden | Only AVX CPU, only SSD, most RAM (7.3 GB). CI stays on node3 so the password manager and MongoDB never share a host with CI. The company's site stayed where it already ran as a development server. |
+| **laptop → node4** | Ansible controller, LocalStack (since 2026-12-06), HomeLab Pulse receiver and dashboard (since 2026-12-07), the company's site (since 2026-12-07: its own deployment kit, a Caddy, three ASP.NET sites and PostgreSQL 18, on the overlay only behind node1's Caddy; about 330 MB of RAM, measured as the development server), MongoDB 8 (since 2026-12-07: single-node replica set, no HA, ~140 MB idle), TheBulgariaWeLost (since 2026-12-07: the owner's community archive, private, ~1.5 GB idle; [runbook](runbooks/bulgaria-archive.md)) and a test copy of The Cunning Bears (since 2026-12-13: five containers, public behind node1's Caddy, ~320 MB idle; [runbook](runbooks/cunning-bears-test.md)). Planned: Vaultwarden | Only AVX CPU, only SSD, most RAM (7.3 GB). CI stays on node3 so the password manager and MongoDB never share a host with CI. The company's site stayed where it already ran as a development server. |
 
 ### Placement decisions worth understanding
 
@@ -180,18 +180,21 @@ node1 is the only machine listening publicly on anything but SSH. Since 2026-12-
 
 ```
 Internet → router → node1 192.168.0.101:443 (public listener)
-                      ├── pulse.homelab.<domain>  → 10.44.0.4:8088 (Pulse's dashboard; its ingest port is never public)
-                      ├── <domain>                → https://10.44.0.4:443 (the company's Caddy, its own root checked)
-                      ├── portal.<domain>         → https://10.44.0.4:443 (the same)
-                      └── www.<domain>            → 308 to https://<domain>
+                      ├── pulse.homelab.<domain>            → 10.44.0.4:8088 (Pulse's dashboard; its ingest port is never public)
+                      ├── <domain>                          → https://10.44.0.4:443 (the company's Caddy, its own root checked)
+                      ├── portal.<domain>                   → https://10.44.0.4:443 (the same)
+                      ├── cunningbears.homelab.<domain>     → 10.44.0.4:8096 (The Cunning Bears' test copy, its own Caddy)
+                      ├── cunningbears-api.homelab.<domain> → 10.44.0.4:8096 (the same)
+                      └── www.<domain>                      → 308 to https://<domain>
                       (any other name: connection closed; :80 only redirects the public names)
 
 WireGuard → node1 10.44.0.1:443 (private listener; overlay and devices only)
-                      ├── vault.homelab.<domain>    → 10.44.0.1:8200 (Vault's own certificate checked)
-                      ├── git.homelab.<domain>      → 10.44.0.3:3000 (Gitea)
-                      ├── rabbitmq.homelab.<domain> → 10.44.0.1:15672
-                      ├── admin.homelab.<domain>    → https://10.44.0.4:443 (the company's administration)
-                      └── bulgaria.homelab.<domain> → 10.44.0.4:8095 (TheBulgariaWeLost's own Caddy)
+                      ├── vault.homelab.<domain>            → 10.44.0.1:8200 (Vault's own certificate checked)
+                      ├── git.homelab.<domain>              → 10.44.0.3:3000 (Gitea)
+                      ├── rabbitmq.homelab.<domain>         → 10.44.0.1:15672
+                      ├── admin.homelab.<domain>            → https://10.44.0.4:443 (the company's administration)
+                      ├── bulgaria.homelab.<domain>         → 10.44.0.4:8095 (TheBulgariaWeLost's own Caddy)
+                      └── cunningbears-seq.homelab.<domain> → 10.44.0.4:8096 (The Cunning Bears' Seq, through its Caddy)
 ```
 
 A private name has no route on the public listener, so a mistake in a matcher cannot
@@ -207,8 +210,10 @@ home address, which it reads from Cloudflare's own trace endpoint.
 **Since 2026-12-07 the router forwards TCP 443 and 80 to node1**, so the public listener,
 and with it the Pulse dashboard and the company's site, is on the Internet. Through that
 forward, from inside the home (the router loops its public address back), the public names
-answered and the private names did not (no answer on 443 or 80). A check from a network
-outside the home has not been made yet.
+answered and the private names did not (no answer on 443 or 80). On 2026-12-13, from a network
+outside the home, the names of The Cunning Bears' test copy were checked: the public ones
+answered, `cunningbears-seq.` and the bare address did not. The older names were not
+checked from there.
 
 **The company's site** (2026-12-07, [runbook](runbooks/company-site.md)) is a deployment
 kit of its own, not managed by this repository. Its Caddy on node4 serves the names with
@@ -218,6 +223,11 @@ against that authority's root, so the second hop is encrypted and verified. The 
 own log drops the URI, because the portal's addresses carry invitation tokens. The kit sends
 its own security headers, so node1 only removes `Server` from them. Every site on node1 now
 cuts request headers off after 10 s and idle connections after 2 m.
+
+**The Cunning Bears' test copy** (2026-12-13, [runbook](runbooks/cunning-bears-test.md))
+is started by hand from the application's own repository. Its Caddy on node4 speaks plain
+HTTP on `10.44.0.4:8096`, which WireGuard encrypts, and trusts `X-Forwarded-For` from
+`10.44.0.1` alone. Its Seq has a private name only.
 
 Gitea is administration: since 2026-12-05 it answers only the overlay and the owner's
 devices (plan R4.5), and since 2026-12-07 at `https://git.homelab.<domain>`; the old
@@ -1022,6 +1032,13 @@ sealed as after every restart. It holds no secrets, and its "sealed" alert is ex
   LAN. A nightly encrypted copy goes to node3 (the API and Media API frozen for under a
   second while it is taken) and the newest one was restored into a throwaway stack:
   40 collections, healthy, 77 s. No account exists yet.
+- **The Cunning Bears' test copy on node4, 2026-12-13**
+  ([runbook](runbooks/cunning-bears-test.md)): five containers started by hand, only its
+  Caddy published, on `10.44.0.4:8096`. From a network outside the home both public names
+  answered with a valid certificate, the web site's WebSocket held through both proxies, and
+  `cunningbears-seq.` and the bare address got no answer. The API's per-visitor limit
+  counted the visitor, not node1. From node3 along a LAN route, 8096 got no answer and the
+  overlay guard counted the drops; over `wg1` it answered. No backup, on purpose.
 
 ### Outstanding
 
@@ -1033,9 +1050,10 @@ sealed as after every restart. It holds no secrets, and its "sealed" alert is ex
 | **node2 reboot (kernel -149 → -151, since 11-25)** | The Windows USB stick comes out first. Its address is static now, so the reboot also proves that it persists. |
 | **100 Mb/s links, BIOS power-on-after-AC-loss** | Physical/BIOS. |
 | **node4's SSH on 2345** | node4 rebooted onto kernel -44 on 2026-12-07 and came back by itself. Its SSH (2345, key-only) stays open to any source until M4. |
-| **TLS at the edge** | Certificates and both Caddy listeners since 2026-12-07, and the router forward of TCP 443 and 80 to node1 the same day (the owner's step), checked through it from inside the home. Left: the check from a network outside the home (for example mobile data). |
+| **TLS at the edge** | Certificates and both Caddy listeners since 2026-12-07, and the router forward of TCP 443 and 80 to node1 the same day (the owner's step), checked through it from inside the home. Left: the check from a network outside the home (for example mobile data); on 2026-12-13 only The Cunning Bears' test names were checked from one. |
 | **The company's site** | Live behind the edge since 2026-12-07, public through the router's forward the same day, the administration on the overlay only ([runbook](runbooks/company-site.md)). Left: the kit's check from outside the home; the kit's own "Before launch" gates; its secrets (`settings.env`) into ansible-vault or the recovery bundle; an alert on its backup's age; the owner's confirmation of the legal form and full address. The owner made the first administration account on 2026-12-07. |
 | **TheBulgariaWeLost** | Live and private since 2026-12-07 ([runbook](runbooks/bulgaria-archive.md)). Left: the first administrator (the owner's step); a restore onto the live stack has not been run; whether it goes public is the owner's decision. |
+| **The Cunning Bears' test copy** | Live and public since 2026-12-13 ([runbook](runbooks/cunning-bears-test.md)). Left: the first administrator (the owner's step). It is started by hand, with no role, and has no backup, on purpose. |
 | **Remote access over WireGuard** | Works for the Windows laptop and the iPhone (2026-12-05, tested from outside the house); the Mac's file is made, not imported ([runbook](runbooks/remote-access.md)). Port 2345 stays open until the owner decides to close it. |
 | **node1 stops on its own** | Ten stops without a shutdown record since 2026-11-05, four of them since 12-05 (12-08, 12-09 twice, 12-11). Most ended in a reboot after two to four minutes; two stayed off until someone powered the machine on, the last for 85 minutes on 2026-12-11 ([incident](#2026-12-11-node1-stopped-and-stayed-off-for-85-minutes)). The disk is fine. The socket it is plugged into, the power supply and memtest86+ are the owner's (plan R2.6); whether the edge stays on this machine is open. |
 | **Backup key offline (`age`), off-site copy** | Design decision on where the key and the off-site copy live. |

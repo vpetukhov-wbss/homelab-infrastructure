@@ -48,6 +48,7 @@ MongoDB е в друг файл: в командата горе напиши `mo
 | Хостинг за приложения | `http://10.44.0.3:8080` | — | — |
 | MongoDB 8 | `10.44.0.4:27017`, replica set `homelab` | `root` | `vault_mongodb_root_password` (файл `mongodb.yml`) |
 | TheBulgariaWeLost (твоят архив) | `https://bulgaria.homelab.<домейна>`, само през WireGuard | още няма акаунт: точка 13 в [owner-checklist.md](owner-checklist.md) | избираш я сам |
+| The Cunning Bears (тестово копие) | публично `https://cunningbears.homelab.<домейна>` (от 2026-12-13); Seq `https://cunningbears-seq.homelab.<домейна>`, само през WireGuard | администратор: точка 15 в [owner-checklist.md](owner-checklist.md); Seq: `admin` | в `first-sign-in.txt` на node4 |
 | LocalStack (AWS за разработка) | `http://10.44.0.4:4566` | ключове `test` / `test` (приема всякакви) | — |
 | Pulse (табло за наблюдение) | `http://10.44.0.4:8088`; публично `https://pulse.homelab.<домейна>` (от 2026-12-07) | — (само за четене) | — |
 | Сайтът на фирмата | публично `https://<домейна>` и порталът за получатели `https://portal.<домейна>` (от 2026-12-07); `https://www.<домейна>` пренасочва към `https://<домейна>` | — | — |
@@ -70,6 +71,10 @@ Claude я сменя с ключа от хартията.
 проект, и засега е само за теб. Има своя собствена MongoDB, различна от горната. Писмата
 ѝ тръгват от пощата на фирмата (Zoho). Копие отива на node3 всяка нощ
 ([runbook](runbooks/bulgaria-archive.md)).
+
+**The Cunning Bears:** тестово копие, пуснато на 2026-12-13 на node4. Stripe е в тестов
+режим: плаща се с тестовата карта 4242 4242 4242 4242. Няма backup, данните може да
+изчезнат ([runbook](runbooks/cunning-bears-test.md)).
 
 **LocalStack:** версия 4.14.0, последната безплатна, замразена. Регион по избор, например
 `eu-central-1`. За S3 включи path-style (`forcePathStyle` / `s3ForcePathStyle`), защото
