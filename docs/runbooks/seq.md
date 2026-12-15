@@ -96,6 +96,13 @@ A client sends with the header `X-Seq-ApiKey: <token>`: CLEF to `http://10.44.0.
 OTLP logs to `http://10.44.0.4:5341/ingest/otlp/v1/logs`. With Serilog, the Seq sink takes
 `serverUrl: http://10.44.0.4:5341` and `apiKey: <the source's token>`.
 
+That is for a program on a node. A program on a device (a laptop, a phone) sends only to
+`https://seq.homelab.<domain>`, never over plain http. The overlay range also exists inside the ISP's
+network, so a device whose tunnel is down sends towards another host there, and plain http would hand
+that host the key. Over https the certificate check fails first and nothing is sent. A node has the same
+risk when `wg1` is down, except where the `unreachable` overlay route is in place. On 2026-12-15 it was
+missing on node2 and node4 ([gap](../security/posture.md#known-gaps)).
+
 ## Retention and size
 
 The owner's decision of 2026-12-15: every event 14 days, Debug and Verbose events 2 days (the signal

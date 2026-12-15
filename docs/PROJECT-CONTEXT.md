@@ -162,8 +162,9 @@ The bind address still matters — it keeps ports off `0.0.0.0` — and the `app
 inside the ISP's network. Without `wg1`, traffic for the overlay would follow the
 default route there (Redis `AUTH` is clear text). The guard unit therefore also
 installs `unreachable 10.44.0.0/24 metric 4000`; `wg1`'s route wins whenever it is up.
-A machine that is not on the overlay must not talk to `10.44.0.x`. All four machines have
-the guard's unreachable route, so such traffic fails locally.
+A machine that is not on the overlay must not talk to `10.44.0.x`. All four machines were
+given the guard's unreachable route (2026-12-04), so such traffic fails locally. On 2026-12-15
+node2 and node4 no longer had it, with the unit still active ([gap](security/posture.md#known-gaps)).
 
 **The owner's devices get a range of their own, `10.44.1.0/24`** (2026-12-04, before any
 device exists). ufw trusts `wg1` only from the servers' `10.44.0.0/24` and allows SSH
