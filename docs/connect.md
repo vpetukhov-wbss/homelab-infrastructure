@@ -50,7 +50,7 @@ MongoDB е в друг файл: в командата горе напиши `mo
 | TheBulgariaWeLost (твоят архив) | `https://bulgaria.homelab.<домейна>`, само през WireGuard | още няма акаунт: точка 13 в [owner-checklist.md](owner-checklist.md) | избираш я сам |
 | The Cunning Bears (тестово копие) | публично `https://cunningbears.homelab.<домейна>` (от 2026-12-13); Seq `https://cunningbears-seq.homelab.<домейна>`, само през WireGuard | администратор: точка 15 в [owner-checklist.md](owner-checklist.md); Seq: `admin` | в `first-sign-in.txt` на node4 |
 | LocalStack (AWS за разработка) | `http://10.44.0.4:4566` | ключове `test` / `test` (приема всякакви) | — |
-| Seq (сървър за логове) | интерфейс и REST API: `http://10.44.0.4:8097`; за пращане на логове: `http://10.44.0.4:5341`; само през WireGuard. Името `https://seq.homelab.<домейна>` е планирано и още не работи: чака `edge.yml` и твоето „да“ (точка 16 в [owner-checklist.md](owner-checklist.md)) | `admin` | паролата и ключовете по източници: `scripts/show-passwords.sh`, в твой терминал на node4 |
+| Seq (сървър за логове) | интерфейс и REST API: `https://seq.homelab.<домейна>` (от 2026-12-15; в браузър само с `https://`) или `http://10.44.0.4:8097`; за пращане на логове: `http://10.44.0.4:5341`; само през WireGuard (точка 16 в [owner-checklist.md](owner-checklist.md)) | `admin` | паролата и ключовете по източници: `scripts/show-passwords.sh`, в твой терминал на node4 |
 | Pulse (табло за наблюдение) | `http://10.44.0.4:8088`; публично `https://pulse.homelab.<домейна>` (от 2026-12-07) | — (само за четене) | — |
 | Сайтът на фирмата | публично `https://<домейна>` и порталът за получатели `https://portal.<домейна>` (от 2026-12-07); `https://www.<домейна>` пренасочва към `https://<домейна>` | — | — |
 | Сайтът на фирмата, администрация | `https://admin.homelab.<домейна>`, само през WireGuard | още няма акаунт (правите го заедно с Claude) | — |
@@ -133,7 +133,6 @@ SFTP:        sftp -P 2022 homelab@10.44.0.1
 
 Не е нужно ти да пускаш нищо. Claude проверява всяка услуга по нейния протокол от адрес
 в диапазона на твоите устройства (`scripts/probe-as-device.sh`), по същия WireGuard път
-като лаптопа ти, а имената и с проверка на сертификата. Последно: **2026-12-07, 21 от 21**, с MongoDB и архива.
-Pulse и сайтът на фирмата още не са в тази проба. Seq е добавен в скрипта за пробата, но
-от устройство още не е пускан: ще се пусне, след като заработи името му. LocalStack има и
+като лаптопа ти, а имената и с проверка на сертификата. Последно: **2026-12-15, 24 от 24**, с MongoDB,
+архива и Seq (двата му порта и името му). Pulse и сайтът на фирмата още не са в тази проба. LocalStack има и
 проба за S3 и SQS: `scripts/localstack-smoke.py` (S3, SQS, Lambda и EventBridge).

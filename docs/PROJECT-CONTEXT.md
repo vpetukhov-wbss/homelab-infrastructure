@@ -194,12 +194,14 @@ WireGuard → node1 10.44.0.1:443 (private listener; overlay and devices only)
                       ├── rabbitmq.homelab.<domain>         → 10.44.0.1:15672
                       ├── admin.homelab.<domain>            → https://10.44.0.4:443 (the company's administration)
                       ├── bulgaria.homelab.<domain>         → 10.44.0.4:8095 (TheBulgariaWeLost's own Caddy)
+                      ├── seq.homelab.<domain>              → 10.44.0.4:8097 (Seq, the platform's log server; since 2026-12-15)
                       └── cunningbears-seq.homelab.<domain> → 10.44.0.4:8096 (The Cunning Bears' Seq, through its Caddy)
 ```
 
 A private name has no route on the public listener, so a mistake in a matcher cannot
-serve it to the Internet; `remote_ip` on the private one is the second lock. Inside the
-container the private listener is 8443/8080, since both cannot be 443. Certificates come
+serve it to the Internet. `remote_ip` on the private one was written as a second lock, but
+it does not run today (see the trap in section 7). Inside the container the private
+listener is 8443/8080, since both cannot be 443. Certificates come
 by DNS-01 at Cloudflare: issuing them opens no port, and the private names share one
 wildcard certificate, which keeps them out of Certificate Transparency logs. A CAA record
 lets only Let's Encrypt issue under `homelab.<domain>`. The private names are public A
@@ -726,6 +728,18 @@ booted without a watchdog. The role now asks which driver owns `watchdog0`.
   alone the exec fails; the role adds it back. `seqsvr restore` stops with "No configuration
   file could be found at /data/Seq.json" until `seqinit` has written it, so the restore runs
   `seqinit && exec seqsvr restore` ([runbook](runbooks/seq.md#restore)).
+- **Caddy runs `abort` after `handle`, whatever the order in the file, so the `remote_ip`
+  lock on the private listener never runs.** In the private block of the Caddyfile,
+  `abort @outside_overlay` is written first, but Caddy sorts `abort` after `handle` and a
+  `handle` that proxies ends the request, so every routed private name is answered before
+  the abort is reached (`caddy adapt` shows the abort as the last route). Found on
+  2026-12-15 while the name for Seq was checked: from node1's own Docker bridge address,
+  which is outside the overlay ranges, `seq.` and `git.` answered 200 and an unknown name
+  was aborted. What keeps the private names private is the bind address and the overlay
+  guard, which did its job (from node3 along a LAN route to `10.44.0.1` ports 443 and 80
+  got no answer and the guard counted the drops). A `handle @outside_overlay { abort }`
+  before the other `handle` blocks would make the lock real. Open, see the gap in
+  [posture.md](security/posture.md#known-gaps).
 
 ### Toolchain mechanics
 

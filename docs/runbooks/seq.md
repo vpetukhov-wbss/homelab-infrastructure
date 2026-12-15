@@ -1,9 +1,10 @@
 # Runbook: Seq (structured logs)
 
 **State:** deployed on node4 on 2026-12-15 (roles `seq` and `seq_backup`, playbooks `seq.yml` and
-`seq-backup.yml`). It answers on the overlay address only. Nothing sends logs to it yet. Planned,
-not done: the private name `seq.homelab.<domain>` (needs `edge.yml` and the owner's go-ahead), the
-Pulse row, the first clients, and the move of The Cunning Bears' own Seq to this one.
+`seq-backup.yml`). It answers on the overlay address only, and since the owner's go-ahead for
+`edge.yml` the same day also under the private name `https://seq.homelab.<domain>`. Nothing sends
+logs to it yet. Planned, not done: the Pulse row, the first clients, and the move of The Cunning
+Bears' own Seq to this one.
 
 ## What it is and where it runs
 
@@ -30,17 +31,20 @@ the process's own `/proc/1/status` (no capability in effect, no new privileges).
 
 | Port | Serves | Bound to | Used by |
 |---|---|---|---|
-| 8097/tcp | the web UI and the REST API | `10.44.0.4` | the servers over wg1 (tested from node3), the owner's devices over wg1 (not yet tested from a device), Caddy on node1 for the name (planned) |
+| 8097/tcp | the web UI and the REST API | `10.44.0.4` | the servers over wg1 (tested from node3), the owner's devices over wg1 (tested from the owner's laptop and with `probe-as-device.sh`), Caddy on node1 for the name |
 | 5341/tcp | ingestion only (CLEF and OTLP over HTTP, the API answers 404 here) | `10.44.0.4` | the programs that send logs (none yet) |
 
 Docker's publishing bypasses ufw, so what keeps both private is the bind address and the overlay
 guard. No ufw rule was added. Seq has a login of its own, and ingestion needs an API key.
 
-The private name `seq.homelab.<domain>` is declared in the edge role but not live: it needs
-`playbooks/edge.yml`, which restarts Caddy on node1, so every name drops for a few seconds. Roll back
-by removing the `seq` entry of `edge_homelab_private_sites` and running it again. With the name, use
-`https://`, because Seq's session cookie is Secure. Until then the address is `http://10.44.0.4:8097`
-over WireGuard.
+The private name `seq.homelab.<domain>` has been live since 2026-12-15, when `playbooks/edge.yml` ran
+with the owner's go-ahead (it restarts Caddy on node1, so every name dropped for a few seconds). The A
+record points at node1's overlay address `10.44.0.1`, and Caddy's private listener there (overlay
+and devices only) sends the name to `10.44.0.4:8097`. The wildcard certificate covers it, so none
+was issued for it. In a browser use `https://`: Seq's canonical address is the name, so its session
+cookie is Secure. `http://10.44.0.4:8097` still answers over WireGuard, for scripts and the API. Roll
+back by removing the `seq` entry of `edge_homelab_private_sites` and running `edge.yml` again. The role
+only creates DNS records, so the record `seq.homelab.<domain>` in Cloudflare is deleted by hand.
 
 The attacker's path, tested on 2026-12-15 from node3 (a LAN machine that is also on wg1):
 
@@ -56,6 +60,19 @@ Over wg1 the UI's `/health` answered 200 and a post without a key got 401. Along
 ports gave no answer, and the overlay guard's DROP counter on node4 rose from 35 to 45 packets
 (`iptables -w -t raw -L HOMELAB-OVERLAY-GUARD -n -v -x`). node4's LAN address `192.168.0.35` answered
 neither port.
+
+The name, tested the same day along the same paths. From the owner's laptop (`10.44.1.11`, a device)
+`https://seq.homelab.<domain>/health` answered 200 with the certificate verified, and
+`scripts/probe-as-device.sh` passed 24 of 24 from `10.44.1.250`, Seq's two ports and its name among
+them. From node3 along a LAN route to node1's overlay address (`ip route add 10.44.0.1/32 via <node1's
+LAN address>`), ports 443 and 80 got no answer and node1's guard counted 49 dropped packets. Against
+node1's public listener, 44 requests to the home's public address and 13 from node3 to node1's LAN
+address got no Seq content, whatever the SNI and Host (the name with a trailing dot, in upper case,
+with port suffixes, HTTP/1.0, an absolute-URI request line): with the name's SNI the handshake
+completes under the wildcard certificate and Caddy closes the connection, and without an SNI the
+handshake fails. Caddy was down for about 2 seconds during the restart. The lock in Caddy's private
+block that should refuse clients outside the overlay does not run, for this name and for the older
+ones: see the gap in [posture](../security/posture.md#known-gaps).
 
 ## Sources and keys
 
@@ -125,19 +142,27 @@ cd ansible
 ~/homelab/.venv/bin/ansible-playbook playbooks/seq-backup.yml        # first copy to node3
 ~/homelab/.venv/bin/ansible-playbook playbooks/alerts.yml            # the age check on node3
 ~/homelab/.venv/bin/ansible-playbook playbooks/restore-drill.yml --tags seq
+~/homelab/.venv/bin/ansible-playbook playbooks/edge.yml              # the private name; restarts Caddy on node1
 ~~~
 
 `site.yml` runs `seq.yml` before `edge.yml`, because the edge checks each private name through its
 upstream and fails until Seq answers. `seq-backup.yml` runs after `company-backup.yml`, because the
-copy goes through that backup's drop box.
+copy goes through that backup's drop box. `edge.yml` is the one step that drops every name for a few
+seconds, so it needs the owner's go-ahead.
 
 On 2026-12-15 this ran in this order. The second run of `seq.yml` changed nothing, and neither did a
-third one after `docker restart seq`. A full reboot of node4 was not tested for Seq.
+third one after `docker restart seq`. `edge.yml` came last, at 14:52 UTC: it changed the Caddyfile
+(one block), restarted Caddy and created the DNS record, and its own checks passed for `seq` (the
+name resolves to `10.44.0.1`, the wildcard certificate is served, the name answers over the overlay,
+and the public listener gives no answer for it on 443 and 80). A full reboot of node4 was not tested
+for Seq.
 
 ## Checks
 
 ~~~bash
 curl -s -o /dev/null -w '%{http_code}\n' http://10.44.0.4:8097/health      # 200, from any node or device on wg1
+curl -s -o /dev/null -w '%{http_code}\n' https://seq.homelab.<domain>/health   # 200, on wg1 only; from anywhere else no answer
+python3 scripts/probe-services.py --names homelab.<domain>                 # every line OK, "seq by name" included
 ansible-playbook playbooks/seq.yml                                         # changed=0 and every line "ok:"
 systemctl list-timers seq-backup.timer                                    # on node4
 sudo ls -l /srv/company-backups/seq-config-*.seqbac.enc                    # on node3
@@ -268,8 +293,9 @@ The role and the drill refuse to start a Seq container without it.
 
 `cd /opt/homelab/seq && sudo docker compose down` stops it and keeps the data. Then `sudo systemctl
 disable --now seq-backup.timer`, remove the `seq` entry of `edge_homelab_private_sites` and run
-`edge.yml` (when the name is live), and delete `/opt/homelab/seq` and the vault file `seq.yml` by
-hand if the data is not wanted. The copies on node3 age out after 14 days.
+`edge.yml` (it restarts Caddy), delete the DNS record `seq.homelab.<domain>` in Cloudflare by hand,
+and delete `/opt/homelab/seq` and the vault file `seq.yml` by hand if the data is not wanted. The
+copies on node3 age out after 14 days.
 
 ## Known gaps
 

@@ -330,13 +330,13 @@ Each service goes through `/service-onboard`, which produces:
   signals, 3 retention rules, 17 s). A second run of `seq.yml` changes nothing, also after
   `docker restart seq`. From node3 along a LAN route neither port answered and the overlay
   guard counted the drops; over `wg1` the UI's `/health` gave 200 and an ingestion post
-  without a key gave 401.
+  without a key gave 401. The private name `seq.homelab.<domain>` has been live since the
+  same day (`edge.yml` at 14:52 UTC, with the owner's go-ahead; it restarted Caddy on node1):
+  the play's own checks passed, the name answers over `wg1` under the wildcard certificate,
+  and the public listener gives it no answer on 443 or 80.
   Cost: 60 to 85 MiB of RAM idle, capped at 768 MiB; 100 000 test events of about 190 bytes
   took about 19 MB of disk and 114 MiB of RAM; it stops taking events below 20 GiB free
   ([runbook](runbooks/seq.md)). Not done:
-  - [ ] The private name `seq.homelab.<domain>`: it needs `edge.yml`, which restarts Caddy
-    on node1, and the owner has not approved that run. Until then Seq answers at
-    `http://10.44.0.4:8097` over WireGuard.
   - [ ] Clients that send logs: the Pulse receiver by OTLP to `10.44.0.4:5341` (a separate
     change, with .NET code and tests), the company's site and The Cunning Bears.
   - [ ] A Pulse row for Seq. The public dashboard would list an application named `seq`,
@@ -634,9 +634,10 @@ The audit added more, with recommendations, in
 | ~~Seq on node4~~ | decided 2026-12-15: yes, a log server on node4 | — |
 | ~~Seq's retention~~ | decided 2026-12-15: every event 14 days, Debug and Verbose events 2 days, the metrics Seq derives 14 days | — |
 | ~~Seq's backup~~ | decided 2026-12-15: the events are not backed up, only the configuration | — |
-| Seq's private name | decided 2026-12-15: `seq.homelab.<domain>`. It is not live: `edge.yml` restarts Caddy on node1, so every name drops for a few seconds, and the owner has not approved that run | the name; until then Seq answers at `http://10.44.0.4:8097` over WireGuard |
+| ~~Seq's private name~~ | decided 2026-12-15: `seq.homelab.<domain>`. Live the same day, after the owner's go-ahead for `edge.yml` (it restarted Caddy on node1, so every name dropped for a few seconds) | — |
 | ~~The Cunning Bears' Seq~~ | decided 2026-12-15: the test copy moves to the platform's Seq once that one is proven. Not done | — |
 | Host logs in Seq | decided 2026-12-15: they come later, as a separate decision (journald and Docker, for example through Fluent Bit) | nothing today |
+| Caddy's overlay lock on the private listener | found 2026-12-15 ([posture](security/posture.md#known-gaps)): the `remote_ip` abort never runs, because Caddy sorts `abort` after `handle`. The fix is a first `handle @outside_overlay { abort }` in the private block. It restarts Caddy once, and node1's own processes and containers would be refused too, so the owner decides whether to do it and whether anything on node1 must still reach the private names | the second lock the docs describe |
 
 ## Not doing
 

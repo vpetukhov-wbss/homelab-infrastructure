@@ -53,7 +53,7 @@ if [ -f "$seq_secrets" ]; then
         printf "  %-36s %s\n", label, value
         label = ""
       }'
-  printf '\nSeq: http://10.44.0.4:8097, само през WireGuard (името seq.homelab.<домейна> чака edge.yml). Ключът за един източник е само за него.\n'
+  printf '\nSeq: https://seq.homelab.<домейна>, само през WireGuard. Ключът за един източник е само за него.\n'
 fi
 printf '\nSFTP: без парола, с ключа на лаптопа ти.\n'
 printf 'Vault: твоята парола от инициализацията (не е записана на node4).\n\n'
