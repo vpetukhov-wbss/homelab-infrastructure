@@ -637,7 +637,7 @@ The audit added more, with recommendations, in
 | ~~Seq's private name~~ | decided 2026-12-15: `seq.homelab.<domain>`. Live the same day, after the owner's go-ahead for `edge.yml` (it restarted Caddy on node1, so every name dropped for a few seconds) | — |
 | ~~The Cunning Bears' Seq~~ | decided 2026-12-15: the test copy moves to the platform's Seq once that one is proven. Not done | — |
 | Host logs in Seq | decided 2026-12-15: they come later, as a separate decision (journald and Docker, for example through Fluent Bit) | nothing today |
-| Caddy's overlay lock on the private listener | found 2026-12-15 ([posture](security/posture.md#known-gaps)): the `remote_ip` abort never runs, because Caddy sorts `abort` after `handle`. The fix is a first `handle @outside_overlay { abort }` in the private block. It restarts Caddy once, and node1's own processes and containers would be refused too, so the owner decides whether to do it and whether anything on node1 must still reach the private names | the second lock the docs describe |
+| Caddy's overlay lock on the private listener | found 2026-12-15 ([posture](security/posture.md#known-gaps)): the `remote_ip` abort never runs, because Caddy sorts `abort` after `handle`. The fix is a first `handle @outside_overlay { abort }` in the private block, prepared on 2026-12-15 and checked by the role on every run. It reaches node1 with the next `edge.yml` run, which restarts Caddy once. node1's own processes and containers are refused afterwards, and the repo has nothing there that sends an HTTP request to a private name. Open: the owner's go-ahead for that run | the second lock the docs describe |
 
 ## Not doing
 

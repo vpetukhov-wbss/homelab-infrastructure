@@ -73,9 +73,15 @@
 
 # --- Private: the overlay only ----------------------------------------------------------
 *.{{ homelab_names }}:8443 {
-	# The listener is on the overlay address already; this is the second lock.
+	# The listener is on the overlay address already; this is the second lock. It is a
+	# handle, written first. Caddy runs every handle of a block before an abort beside
+	# them, whatever the order in the file, so a bare "abort @outside_overlay" was never
+	# reached for a name that has a handle of its own. Handles run in the order written,
+	# and the first one that matches ends the request.
 	@outside_overlay not remote_ip {{ wg_overlay_cidr }} {{ wg_remote_cidr }}
-	abort @outside_overlay
+	handle @outside_overlay {
+		abort
+	}
 
 {% for site in edge_private_sites %}
 	@{{ site.name }} host {{ site.name }}.{{ homelab_names }}

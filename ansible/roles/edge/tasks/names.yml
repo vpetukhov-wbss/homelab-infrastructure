@@ -183,6 +183,43 @@
   check_mode: false
   when: not ansible_check_mode
 
+# The second lock, Caddy's own refusal of a source outside the overlay ranges. A request
+# made on this node, to the Caddy container's address on its bridge, comes from the
+# bridge's gateway address, which no overlay range holds, so every name must get no answer
+# at all. A name that answers here has a handle in front of the lock (Caddy runs every
+# handle before an abort), and only the overlay guard is left between it and this network.
+- name: Find the Caddy container's address on its bridge
+  ansible.builtin.command:
+    argv:
+      - docker
+      - inspect
+      - --format
+      - "{% raw %}{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}{% endraw %}"
+      - caddy
+  register: edge_caddy_bridge
+  changed_when: false
+  check_mode: false
+  when: not ansible_check_mode
+
+- name: Check that the private listener refuses a source outside the overlay
+  ansible.builtin.command:
+    argv: >-
+      {{ ['curl', '--silent', '--output', '/dev/null', '--write-out', '%{http_code}', '--max-time', '10']
+         + ([] if edge_acme_production else ['--insecure'])
+         + ['--resolve', item.name ~ '.' ~ homelab_names ~ ':8443:' ~ edge_caddy_bridge.stdout.split()[0],
+            'https://' ~ item.name ~ '.' ~ homelab_names ~ ':8443/'] }}
+  loop: "{{ edge_private_sites }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: edge_private_outside
+  # curl's exit code tells a refusal from a fault: 92 (HTTP/2) or 52 (HTTP/1.1) is a
+  # connection Caddy closed after the TLS handshake with no reply. Nothing listening (7),
+  # no answer (28) or a bad certificate (60) would also show no HTTP code, for another reason.
+  failed_when: edge_private_outside.rc not in [52, 92]
+  changed_when: false
+  check_mode: false
+  when: not ansible_check_mode
+
 # Along the outsider's path: the LAN address is what the router forwards to. A private
 # name there must get no answer at all, over HTTPS or plain HTTP.
 - name: Check that the public listener does not serve a private name
