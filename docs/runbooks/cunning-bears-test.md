@@ -27,10 +27,13 @@ and the migrations. This runbook covers only how the homelab carries it.
   WireGuard. It is Docker-published, so the overlay guard is what keeps it off the LAN. The
   database and Seq sit on the stack's internal network (`172.31.10.0/24`).
 - Its Caddy believes `X-Forwarded-For` from `10.44.0.1` only, read from the right, so the
-  API's per-visitor limits see the visitor's address. It answers `cunningbears-seq.` only for
-  `10.44.0.0/24` and `10.44.1.0/24`, as node1's private listener does, so Seq stays closed
-  even if node1 ever served its name publicly. Any other name, the bare address among
-  them, gets no answer.
+  API's per-visitor limits see the visitor's address. It answers `cunningbears-seq.` only when
+  that address is in `10.44.0.0/24` or `10.44.1.0/24` (`client_ip`, which is the visitor the
+  edge names in `X-Forwarded-For`, and not the socket peer, which is always the edge), so Seq
+  stays closed even if node1 ever served its name publicly. Any other name, the bare
+  address among them, gets no answer. Checked on 2026-12-15 from node4's Docker host to this
+  Caddy's container address, a source in neither range: its Seq name, a made-up Seq name and
+  the bare address got no reply. The path through node1 was not tried.
 - The names fall under the homelab's wildcard, so there is no new certificate. The two
   public names are in `homelab-ddns`; `cunningbears-seq.` is an A record on `10.44.0.1`, like
   the other private names.
