@@ -13,7 +13,8 @@ are in [`audit-remediation-plan.md`](audit-remediation-plan.md); part of them wa
 One owner, four machines:
 
 - **the services my applications need**: replicated PostgreSQL and Redis, RabbitMQ,
-  SQLite and SFTP, plus MongoDB and an AWS emulator (LocalStack) for development;
+  SQLite, SFTP and a log server (Seq), plus MongoDB and an AWS emulator (LocalStack) for
+  development;
 - **self-hosted Git with CI**, application hosting behind one edge, and a password
   manager of my own (Vaultwarden);
 - **reachable from anywhere by me, over WireGuard**, and by nobody else;
@@ -28,7 +29,7 @@ One owner, four machines:
 | node1 | Caddy, Vault, SFTP, RabbitMQ, Sentinel, backup job | + TLS at the edge |
 | node2 | PostgreSQL primary, Redis, Sentinel | unchanged |
 | node3 | PostgreSQL standby, Redis, Sentinel, app host, Gitea + runner, SFTP mirror, backup copy | unchanged |
-| node4 | reinstalled headless 2026-11-22: controller on Wi-Fi, firewall, Fail2Ban and `wg1` since 2026-11-24; LocalStack since 2026-12-06; HomeLab Pulse, the company's site (behind the edge), MongoDB 8 and TheBulgariaWeLost (private) since 2026-12-07; a test copy of The Cunning Bears (public) since 2026-12-13 | headless server on `wg1` (10.44.0.4): controller + MongoDB 8, Vaultwarden, LocalStack, monitoring |
+| node4 | reinstalled headless 2026-11-22: controller on Wi-Fi, firewall, Fail2Ban and `wg1` since 2026-11-24; LocalStack since 2026-12-06; HomeLab Pulse, the company's site (behind the edge), MongoDB 8 and TheBulgariaWeLost (private) since 2026-12-07; a test copy of The Cunning Bears (public) since 2026-12-13; Seq (private) since 2026-12-15 | headless server on `wg1` (10.44.0.4): controller + MongoDB 8, Vaultwarden, LocalStack, Seq, monitoring |
 
 Every node is also a WireGuard endpoint for the owner's devices (M4).
 
@@ -48,6 +49,7 @@ Vaultwarden running: 2.8 GB of 7.3 available.
 | Vaultwarden | ~0.1 GB |
 | The company's site (its own kit, five containers; ~330 MB measured as the development server) | ~0.35 GB |
 | The Cunning Bears' test copy (five containers, ceilings add up to 2 GB; ~320 MB just after the start on 2026-12-13) | ~0.35 GB |
+| Seq (capped at 768 MiB; 60 to 85 MiB idle on 2026-12-15) | ~0.1 GB |
 | OS, Docker, Claude Code, Ansible | ~1.5 GB |
 | **Headroom** | **~0.7 GB** |
 
@@ -317,6 +319,35 @@ Each service goes through `/service-onboard`, which produces:
   and no backup. Public: `cunningbears.` and `cunningbears-api.<homelab_names>`; its Seq
   over WireGuard only ([runbook](runbooks/cunning-bears-test.md)). Left: the first
   administrator, which is the owner's step.
+- [x] **Seq**, a structured log server (the owner's decisions, 2026-12-15): 2026.2.17886,
+  pinned by digest, from role `seq` on node4, overlay only: the web UI and REST API on
+  `10.44.0.4:8097`, ingestion (CLEF and OTLP over HTTP) on `:5341`. Authentication is on
+  and writing needs an API key, one per source (`homelab`, `pulse`, `company`,
+  `cunningbears`). The free Individual licence, which the owner accepted. Events are kept
+  14 days (Debug and Verbose 2 days) and are not backed up, on purpose. The configuration
+  is backed up every night, encrypted, to node3, with an alert when the newest copy is over
+  26 hours old, and the drill restored it into a throwaway Seq on 2026-12-15 (7 keys, 6
+  signals, 3 retention rules, 17 s). A second run of `seq.yml` changes nothing, also after
+  `docker restart seq`. From node3 along a LAN route neither port answered and the overlay
+  guard counted the drops; over `wg1` the UI's `/health` gave 200 and an ingestion post
+  without a key gave 401.
+  Cost: 60 to 85 MiB of RAM idle, capped at 768 MiB; 100 000 test events of about 190 bytes
+  took about 19 MB of disk and 114 MiB of RAM; it stops taking events below 20 GiB free
+  ([runbook](runbooks/seq.md)). Not done:
+  - [ ] The private name `seq.homelab.<domain>`: it needs `edge.yml`, which restarts Caddy
+    on node1, and the owner has not approved that run. Until then Seq answers at
+    `http://10.44.0.4:8097` over WireGuard.
+  - [ ] Clients that send logs: the Pulse receiver by OTLP to `10.44.0.4:5341` (a separate
+    change, with .NET code and tests), the company's site and The Cunning Bears.
+  - [ ] A Pulse row for Seq. The public dashboard would list an application named `seq`,
+    so it goes in a later change with a full `pulse.yml` run, after the owner agrees.
+  - [ ] The Cunning Bears' test copy moves from its own Seq to this one, once this one is
+    proven (the owner, 2026-12-15).
+  - [ ] Host logs (journald and Docker, for example through Fluent Bit): a separate
+    decision.
+  - [ ] A reboot of node4, and a restore into the live instance's own data directory. The
+    drill restores into a throwaway directory, and the restart was proved with
+    `docker restart seq`.
 - [x] **LocalStack**: decided 2026-12-06: the last community image, pinned by digest and
   frozen (no auth token, no updates). Its state is disposable and not backed up. Deployed
   the same day: 4.14.0 (2026-02-26; `community-archive` is a later dev build), overlay
@@ -600,6 +631,12 @@ The audit added more, with recommendations, in
 | ~~Who sees the Pulse dashboard~~ | decided 2026-12-06: public behind Caddy with TLS (its anonymous read endpoints are written for it), so after M6 | — |
 | TheBulgariaWeLost in public | today private over WireGuard, in staging mode. Going public needs a public name, the project's own launch gates and the owner's word; node4's RAM budget would be revisited with it | nothing today |
 | The public edge on a machine that stops | node1 is the only public edge and its journal has ended without a shutdown ten times since 2026-11-05; on 2026-12-11 it stayed off for 85 minutes and every public and private name was down. Cheapest first: another socket, a new power supply, memtest86+ ([plan R2.6](audit-remediation-plan.md)). If it keeps stopping: a second machine ready to take the edge (its own certificate copy by the edge role; the router forward is the owner's step), or a replacement for node1 | every stop takes all names with it |
+| ~~Seq on node4~~ | decided 2026-12-15: yes, a log server on node4 | — |
+| ~~Seq's retention~~ | decided 2026-12-15: every event 14 days, Debug and Verbose events 2 days, the metrics Seq derives 14 days | — |
+| ~~Seq's backup~~ | decided 2026-12-15: the events are not backed up, only the configuration | — |
+| Seq's private name | decided 2026-12-15: `seq.homelab.<domain>`. It is not live: `edge.yml` restarts Caddy on node1, so every name drops for a few seconds, and the owner has not approved that run | the name; until then Seq answers at `http://10.44.0.4:8097` over WireGuard |
+| ~~The Cunning Bears' Seq~~ | decided 2026-12-15: the test copy moves to the platform's Seq once that one is proven. Not done | — |
+| Host logs in Seq | decided 2026-12-15: they come later, as a separate decision (journald and Docker, for example through Fluent Bit) | nothing today |
 
 ## Not doing
 

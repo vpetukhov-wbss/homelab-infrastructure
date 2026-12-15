@@ -36,6 +36,8 @@ edge_homelab_private_sites:
   - {name: rabbitmq, upstream: "http://{{ wg_overlay_ip }}:15672"}
   # TheBulgariaWeLost on node4, its own Caddy in plain HTTP (role bulgaria_archive).
   - {name: bulgaria, upstream: "http://{{ hostvars['node4-laptop'].wg_overlay_ip }}:8095"}
+  # Seq on node4 (role seq): the web UI and the API. Its ingestion port is behind no name.
+  - {name: seq, upstream: "http://{{ hostvars['node4-laptop'].wg_overlay_ip }}:{{ seq_ui_port }}"}
 
 # Public names: A records on the home address, kept current by homelab-ddns. A site
 # without an upstream answers 503 until its service is deployed.

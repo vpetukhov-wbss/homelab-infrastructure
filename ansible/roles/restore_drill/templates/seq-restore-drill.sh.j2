@@ -1,0 +1,144 @@
+#!/bin/bash
+# Managed by Ansible (homelab), role restore_drill: Seq's newest copy from node3, restored into a
+# throwaway Seq of the live one's version and restrictions (an unprivileged uid, a read-only root,
+# one capability, no network), then compared with the live Seq. Only names and counts are printed.
+#
+#   homelab-seq-restore-drill <copy>      stdin, a line each: the archive passphrase, Seq's storage key,
+#                                         the admin's password, the token of the automation key
+set -Eeuo pipefail
+umask 077
+export LC_ALL=C
+COPY="${1:?usage: homelab-seq-restore-drill <copy>}"
+IFS= read -r ARCHIVE_PASS
+IFS= read -r SEQ_KEY
+IFS= read -r ADMIN_PASS
+IFS= read -r AUTOMATION_TOKEN
+IMAGE="{{ image_seq }}"
+LIVE="http://{{ wg_overlay_ip }}:{{ seq_ui_port }}"
+OWNER="{{ seq_uid }}:{{ seq_uid }}"
+NAME=seq-drill
+start=$SECONDS
+# In memory, not on the disk: the decrypted copy, the storage key and the admin's password. A drill
+# that was killed leaves its directory until the next boot, and the next drill removes it.
+rm -rf /run/homelab-seq-drill.*
+work="$(mktemp -d /run/homelab-seq-drill.XXXXXX)"
+fail() { echo "FAILED: $*"; exit 1; }
+cleanup() {
+  local rc=$?
+  trap - EXIT
+  docker rm -f "$NAME" > /dev/null 2>&1 || true
+  rm -rf "$work"
+  exit "$rc"
+}
+trap cleanup EXIT
+# A throwaway left by a drill that was killed would hold the name.
+docker rm -f "$NAME" > /dev/null 2>&1 || true
+mkdir "$work/in" "$work/data" "$work/wrong"
+chown "$OWNER" "$work/data" "$work/wrong"
+# Seq's user reads the backup through a read-only mount.
+chmod 0755 "$work/in"
+
+printf '%s\n' "$ARCHIVE_PASS" \
+  | openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass stdin -in "$COPY" -out "$work/in/seq.seqbac" \
+  || fail "does not decrypt"
+[ -s "$work/in/seq.seqbac" ] || fail "empty after decrypting"
+chmod 0644 "$work/in/seq.seqbac"
+
+# The secrets reach the containers and curl through files, not through arguments.
+printf 'ACCEPT_EULA=Y\nSEQ_STORAGE_SECRETKEY=%s\n' "$SEQ_KEY" > "$work/env"
+# The same key with one character in the middle changed: it opens nothing.
+case "${SEQ_KEY:10:1}" in A) other=B ;; *) other=A ;; esac
+printf 'ACCEPT_EULA=Y\nSEQ_STORAGE_SECRETKEY=%s%s%s\n' "${SEQ_KEY:0:10}" "$other" "${SEQ_KEY:11}" > "$work/env-wrong"
+printf 'X-Seq-ApiKey: %s\n' "$AUTOMATION_TOKEN" > "$work/header"
+printf '%s\n' "$ADMIN_PASS" | python3 -I -c 'import json, sys
+print(json.dumps({"Username": "admin", "Password": sys.stdin.readline().rstrip("\n")}))' > "$work/login.json"
+
+# What the live container is restricted to, and no network.
+RESTRICT=(--cap-drop ALL --cap-add NET_BIND_SERVICE --security-opt no-new-privileges:true --read-only
+          --tmpfs "/tmp:rw,noexec,nosuid,size=64m" --user "$OWNER" --network none
+          --memory 768m --memory-swap 768m --pids-limit 256 --label homelab.drill)
+
+# The key reaches the container through its environment, not through docker's arguments. seqsvr takes
+# it only as an option, so for the two seconds a restore takes it is on that process's command line.
+# seqinit writes the configuration file that seqsvr restore needs (the image's entrypoint runs it too).
+restore() { # data directory, env file
+  docker run --rm "${RESTRICT[@]}" --env-file "$2" -v "$1:/data" -v "$work/in:/backups:ro" --entrypoint sh "$IMAGE" \
+    -c 'seqinit && exec seqsvr restore --backup=/backups/seq.seqbac --secret-key="$SEQ_STORAGE_SECRETKEY" -y'
+}
+
+if restore "$work/wrong" "$work/env-wrong" > "$work/wrong.log" 2>&1; then
+  fail "the copy was restored with a wrong storage key"
+fi
+grep -q 'secret key is incorrect' "$work/wrong.log" \
+  || fail "a wrong storage key was refused, but not for that reason: $(tail -n 2 "$work/wrong.log" | tr '\n' ' ')"
+restore "$work/data" "$work/env" > "$work/restore.log" 2>&1 \
+  || { tail -n 5 "$work/restore.log"; fail "the restore failed"; }
+
+docker run -d --name "$NAME" "${RESTRICT[@]}" --env-file "$work/env" -v "$work/data:/data" "$IMAGE" > /dev/null
+health=none
+for _ in $(seq 1 40); do
+  health="$(docker exec "$NAME" curl -s -o /dev/null -w '%{http_code}' --max-time 3 http://127.0.0.1/health 2> /dev/null || true)"
+  [ "$health" = 200 ] && break
+  sleep 3
+done
+[ "$health" = 200 ] || fail "the restored Seq did not become healthy: $(docker logs --tail 3 "$NAME" 2>&1 | tr '\n' ' ')"
+
+# The live Seq's answer, and the restored one's, to the same three questions. The automation key's
+# token opens the restored Seq only if the keys came back with their tokens.
+ask() { # live|drill, path, file
+  if [ "$1" = live ]; then
+    curl --silent --fail --max-time 30 --header "@$work/header" "$LIVE$2" > "$work/$1.$3"
+  else
+    docker exec -i "$NAME" curl --silent --fail --max-time 30 --header @- "http://127.0.0.1$2" < "$work/header" > "$work/$1.$3"
+  fi
+}
+for side in live drill; do
+  ask "$side" /api/apikeys keys || fail "$side Seq: the keys cannot be read"
+  ask "$side" '/api/signals?shared=true' signals || fail "$side Seq: the signals cannot be read"
+  ask "$side" /api/retentionpolicies rules || fail "$side Seq: the retention rules cannot be read"
+done
+login="$(docker exec -i "$NAME" curl -s -o /dev/null -w '%{http_code}' --max-time 15 -X POST -H 'Content-Type: application/json' \
+  --data-binary @- http://127.0.0.1/api/users/login < "$work/login.json")"
+[ "$login" = 200 ] || fail "the admin cannot sign in to the restored Seq (HTTP $login)"
+
+# The copy is up to a day old: what was made or deleted since is reported, not a failure. An empty
+# restore is one.
+summary="$(python3 -I - "$work" <<'PY'
+import json
+import sys
+
+work = sys.argv[1]
+
+
+def load(side, name):
+    with open(f"{work}/{side}.{name}") as handle:
+        return json.load(handle)
+
+
+def keys(items):
+    return {(k["Title"], k["TokenPrefix"], tuple(sorted(k["AssignedPermissions"])),
+             tuple((p["Name"], p["Value"]) for p in k["InputSettings"]["AppliedProperties"])) for k in items}
+
+
+def signals(items):
+    return {(s["Id"], s["Title"], tuple(f["Filter"] for f in s["Filters"])) for s in items}
+
+
+def rules(items):
+    return {(r["DataSource"], r["RetentionTime"], json.dumps(r.get("RemovedSignalExpression"), sort_keys=True)) for r in items}
+
+
+parts = []
+for name, label, shape in (("keys", "key", keys), ("signals", "signal", signals), ("rules", "retention rule", rules)):
+    live, drill = shape(load("live", name)), shape(load("drill", name))
+    if not drill:
+        print(f"the restored Seq has no {label}s")
+        sys.exit(1)
+    text = f"{len(drill)} {label}(s)"
+    if live - drill or drill - live:
+        text += f" ({len(live - drill)} made and {len(drill - live)} removed since the copy)"
+    parts.append(text)
+print(", ".join(parts))
+PY
+)" || fail "$summary"
+echo "restored and healthy in $((SECONDS - start))s: $summary; the admin signs in, the automation key opens it, a wrong storage key is refused"

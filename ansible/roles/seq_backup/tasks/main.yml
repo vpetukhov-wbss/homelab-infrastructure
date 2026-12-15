@@ -1,0 +1,145 @@
+---
+# Runs on node4 (the controller), after roles seq and company_backup.
+
+- name: Read the settings of the drop box
+  ansible.builtin.include_vars:
+    file: "{{ role_path }}/../company_backup/defaults/main.yml"
+    name: seq_drop
+
+- name: Look for Seq and for the drop box's key and passphrase
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - "{{ seq_stack_dir }}/seq.env"
+    - "{{ seq_drop.company_backup_key }}"
+    - "{{ seq_drop.company_backup_pass_file }}"
+  register: seq_backup_needs
+  become: true
+
+- name: Ask node3 whether its intake takes Seq's copies
+  ansible.builtin.command: grep -c seq-config /usr/local/sbin/company-backup-intake
+  register: seq_backup_intake
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  become: true
+  delegate_to: "{{ seq_drop.company_backup_target_host }}"
+
+- name: Require seq.yml and company-backup.yml first
+  ansible.builtin.assert:
+    that:
+      - seq_backup_needs.results | map(attribute='stat.exists') | min
+      - seq_backup_intake.rc == 0
+      - (vault_seq_api_tokens | default({})).backup is defined
+    fail_msg: Run playbooks/seq.yml and playbooks/company-backup.yml first.
+    quiet: true
+
+- name: Create the key's directory
+  ansible.builtin.file:
+    path: "{{ seq_backup_header_file | dirname }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  become: true
+
+- name: Store the key of the backup as a request header, for root only
+  ansible.builtin.copy:
+    content: "X-Seq-ApiKey: {{ vault_seq_api_tokens.backup }}\n"
+    dest: "{{ seq_backup_header_file }}"
+    owner: root
+    group: root
+    mode: "0600"
+  become: true
+  no_log: true
+  diff: false
+
+- name: Install the job
+  ansible.builtin.template:
+    src: seq-backup.sh.j2
+    dest: /usr/local/sbin/seq-backup
+    owner: root
+    group: root
+    mode: "0700"
+  become: true
+
+- name: Install the service and the timer
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/{{ item.name }}"
+    content: "{{ item.content }}"
+    mode: "0644"
+  loop:
+    - name: seq-backup.service
+      content: |
+        # Managed by Ansible (homelab), role seq_backup
+        [Unit]
+        Description=Copy Seq's configuration to {{ seq_drop.company_backup_target_host }}, encrypted
+        After=docker.service network-online.target
+        Wants=network-online.target
+        [Service]
+        Type=oneshot
+        ExecStart=/usr/local/sbin/seq-backup
+        TimeoutStartSec=10min
+        NoNewPrivileges=yes
+        PrivateTmp=yes
+    - name: seq-backup.timer
+      content: |
+        # Managed by Ansible (homelab), role seq_backup
+        [Unit]
+        Description=Nightly copy of Seq's configuration
+        [Timer]
+        OnCalendar={{ seq_backup_on_calendar }}
+        Persistent=true
+        RandomizedDelaySec=5m
+        [Install]
+        WantedBy=timers.target
+  loop_control:
+    label: "{{ item.name }}"
+  become: true
+  register: seq_backup_units
+
+- name: Enable the timer
+  ansible.builtin.systemd_service:
+    name: seq-backup.timer
+    enabled: true
+    state: started
+    daemon_reload: "{{ seq_backup_units.changed }}"
+  become: true
+  when: not ansible_check_mode
+
+# --- Effect ---------------------------------------------------------------------------
+- name: Run the job once
+  ansible.builtin.systemd_service:
+    name: seq-backup.service
+    state: started
+  become: true
+  changed_when: true
+  when: not ansible_check_mode
+
+- name: Read what was sent
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      journalctl -u seq-backup.service -n 20 --no-pager -o cat | grep -o 'sent seq-config-[^,]*, [0-9]* bytes' | tail -n 1
+    executable: /bin/bash
+  register: seq_backup_sent
+  changed_when: false
+  become: true
+  when: not ansible_check_mode
+
+- name: Assert that the copy arrived whole in node3's store
+  ansible.builtin.command:
+    argv:
+      - stat
+      - -c
+      - "%s"
+      - "{{ seq_drop.company_backup_store }}/{{ seq_backup_sent.stdout.split()[1] | regex_replace(',$', '') }}"
+  register: seq_backup_stored
+  until: seq_backup_stored.rc == 0
+  retries: 10
+  delay: 2
+  changed_when: false
+  failed_when: seq_backup_stored.rc != 0 or seq_backup_stored.stdout != seq_backup_sent.stdout.split()[2]
+  become: true
+  delegate_to: "{{ seq_drop.company_backup_target_host }}"
+  when: not ansible_check_mode

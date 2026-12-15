@@ -4,7 +4,7 @@
 > its password lives. No secret is written here. Owned together with the service catalog in
 > [architecture/overview.md](architecture/overview.md); update both when a service moves.
 
-Обновено: **2026-12-07**.
+Обновено: **2026-12-15**.
 
 Всичко е само през **WireGuard**: включи тунела на устройството си. Без него нищо от
 това не отговаря, а от интернет и от локалната мрежа не отговаря никога. Между самите
@@ -50,6 +50,7 @@ MongoDB е в друг файл: в командата горе напиши `mo
 | TheBulgariaWeLost (твоят архив) | `https://bulgaria.homelab.<домейна>`, само през WireGuard | още няма акаунт: точка 13 в [owner-checklist.md](owner-checklist.md) | избираш я сам |
 | The Cunning Bears (тестово копие) | публично `https://cunningbears.homelab.<домейна>` (от 2026-12-13); Seq `https://cunningbears-seq.homelab.<домейна>`, само през WireGuard | администратор: точка 15 в [owner-checklist.md](owner-checklist.md); Seq: `admin` | в `first-sign-in.txt` на node4 |
 | LocalStack (AWS за разработка) | `http://10.44.0.4:4566` | ключове `test` / `test` (приема всякакви) | — |
+| Seq (сървър за логове) | интерфейс и REST API: `http://10.44.0.4:8097`; за пращане на логове: `http://10.44.0.4:5341`; само през WireGuard. Името `https://seq.homelab.<домейна>` е планирано и още не работи: чака `edge.yml` и твоето „да“ (точка 16 в [owner-checklist.md](owner-checklist.md)) | `admin` | паролата и ключовете по източници: `scripts/show-passwords.sh`, в твой терминал на node4 |
 | Pulse (табло за наблюдение) | `http://10.44.0.4:8088`; публично `https://pulse.homelab.<домейна>` (от 2026-12-07) | — (само за четене) | — |
 | Сайтът на фирмата | публично `https://<домейна>` и порталът за получатели `https://portal.<домейна>` (от 2026-12-07); `https://www.<домейна>` пренасочва към `https://<домейна>` | — | — |
 | Сайтът на фирмата, администрация | `https://admin.homelab.<домейна>`, само през WireGuard | още няма акаунт (правите го заедно с Claude) | — |
@@ -84,6 +85,16 @@ Claude я сменя с ключа от хартията.
 минута-две, после е около секунда. Вътре в Lambda `boto3` намира LocalStack сам.
 **Рестарт на LocalStack или на node4 го изпразва:** не дръж там нищо, което не можеш да
 създадеш пак (например със скрипт или Terraform).
+
+**Seq:** пуснат на 2026-12-15 на node4. Приложението праща логове с ключа на своя източник
+(`homelab`, `pulse`, `company` или `cunningbears`), например със Serilog Seq sink:
+`serverUrl` е `http://10.44.0.4:5341`, а `apiKey` е ключът на източника. Събитие без ключ
+получава 401. Ключът сам слага свойството `Application` на всяко събитие, каквото и да пише
+в него. Събитията се пазят 14 дни (Debug и Verbose 2 дни) и не се копират, нарочно: копират
+се само настройките. Още никое приложение не праща към него. Тестовото копие на The Cunning
+Bears има свой собствен Seq (`https://cunningbears-seq.homelab.<домейна>`): той е отделен
+от този и остава, докато копието не се премести на новия (решено на 2026-12-15, още не е
+направено). Ключовете и новите източници: [runbook](runbooks/seq.md#sources-and-keys).
 
 **Pulse:** от 2026-12-07 показва и четирите машини (с имена `gateway`, `data-1`,
 `data-2`, `controller`) и 19 услуги. Не праща аларми: те идват както досега, от ntfy.
@@ -123,5 +134,6 @@ SFTP:        sftp -P 2022 homelab@10.44.0.1
 Не е нужно ти да пускаш нищо. Claude проверява всяка услуга по нейния протокол от адрес
 в диапазона на твоите устройства (`scripts/probe-as-device.sh`), по същия WireGuard път
 като лаптопа ти, а имената и с проверка на сертификата. Последно: **2026-12-07, 21 от 21**, с MongoDB и архива.
-Pulse и сайтът на фирмата още не са в тази проба. LocalStack има и проба за S3 и SQS:
-`scripts/localstack-smoke.py` (S3, SQS, Lambda и EventBridge).
+Pulse и сайтът на фирмата още не са в тази проба. Seq е добавен в скрипта за пробата, но
+от устройство още не е пускан: ще се пусне, след като заработи името му. LocalStack има и
+проба за S3 и SQS: `scripts/localstack-smoke.py` (S3, SQS, Lambda и EventBridge).

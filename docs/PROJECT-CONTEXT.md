@@ -25,7 +25,7 @@ The repository is **public**. Architecture, automation and runbooks belong in it
 Credentials, private keys and real inventory do not, and are git-ignored.
 
 **The goal** — one owner, these four machines, the services their applications need
-(plus MongoDB, Vaultwarden and LocalStack on node4), reachable from anywhere by the owner
+(plus MongoDB, Vaultwarden, LocalStack and Seq on node4), reachable from anywhere by the owner
 over WireGuard and by nobody else, encrypted backups with tested restores, and every
 machine rebuildable from a USB stick and one password — and the milestones towards it
 are in [`roadmap.md`](roadmap.md).
@@ -108,7 +108,7 @@ addresses (narrowed from .10–.254 on 2026-12-04).
 | **node1** | Caddy (public 80/443), Vault, SFTP primary, Redis Sentinel, RabbitMQ, backup job | The security boundary. Its disk is the least busy, which is why the broker and backups live here. |
 | **node2** | PostgreSQL **primary**, Redis, Sentinel | Newest CPU of the three. (It does *not* have a second data disk — see §2.) |
 | **node3** | PostgreSQL standby, Redis, Sentinel, nginx app host, SQLite, Gitea + Actions runner, SFTP mirror | Twice the disk of the others (466 G) — repositories, application data and the mirror all need space. Read-mostly database load leaves headroom. |
-| **laptop → node4** | Ansible controller, LocalStack (since 2026-12-06), HomeLab Pulse receiver and dashboard (since 2026-12-07), the company's site (since 2026-12-07: its own deployment kit, a Caddy, three ASP.NET sites and PostgreSQL 18, on the overlay only behind node1's Caddy; about 330 MB of RAM, measured as the development server), MongoDB 8 (since 2026-12-07: single-node replica set, no HA, ~140 MB idle), TheBulgariaWeLost (since 2026-12-07: the owner's community archive, private, ~1.5 GB idle; [runbook](runbooks/bulgaria-archive.md)) and a test copy of The Cunning Bears (since 2026-12-13: five containers, public behind node1's Caddy, ~320 MB idle; [runbook](runbooks/cunning-bears-test.md)). Planned: Vaultwarden | Only AVX CPU, only SSD, most RAM (7.3 GB). CI stays on node3 so the password manager and MongoDB never share a host with CI. The company's site stayed where it already ran as a development server. |
+| **laptop → node4** | Ansible controller, LocalStack (since 2026-12-06), HomeLab Pulse receiver and dashboard (since 2026-12-07), the company's site (since 2026-12-07: its own deployment kit, a Caddy, three ASP.NET sites and PostgreSQL 18, on the overlay only behind node1's Caddy; about 330 MB of RAM, measured as the development server), MongoDB 8 (since 2026-12-07: single-node replica set, no HA, ~140 MB idle), TheBulgariaWeLost (since 2026-12-07: the owner's community archive, private, ~1.5 GB idle; [runbook](runbooks/bulgaria-archive.md)), a test copy of The Cunning Bears (since 2026-12-13: five containers, public behind node1's Caddy, ~320 MB idle; [runbook](runbooks/cunning-bears-test.md)) and Seq (since 2026-12-15: the log server, on the overlay only, ~60 to 85 MiB idle and capped at 768 MiB; [runbook](runbooks/seq.md)). Planned: Vaultwarden | Only AVX CPU, only SSD, most RAM (7.3 GB). CI stays on node3 so the password manager and MongoDB never share a host with CI. The company's site stayed where it already ran as a development server. |
 
 ### Placement decisions worth understanding
 
@@ -721,6 +721,11 @@ booted without a watchdog. The role now asks which driver owns `watchdog0`.
   over 30 s said 0.45 (MongoDB alone 0.29). Measure `cpu.stat` over half a minute before
   acting on the tile. The role has run that check every 15 s since 2026-12-11; the archive
   then measured 0.26 cores (MongoDB 0.09) and the tile 0.06.
+- **Seq's container needs one capability, and its restore needs `seqinit` first.** The
+  server binary carries `NET_BIND_SERVICE` as a file capability, so with `cap_drop: ALL`
+  alone the exec fails; the role adds it back. `seqsvr restore` stops with "No configuration
+  file could be found at /data/Seq.json" until `seqinit` has written it, so the restore runs
+  `seqinit && exec seqsvr restore` ([runbook](runbooks/seq.md#restore)).
 
 ### Toolchain mechanics
 

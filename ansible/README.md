@@ -52,6 +52,7 @@ instead of trusting names.
 | `data-primary.yml` | node2 | `redis_topology`, `postgres_primary` | Finds the live Redis master first |
 | `data-replica.yml` | node3 | `redis_topology`, `postgres_replica` | Same; bootstraps the standby with `pg_basebackup` |
 | `sentinels.yml` | node1–3 | `redis_topology`, `redis_sentinel` | One Sentinel at a time, then a quorum check |
+| `seq.yml` | node4 | `seq` | Seq, the log server, on the overlay only. Needs the vault file that `scripts/create-seq-secrets.sh` makes once, and refuses to run without `seq_accept_eula: true`. Sets Seq up through its API, so a second run changes nothing; asserts the published ports and the process's own capabilities ([runbook](../docs/runbooks/seq.md#deploy)) |
 | `edge.yml` | node1 | `edge` | Restarts Caddy when the Caddyfile changes |
 | `app-host.yml` | node3 | `app_host` | |
 | `rabbitmq.yml` | node1 | `rabbitmq` | |
@@ -63,9 +64,10 @@ instead of trusting names.
 | `bulgaria.yml` | node4 | `bulgaria_archive` | TheBulgariaWeLost; needs `edge.yml` and the company's mail settings ([runbook](../docs/runbooks/bulgaria-archive.md)) |
 | `bulgaria-backup.yml` | node4 | `bulgaria_backup` | Its nightly copy, through the same drop box; the run takes one copy |
 | `localstack.yml` | node4 | `localstack` | On a rootless Docker daemon of its own account; ends with an S3, SQS, Lambda and EventBridge smoke test |
+| `seq-backup.yml` | node4 | `seq_backup` | Seq's configuration, never its events, copied to node3 every night at 23:50 UTC, encrypted, through the drop box and intake of `company-backup.yml` ([runbook](../docs/runbooks/seq.md#backup)) |
 | `pulse.yml` | node1–4; node4 | `pulse_agent`; `pulse_server` | Run it whole: the first play reads each node's hardware for the second. Builds from the commit, refuses uncommitted changes ([runbook](../docs/runbooks/pulse.md)) |
 | `controller.yml` | node4 | `persistent_session`, `restore_drill_schedule` | User-level, needs no become password |
-| `restore-drill.yml` | node4 | `restore_drill` | Not in `site.yml`: deploys nothing. Monthly, by a timer on node4 |
+| `restore-drill.yml` | node4 | `restore_drill` | Not in `site.yml`: deploys nothing. Monthly, by a timer on node4. `--tags seq` runs the Seq step ([runbook](../docs/runbooks/seq.md#restore)) |
 | `recovery-bundle.yml` | node4 | tasks in the play | Not in `site.yml`. The controller's encrypted bundle, `/etc/wireguard` included |
 
 On a machine built from scratch, this order matters. node3's exports snapshot Gitea and
@@ -93,6 +95,8 @@ the app host's SQLite, and the backup pulls those exports.
 | `node_exports` | On node3: the sync account, plus SQLite and Gitea snapshots published for the backup. Backup copies pushed by node1 move at once from the drop box to `/srv/homelab-backups`, outside the account's reach |
 | `app_host` | nginx + SQLite for applications, on the overlay only |
 | `localstack` | On node4: LocalStack (AWS emulator, last free release) on a rootless Docker daemon, overlay only |
+| `seq` | On node4: Seq, the structured log server, in one container with a read-only root, an unprivileged uid and one capability, overlay only. The ingest keys (one per source), signals and retention rules are set through Seq's API by `seq-reconcile`; asserts the published ports and the process's own capabilities ([runbook](../docs/runbooks/seq.md#deploy)) |
+| `seq_backup` | On node4: a nightly copy of Seq's configuration (no events), encrypted, decrypted again to check it, and pushed to node3's drop box. node3's check (role `alerts`) fires when the newest copy is older than 26 hours ([runbook](../docs/runbooks/seq.md#backup)) |
 | `pulse_agent` | HomeLab Pulse's collector on every node: systemd timers, a per-node token, SMART and Docker producers with their own accounts |
 | `pulse_server` | On node4: Pulse's receiver and dashboard, built from the committed tree and tagged by its hash, overlay only. Asserts the publish addresses, the hidden ingest and that every node reports |
 | `rabbitmq` | RabbitMQ 3.13 + management UI, on the overlay only, with an absolute memory cap |

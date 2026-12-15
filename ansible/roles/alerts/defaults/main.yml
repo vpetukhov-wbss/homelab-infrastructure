@@ -14,9 +14,14 @@ alerts_sentinel_master: homelab-redis
 # those of the backup and node_exports roles.
 alerts_age_checks: >-
   {{ (alerts_age_checks_edge if 'edge' in group_names else [])
-     + (alerts_age_checks_copies if 'data_replica' in group_names else []) }}
+     + (alerts_age_checks_copies if 'data_replica' in group_names else [])
+     + (alerts_age_checks_seq if 'data_replica' in group_names and vault_seq_secret_key is defined else []) }}
 alerts_age_checks_edge:
   - { key: backup, what: backup archive, dir: "/home/{{ ansible_user }}/backups", pattern: "homelab-*.tar.gz.enc" }
 alerts_age_checks_copies:
   - { key: backup-copy, what: backup copy, dir: /srv/homelab-backups, pattern: "homelab-*.tar.gz.enc" }
   - { key: exports, what: export of SQLite and Gitea, dir: /srv/homelab-sync/data/exports/current, pattern: EXPORTED_AT }
+# The company drop box's store (role company_backup) also holds Seq's nightly copy (role seq_backup).
+# It is checked only where Seq's secrets exist, which is where that backup can run.
+alerts_age_checks_seq:
+  - { key: seq-backup, what: Seq configuration backup, dir: /srv/company-backups, pattern: "seq-config-*.seqbac.enc" }

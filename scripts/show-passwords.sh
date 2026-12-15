@@ -33,6 +33,28 @@ printf 'Адресите: docs/connect.md\n\n'
       printf "  %-36s %s\n", label, value
       label = ""
     }'
+# Seq's file exists once scripts/create-seq-secrets.sh has run. Its two machine keys
+# (ansible, backup) are not for the owner; the other keys each belong to one log source.
+seq_secrets=../inventory/group_vars/homelab/seq.yml
+if [ -f "$seq_secrets" ]; then
+  "$HOME/homelab/.venv/bin/ansible-vault" view "$seq_secrets" |
+    awk '
+      /^vault_seq_admin_password:/ { label = "Seq, потребител admin:" }
+      /^[^ #]/                     { in_tokens = ($0 ~ /^vault_seq_api_tokens:/) }
+      in_tokens && /^  [a-z]+:/ {
+        name = $1
+        sub(/:$/, "", name)
+        if (name != "ansible" && name != "backup") label = "Seq, ключ за " name ":"
+      }
+      label {
+        value = $0
+        sub(/^[^:]*:[ ]*/, "", value)
+        gsub(/^["\047]|["\047]$/, "", value)
+        printf "  %-36s %s\n", label, value
+        label = ""
+      }'
+  printf '\nSeq: https://seq.homelab.<домейна>, само през WireGuard. Ключът за един източник е само за него.\n'
+fi
 printf '\nSFTP: без парола, с ключа на лаптопа ти.\n'
 printf 'Vault: твоята парола от инициализацията (не е записана на node4).\n\n'
 read -rp 'Натисни Enter, когато си готов: прозорецът се изчиства и затваря. ' _

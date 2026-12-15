@@ -8,6 +8,7 @@
 | Second disk | node3 `/srv/homelab-backups/`, root only (node3 prunes copies older than 30 days, and always keeps the newest 14) |
 | The company site's database | node3 `/srv/company-backups/company-wbss-YYYYMMDDTHHMMSSZ.dump.enc`, root only, 14 days; node4 keeps the kit's own dumps, unencrypted, in `/var/lib/wbss/backups/` (14 days; linked from the kit's `deploy/backups`). Not in node1's archive: [below](#the-company-sites-database) |
 | TheBulgariaWeLost (database, files, journal of deleted accounts) | node3 `/srv/company-backups/archive-bulgaria-YYYYMMDDTHHMMSSZ.tar.enc`, root only, 14 days. Backup, drill and restore: [bulgaria-archive](bulgaria-archive.md#backup) |
+| Seq's configuration (API keys with their tokens, signals, retention rules, settings, users, dashboards; no events) | node3 `/srv/company-backups/seq-config-YYYYMMDDTHHMMSSZ.seqbac.enc`, root only, 14 days; Seq's own last 7 stay on node4 in `/opt/homelab/seq/data/Backups`. Backup, drill and restore: [below](#seq) |
 
 node1 pushes each copy into the drop box `/srv/homelab-sync/data/backups/`.
 `homelab-backup-intake.path` moves it out at once into `/srv/homelab-backups/`, which node1's
@@ -64,8 +65,9 @@ Run every restore into the **current primary/master** — discover them first
 
 Not in the archive, on purpose: LocalStack (disposable), HomeLab Pulse's SQLite on
 node4 (telemetry that rebuilds itself; restore means redeploy, [pulse.md](pulse.md#data)),
-and two with copies of their own: the company site's database ([below](#the-company-sites-database))
-and TheBulgariaWeLost, which runs its own MongoDB ([bulgaria-archive](bulgaria-archive.md#backup)).
+and three with copies of their own: the company site's database ([below](#the-company-sites-database)),
+TheBulgariaWeLost, which runs its own MongoDB ([bulgaria-archive](bulgaria-archive.md#backup)),
+and Seq's configuration ([below](#seq)). Seq's events are in no backup, on purpose.
 
 ## MongoDB
 
@@ -138,6 +140,43 @@ do not ([secrets-management](../security/secrets-management.md)). These steps ha
 run against the live site: the drill below proves the copy, its decryption and
 `pg_restore`, and `scripts/restore.sh` is the kit's own, rehearsed in its CI (it asks before it replaces anything).
 
+## Seq
+
+Since 2026-12-15 (role `seq_backup`, `playbooks/seq-backup.yml`). Only Seq's configuration is
+backed up: the API keys with their tokens, signals, retention rules, settings, users and
+dashboards. The events are not, on purpose (the owner's decision of 2026-12-15). Seq keeps them 14
+days (Debug and Verbose events 2 days).
+
+Seq's own backup runs at 23:30 UTC into `/opt/homelab/seq/data/Backups` on node4. The last 7 stay
+there, so they share node4's fate. The copy that leaves node4 is made at 23:50 UTC by
+`seq-backup.timer`. It asks Seq for a fresh backup through the API with the `backup` key (System
+permission only), encrypts it with the company backup's passphrase, decrypts it again to compare,
+and pushes it to node3's `company-drop` account. The intake there moves it into
+`/srv/company-backups` and deletes copies older than 14 days by the date in the name. An alert
+fires when the newest copy is older than 26 h ([alerts](alerts.md)).
+
+To restore, follow [seq](seq.md#restore). It needs a Seq of exactly the version that made the copy,
+the storage key (`vault_seq_secret_key`) and the passphrase (on node4
+`/etc/homelab-company-backup/passphrase`; elsewhere `vault_backup_passphrase`). After an image bump,
+take a fresh copy at once (`seq-backup.yml`): a copy of the old version does not restore into the
+new one.
+
+Tested: the drill. It restores the newest copy from node3 into a throwaway Seq of the live image,
+with the same restrictions and no network, and compares its keys, signals and retention rules with
+the live Seq's. It checks that the admin signs in, that the automation key opens it and that a
+wrong storage key is refused. The monthly timer on node4 runs it with the other drills, once the
+controller's checkout has this change and `seq.yml` is in the vault. To run only this step, from
+`ansible/` on node4:
+
+~~~bash
+~/homelab/.venv/bin/ansible-playbook playbooks/restore-drill.yml --tags seq
+~~~
+
+First run, 2026-12-15: restored and healthy in 17 s, 7 keys, 6 signals, 3 retention rules. Not
+tested: a restore into the live instance's own data directory (stop the container, set the data
+aside, restore, start). The drill proves the command in a throwaway directory, not the swap on the
+live one.
+
 ## Drill (about monthly; an untested backup is a guess)
 
 From `ansible/` on node4:
@@ -205,7 +244,8 @@ empty, so this proves the path, not a recovery time.
 **2026-12-07**, the first with MongoDB: every step `ok`, `mongodb` included, both users with
 their passwords. The server was still empty, so this proves the path, not a recovery time.
 **TheBulgariaWeLost** has its own step too (tag `bulgaria`,
-[bulgaria-archive](bulgaria-archive.md#restore-drill)).
+[bulgaria-archive](bulgaria-archive.md#restore-drill)). Seq's configuration has its own step too
+(tag `seq`, [above](#seq)).
 
 Not covered: rebuilding a machine. A database whose
 name has other characters than letters, digits, `_` and `-` fails the backup.

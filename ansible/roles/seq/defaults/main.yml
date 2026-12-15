@@ -1,0 +1,38 @@
+---
+# Seq, the structured log server, on the controller (node4). The ports, the name, the stack
+# directory, the uid and the licence decision are in inventory/group_vars/all/seq.yml, the
+# image's pin in images.yml, the secrets in ansible-vault.
+seq_container: seq
+
+# Measured on node4 on 2026-12-15: 61 MiB idle, 114 MiB after 100 000 events of about 190 bytes
+# each on disk. The limit is a ceiling, and the swap is off for the container.
+seq_memory: 768m
+seq_cpus: "1.0"
+seq_pids: 256
+
+# One ingest key per source: the key stamps its Application property on every event it carries,
+# whatever the event says, so one source cannot pass as another. Each name needs a token in
+# vault_seq_api_tokens, and a client that sends with it.
+seq_sources: [homelab, pulse, company, cunningbears]
+
+# The owner's decision of 2026-12-15: every event is kept 14 days, Debug and Verbose events
+# 2 days, and the metrics Seq derives 14 days. Events are not backed up (docs/runbooks/seq.md).
+seq_retention_days: 14
+seq_retention_days_debug: 2
+seq_retention_days_metrics: 14
+
+# Seq stops taking events when the volume has less than this free, which protects the other
+# services on the same disk. Its own default is 4 GiB.
+seq_minimum_free_storage_bytes: 21474836480   # 20 GiB
+
+# Seq writes its own backup of its configuration (keys, signals, retention, users, dashboards;
+# no events) into data/Backups every day at this UTC time and keeps the last few: a second copy,
+# on node4 itself. The copy that leaves node4 is made by role seq_backup at 23:50, through the API.
+seq_backup_utc_time: "23:30:00"
+seq_backups_to_keep: 7
+seq_instance_title: HomeLab Seq
+
+# Seq nags until it is told that the storage key is backed up. The role does not claim it: set this
+# in inventory/group_vars/all/seq.yml once a recovery bundle (scripts/make-recovery-bundle.sh) that
+# holds inventory/group_vars/homelab/seq.yml is kept somewhere other than node4.
+seq_secret_key_is_backed_up: false
