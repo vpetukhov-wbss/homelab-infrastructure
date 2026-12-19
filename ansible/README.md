@@ -66,7 +66,7 @@ instead of trusting names.
 | `localstack.yml` | node4 | `localstack` | On a rootless Docker daemon of its own account; ends with an S3, SQS, Lambda and EventBridge smoke test |
 | `seq-backup.yml` | node4 | `seq_backup` | Seq's configuration, never its events, copied to node3 every night at 23:50 UTC, encrypted, through the drop box and intake of `company-backup.yml` ([runbook](../docs/runbooks/seq.md#backup)) |
 | `pulse.yml` | node1–4; node4 | `pulse_agent`; `pulse_server` | Run it whole: the first play reads each node's hardware for the second. Builds from the commit, refuses uncommitted changes ([runbook](../docs/runbooks/pulse.md)) |
-| `controller.yml` | node4 | `persistent_session`, `restore_drill_schedule` | User-level, needs no become password |
+| `controller.yml` | node4 | `persistent_session`, `restore_drill_schedule` | The drill's schedule is a system unit and takes node4's become password from the vault |
 | `restore-drill.yml` | node4 | `restore_drill` | Not in `site.yml`: deploys nothing. Monthly, by a timer on node4. `--tags seq` runs the Seq step ([runbook](../docs/runbooks/seq.md#restore)) |
 | `recovery-bundle.yml` | node4 | tasks in the play | Not in `site.yml`. The controller's encrypted bundle, `/etc/wireguard` included |
 
@@ -105,7 +105,7 @@ the app host's SQLite, and the backup pulls those exports.
 | `wifi_power_save` | On node4: Wi-Fi power saving off, bound to the interface. Asserts the live setting |
 | `lan_address` | Pins the address a server already holds as static (netplan `90-homelab-lan.yaml`), because the router cannot reserve addresses. Moves the hand-written files it replaces aside as `*.pre-homelab` and installs `/usr/local/sbin/homelab-lan-rollback`, which puts them back. Applies under a dead-man timer that runs that script if the host stops answering, reconnects over the address from the controller, and asserts no DHCP lease, a static default route and the resolvers |
 | `lxd_disabled` | On every node: empties the `lxd` group, masks the installer socket, disables the LXD snap (never one with instances). Asserts all |
-| `restore_drill_schedule` | On node4: the monthly user timer that runs `restore-drill.yml` |
+| `restore_drill_schedule` | On node4: the monthly system timer that runs `restore-drill.yml` from `main` |
 | `restore_drill` | Restores the newest archive into throwaway containers without a network, in a RAM mount, and checks every part ([runbook](../docs/runbooks/backup-restore.md)) |
 | `persistent_session` | On node4: every interactive SSH login attaches to the tmux session `main`, which outlives the connection and looks like a plain terminal (no status bar, mouse left to the client). Asserts that logind does not kill it and that the running session shows no bar |
 

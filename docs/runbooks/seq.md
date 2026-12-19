@@ -259,9 +259,8 @@ signal(s), 3 retention rule(s); the admin signs in, the automation key opens it,
 refused".
 
 The monthly timer on node4 (`homelab-restore-drill.timer`, role `restore_drill_schedule`) runs the
-whole `restore-drill.yml` on the 25th at about 03:00 UTC, from the controller's checkout, so the Seq
-step joins it once that checkout has this change and `seq.yml` is in the vault. The result is only in
-the journal (`journalctl --user -u homelab-restore-drill`), and nothing alerts on a failure.
+whole `restore-drill.yml` from `main` on the 25th at about 03:00 UTC. The result is in the journal
+(`journalctl -u homelab-restore-drill`), and a failed run is alerted as a failed unit.
 
 ## Lost admin password
 

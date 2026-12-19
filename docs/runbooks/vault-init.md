@@ -43,38 +43,32 @@ bash ~/Projects/homelab-infrastructure/scripts/vault-init.sh
 ~~~
 
 `scripts/vault-init.sh` stops unless Vault answers and is not initialised yet, so anyone
-else's init is noticed. Then it:
-1. initialises with one key, and shows only the key, in 11 groups of four, until the
-   owner has it on paper and in the password manager;
-2. clears it from the screen and from the tmux history (tmux keeps a cleared screen
-   there, `scroll-on-clear`);
-3. asks for it back from paper at a hidden prompt, and names the first group that
-   differs, so a bad copy shows now and not at the next restart;
-4. unseals with it through `sys/unseal` on standard input. `vault operator unseal` reads
+else's init is noticed. What the owner reads is in Bulgarian, and nothing typed or pasted is
+echoed. It then:
+1. initialises with one key and makes a 20-character password for the login `vpetukhov`,
+   shows both once, to be saved in Bitwarden, and clears the screen;
+2. asks for the key back (pasted, spaces do not matter); Enter alone shows both again;
+3. unseals with it through `sys/unseal` on standard input. `vault operator unseal` reads
    only from a terminal, and an argument would show in node1's process list;
-5. runs `scripts/vault-bootstrap.sh` with the root token in its environment, and retries
-   it on a typo in the new password. The bootstrap revokes the token, so it is never
-   shown and nobody has to keep it.
+4. runs `scripts/vault-bootstrap.sh` with the root token in its environment and the password
+   on standard input. The bootstrap revokes the token, so it is never shown and nobody has
+   to keep it.
+
+The script changed on 2026-12-19: that day the earlier one (key in groups, a password typed
+twice, a visible "Enter to type it again" prompt) stopped the owner twice, and a key pasted
+at the visible prompt went into a chat with the terminal's output.
 
 Never put the key in the repository, a chat, a ticket or a file on a node. Losing it means
 losing everything Vault holds.
 
-`Ctrl-b` does not reach tmux from the owner's SSH client, so the owner never opens a
-window. Claude opens it with `tmux new-window -n vault-init '<command>'`, without `-d`: the
-attached client switches to it, and the window closes when the command ends, which
-brings the owner back to Claude. Claude never reads that window. On 2026-12-06 a window
-opened with `-d`, plus an instruction to press `Ctrl-b`, left the owner stuck.
+`Ctrl-b` does not reach tmux from the owner's SSH client. The owner runs the script in an
+SSH terminal of their own on node4.
 
-Tested before the owner ran it: 14 checks against a throwaway Vault 2.2.2 on node1, with
-no network, run inside a separate tmux server the way the owner runs it. They covered:
-- the key shown in 11 groups, and absent from the tmux history after Enter and after
-  `show`;
-- the root token never on screen;
-- a wrong character in group 5 reported as group 5;
-- the right key accepted with its spaces, and Vault unsealed;
-- differing passwords offering a retry;
-- the full setup: checks, revocation and the AppRole saved in ansible-vault;
-- a second run refusing, because Vault is already initialised.
+Tested on 2026-12-19 before the owner ran it, through a pseudo-terminal against a throwaway
+Vault 2.2.2 on node1 with the live configuration, no network and its data in RAM: an empty
+paste shows the key and password again; a wrong paste is refused and not echoed; the key is
+accepted with spaces; neither secret appears after the screen that shows them; the generated
+password logs in; the AppRole takes a snapshot.
 
 ### Reset an empty Vault (as on 2026-12-05)
 
@@ -114,10 +108,12 @@ runs Claude Code:
 
 ~~~bash
 sh ~/Projects/homelab-infrastructure/scripts/vault-unseal.sh
-# type the unseal key at the hidden prompt; the status it prints must say Sealed false
+# type the unseal key at the hidden prompt, spaces or not; it ends with "ГОТОВО: Vault е отключен."
 ~~~
 
-By hand, on node1:
+By hand, on node1. Type the key **without** the spaces between the paper groups: `vault operator
+unseal` sends them as they are and answers `'key' must be a valid hex or base64 string`, which is
+what stopped the unseal on 2026-12-19, before the script cleaned the key itself:
 
 ~~~bash
 docker exec -it vault vault operator unseal -address=https://127.0.0.1:8200 -ca-cert=/vault/tls/vault.crt

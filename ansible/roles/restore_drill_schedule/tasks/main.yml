@@ -1,40 +1,73 @@
 ---
-# The restore drill runs by itself once a month. A user unit of the controller's account:
-# it needs that account's SSH key and vault password, and the account lingers
-# (persistent_session), so the timer runs without a login. The result line stays in the
-# journal: journalctl --user -u homelab-restore-drill
-- name: Create the user unit directory
-  ansible.builtin.file:
-    path: "{{ ansible_facts.env.HOME }}/.config/systemd/user"
-    state: directory
+# The restore drill runs by itself once a month (homelab-restore-drill.timer). The result
+# line stays in the journal: journalctl -u homelab-restore-drill
+- name: Install the wrapper that runs the drill from main
+  ansible.builtin.template:
+    src: homelab-monthly-drill.sh.j2
+    dest: /usr/local/bin/homelab-monthly-drill
+    owner: root
+    group: root
     mode: "0755"
+    validate: bash -n %s
+  become: true
 
 - name: Install the restore drill service and timer
-  ansible.builtin.copy:
-    src: "{{ item }}"
-    dest: "{{ ansible_facts.env.HOME }}/.config/systemd/user/{{ item }}"
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
     mode: "0644"
   loop:
     - homelab-restore-drill.service
     - homelab-restore-drill.timer
+  become: true
 
 - name: Enable the monthly timer
   ansible.builtin.systemd:
     name: homelab-restore-drill.timer
-    scope: user
     enabled: true
     state: started
     daemon_reload: true
-  environment:
-    XDG_RUNTIME_DIR: "/run/user/{{ ansible_facts.user_uid }}"
+  become: true
   when: not ansible_check_mode
+
+# The user units this role installed until 2026-12-19; two timers would run two drills.
+- name: Look for the old user timer
+  ansible.builtin.stat:
+    path: "{{ ansible_facts.env.HOME }}/.config/systemd/user/homelab-restore-drill.timer"
+  register: restore_drill_old
+
+- name: Remove the old user units
+  when: restore_drill_old.stat.exists and not ansible_check_mode
+  block:
+    - name: Stop and disable the old user timer
+      ansible.builtin.systemd:
+        name: homelab-restore-drill.timer
+        scope: user
+        enabled: false
+        state: stopped
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ ansible_facts.user_uid }}"
+
+    - name: Delete the old user unit files
+      ansible.builtin.file:
+        path: "{{ ansible_facts.env.HOME }}/.config/systemd/user/{{ item }}"
+        state: absent
+      loop:
+        - homelab-restore-drill.timer
+        - homelab-restore-drill.service
+
+    - name: Reload the user manager
+      ansible.builtin.systemd:
+        scope: user
+        daemon_reload: true
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ ansible_facts.user_uid }}"
 
 - name: Read when the drill runs next
   ansible.builtin.systemd:
     name: homelab-restore-drill.timer
-    scope: user
-  environment:
-    XDG_RUNTIME_DIR: "/run/user/{{ ansible_facts.user_uid }}"
   register: restore_drill_timer
   when: not ansible_check_mode
 

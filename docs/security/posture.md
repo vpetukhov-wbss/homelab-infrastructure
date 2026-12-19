@@ -482,7 +482,12 @@ archives, **encrypted** as everywhere else; the passphrase never goes onto it. W
 stick gets what whoever takes node1's disk gets: ciphertext (AES-256, 200k iterations) and the
 file names and times, which show when the backups ran. The sticks are not encrypted themselves
 and sit beside the machines, so theft or fire in the house takes the copies with the machines;
-that is what the off-site copy is for. New access: node2 and node4 log in to node3 as the
+that is what the off-site copy is for. Since 2026-12-19 every stick also holds the copies of the
+company site's database, TheBulgariaWeLost and Seq's configuration (14 days, encrypted with
+the same passphrase). **That widens what root on node1, the machine that faces the Internet,
+can read:** it holds the passphrase for its own nightly job and now these copies, so a
+compromise of node1 exposes the personal data in them. Accepted by adding them to every stick
+on the owner's word; a separate passphrase for these three would close it. New access: node1, node2 and node4 log in to node3 as the
 account `homelab-usb` (no docker, no sudo), each with a key limited to its own overlay address
 and forced to `rrsync -ro` on a directory that holds only encrypted archives and their checksums;
 node3's host key is pinned on them. node3's store is not reachable with those keys. The job
