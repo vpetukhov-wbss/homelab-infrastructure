@@ -216,6 +216,7 @@
     group: root
     mode: "0644"
   loop:
+    - homelab-usb-mount.service
     - homelab-usb-backup.service
     - homelab-usb-backup.timer
   become: true

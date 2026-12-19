@@ -8,7 +8,11 @@
 usb_backup_label: HLBACKUP
 usb_backup_mount: /srv/usb-backup
 # nofail: a missing stick must never stop a boot (node3 already ends its boot degraded).
-usb_backup_mount_opts: nofail,noatime,x-systemd.device-timeout=5s
+# The device timeout is 30 s, not 5: on node3's first reboot with the stick in (2026-12-19) the
+# kernel saw it at 3.6 s, but its by-label link came after 5 s and the mount was given up,
+# so the stick stayed unmounted until someone noticed. nofail keeps a missing stick from
+# stopping the boot; the timeout only bounds how long the boot waits for a slow one.
+usb_backup_mount_opts: nofail,noatime,x-systemd.device-timeout=30s
 # true: the role fails on a machine without a stick. Set false to rebuild a machine before
 # its stick is back; the alert then reports the missing stick until it is.
 usb_backup_stick_required: true

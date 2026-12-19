@@ -125,8 +125,8 @@ went up on node4 in the project's staging mode, private behind the edge
 was restored into a throwaway stack. It has no account yet.
 Stage 9, 2026-12-19: a formatted USB stick in every node holds the newest 21 encrypted
 archives, read back from the stick and compared with their source
-([runbook](runbooks/backup-restore.md#usb-sticks)). Left: a reboot with the sticks in, and the
-alert drop-in that waits for its loader.
+([runbook](runbooks/backup-restore.md#usb-sticks)). Left: a second reboot with the mount fix in
+(node3's first one found the stick unmounted), and the alert drop-in that waits for its loader.
 The connection sheet: [connect.md](connect.md).
 
 ## Done
@@ -528,8 +528,10 @@ been drilled.
   go-ahead to format them. Every stick holds the newest 21 archives, read back from the stick
   and compared with their source, pruned only after that; the job failed and recovered when
   a stick was pulled on node4, and a second run of the playbook changed nothing
-  ([runbook](runbooks/backup-restore.md#usb-sticks)). **Open:** a reboot with the sticks in,
-  and the stick's drop-in alerts, which wait for the drop-in loader. The sticks stay in the
+  ([runbook](runbooks/backup-restore.md#usb-sticks)). node3's reboot the same day found
+  that the stick did not mount at boot (device timeout of 5 s); fixed, and the job mounts a late
+  stick itself. **Open:** a reboot with the fix in, and the stick's drop-in alerts, which wait for
+  the drop-in loader. The sticks stay in the
   house, so the off-site item above stays open.
 
 **Done when** the whole platform can be restored from the off-site copy and the paper
