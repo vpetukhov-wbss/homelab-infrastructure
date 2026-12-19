@@ -101,6 +101,23 @@ certificate (`tls_disable_client_certs`): on 2026-12-06 the owner's Windows brow
 offered one that Vault could not parse (negative serial number), and the page failed
 with "This site can't provide a secure connection".
 
+## Second factor (TOTP)
+
+`bash scripts/vault-totp.sh`, on node4 in a terminal of the owner's own, adds a code from an
+authenticator app (Microsoft Authenticator) to the login `vpetukhov`. It asks for the password,
+shows the new secret as a QR code once, turns on an MFA enforcement for the `userpass` mount
+only (the backup's AppRole is not affected) and keeps it only if a code from the phone is
+accepted; otherwise it removes it again. The web UI then asks for the code after the password.
+
+**A lost phone:** make a root token with the unseal key (Break glass, above), then
+`vault delete identity/mfa/login-enforcement/owner-totp`, and run the script again. A re-run of
+`vault-bootstrap.sh` on a Vault with the second factor on stops at its password check, for the
+same reason; delete the enforcement first.
+
+Tested on 2026-12-19 against a throwaway Vault 2.2.2 with the live configuration: five wrong
+codes left the login as it was; the right code turned it on and the password alone then gave no
+token; a second run changed nothing; the AppRole still logged in. Vault allows 5 tries per 30 s.
+
 ## Unseal
 
 From node4, in a tmux window of its own that Claude opens (see above), never the one that
