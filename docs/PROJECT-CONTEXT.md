@@ -200,8 +200,9 @@ WireGuard → node1 10.44.0.1:443 (private listener; overlay and devices only)
 ```
 
 A private name has no route on the public listener, so a mistake in a matcher cannot
-serve it to the Internet. `remote_ip` on the private one was written as a second lock, but
-it does not run today (see the trap in section 7). Inside the container the private
+serve it to the Internet. `remote_ip` on the private one is meant as a second lock. On
+node1 it does not run yet: the template was fixed on 2026-12-15, and the next `edge.yml`
+run applies it (see the trap in section 7). Inside the container the private
 listener is 8443/8080, since both cannot be 443. Certificates come
 by DNS-01 at Cloudflare: issuing them opens no port, and the private names share one
 wildcard certificate, which keeps them out of Certificate Transparency logs. A CAA record
@@ -738,8 +739,12 @@ booted without a watchdog. The role now asks which driver owns `watchdog0`.
   which is outside the overlay ranges, `seq.` and `git.` answered 200 and an unknown name
   was aborted. What keeps the private names private is the bind address and the overlay
   guard, which did its job (from node3 along a LAN route to `10.44.0.1` ports 443 and 80
-  got no answer and the guard counted the drops). A `handle @outside_overlay { abort }`
-  before the other `handle` blocks would make the lock real. Open, see the gap in
+  got no answer and the guard counted the drops). The template now has a
+  `handle @outside_overlay { abort }` before the other `handle` blocks, and `caddy adapt`
+  shows it before every route that proxies. The role checks on every run that a source
+  outside the ranges gets no reply. The lock looks at the source address alone, so a
+  process on node1 that connects to `10.44.0.1` still passes it. node1 gets the fix with
+  the next `edge.yml` run, so the gap stays open until then, see
   [posture.md](security/posture.md#known-gaps).
 
 ### Toolchain mechanics
