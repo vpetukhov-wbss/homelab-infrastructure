@@ -40,11 +40,19 @@ checksum of the same archive in node3's store; every stick's `SHA256SUMS` verifi
 decrypted and listed from node1's stick; a pulled stick (node4's, unmounted) stopped the job with a
 reason, refused a write into the empty mount point and opened the failed-unit alert, and putting it
 back closed it; a prune to 5 and the copy back to 21 worked; a second run of the playbook changed
-nothing. **Not yet tried:** a reboot with the sticks in, and the alert on a stick that disappears
-between two nightly runs ([below](#usb-alerts)).
+nothing. **A reboot found a fault, since fixed:** on node3's reboot (2026-12-19, 14:12 UTC) the
+stick did not mount. The kernel saw it at 3.6 s, but `x-systemd.device-timeout=5s` gave up on its
+by-label link before udev made it, and nothing mounted it afterwards, so the first night would
+have failed. The timeout is 30 s now, and the job's own `homelab-usb-mount.service` (not
+sandboxed, because a mount made inside a sandboxed unit vanishes with it) mounts a stick the boot
+gave up on. Proved by unmounting node3's stick and starting the job: it mounted and copied.
+**Not yet tried:** a second reboot with the fix in (node1, node2 and node4 have not rebooted with
+sticks at all), and the alert on a stick that disappears between two nightly runs
+([below](#usb-alerts)).
 
 Each machine has one 57.7 GB Kingston stick, ext4, label `HLBACKUP`, mounted at `/srv/usb-backup`
-by label (`nofail`, so a missing stick never stops a boot). The owner is told in the
+by label (`nofail`, so a missing stick never stops a boot; the boot waits up to 30 s for a slow
+one). The owner is told in the
 [owner-checklist](../owner-checklist.md) not to pull one without saying so. The stick holds archives that are already encrypted. The
 passphrase never goes onto it. It protects against a dead disk or a dead machine; it does **not**
 protect against fire, theft or a surge through the house. The off-site copy stays open (roadmap M8).

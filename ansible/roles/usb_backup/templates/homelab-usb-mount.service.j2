@@ -1,0 +1,11 @@
+# Managed by Ansible (homelab), role usb_backup
+[Unit]
+Description=Mount the backup stick if the boot gave it up
+# Not sandboxed on purpose: a mount made inside a sandboxed unit's own namespace would vanish
+# with it, and the job (and the alert) would still see the empty mount point. On node3's first
+# reboot with the stick in (2026-12-19) the boot gave up on a stick that was there.
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'mountpoint -q {{ usb_backup_mount }} || mount {{ usb_backup_mount }}'
+SuccessExitStatus=0 32

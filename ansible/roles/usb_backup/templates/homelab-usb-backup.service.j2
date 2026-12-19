@@ -1,8 +1,8 @@
 # Managed by Ansible (homelab), role usb_backup
 [Unit]
 Description=Copy the newest encrypted backups onto this machine's USB stick
-After=network-online.target
-Wants=network-online.target
+After=network-online.target homelab-usb-mount.service
+Wants=network-online.target homelab-usb-mount.service
 
 [Service]
 Type=oneshot
