@@ -52,7 +52,7 @@
     - name: Run the archive's drill
       ansible.builtin.command:
         cmd: "timeout -k 30 900 /usr/local/sbin/homelab-bulgaria-restore-drill /var/tmp/{{ restore_drill_bulgaria_latest }}"
-        stdin: "{{ vault_backup_passphrase }}"
+        stdin: "{{ vault_company_backup_passphrase }}"
       register: restore_drill_bulgaria_run
       changed_when: false
       failed_when: false

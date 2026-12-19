@@ -483,11 +483,9 @@ stick gets what whoever takes node1's disk gets: ciphertext (AES-256, 200k itera
 file names and times, which show when the backups ran. The sticks are not encrypted themselves
 and sit beside the machines, so theft or fire in the house takes the copies with the machines;
 that is what the off-site copy is for. Since 2026-12-19 every stick also holds the copies of the
-company site's database, TheBulgariaWeLost and Seq's configuration (14 days, encrypted with
-the same passphrase). **That widens what root on node1, the machine that faces the Internet,
-can read:** it holds the passphrase for its own nightly job and now these copies, so a
-compromise of node1 exposes the personal data in them. Accepted by adding them to every stick
-on the owner's word; a separate passphrase for these three would close it. New access: node1, node2 and node4 log in to node3 as the
+company site's database, TheBulgariaWeLost and Seq's configuration (14 days, encrypted). node1, the machine that faces the Internet, holds the nightly archive's passphrase, so these
+three have **one of their own**, which only node4 and the owner have. Copies made before the
+switch that day still open with the archive's until they expire (14 days). New access: node1, node2 and node4 log in to node3 as the
 account `homelab-usb` (no docker, no sudo), each with a key limited to its own overlay address
 and forced to `rrsync -ro` on a directory that holds only encrypted archives and their checksums;
 node3's host key is pinned on them. node3's store is not reachable with those keys. The job
@@ -553,7 +551,7 @@ name). Tested along the attacker's path, as root on node4 with that key:
 - `../.ssh/authorized_keys` is refused by rrsync, and the file is unchanged;
 - a file pushed under another name was refused by the intake.
 
-The copies are encrypted with the homelab backup passphrase, now also in
+The copies are encrypted with a passphrase of their own (since 2026-12-19), in
 `/etc/homelab-company-backup/passphrase` on node4 (root, 0600). node4 is the controller and
 already holds every ansible-vault secret, so this adds no new holder.
 

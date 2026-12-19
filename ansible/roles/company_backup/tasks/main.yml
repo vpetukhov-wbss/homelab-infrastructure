@@ -159,10 +159,22 @@
     mode: "0700"
   become: true
 
-# The homelab backup passphrase, so one secret opens every archive (secrets-management.md).
+# A passphrase of its own since 2026-12-19: node1 holds the nightly archive's, faces the
+# Internet, and has these copies on its USB stick (secrets-management.md).
+- name: Require the passphrase, and that it is not the nightly archive's
+  ansible.builtin.assert:
+    that:
+      - vault_company_backup_passphrase is defined
+      - vault_company_backup_passphrase | length >= 32
+      - vault_company_backup_passphrase != vault_backup_passphrase
+    fail_msg: >-
+      vault_company_backup_passphrase is missing, short or equal to vault_backup_passphrase:
+      the owner makes it with scripts/create-company-backup-passphrase.sh.
+    quiet: true
+
 - name: Store the passphrase for root only
   ansible.builtin.copy:
-    content: "{{ vault_backup_passphrase }}"
+    content: "{{ vault_company_backup_passphrase }}"
     dest: "{{ company_backup_pass_file }}"
     owner: root
     group: root

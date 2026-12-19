@@ -52,7 +52,7 @@
       ansible.builtin.command:
         cmd: "timeout -k 30 600 /usr/local/sbin/homelab-seq-restore-drill /var/tmp/{{ restore_drill_seq_latest }}"
         stdin: |-
-          {{ vault_backup_passphrase }}
+          {{ vault_company_backup_passphrase }}
           {{ vault_seq_secret_key }}
           {{ vault_seq_admin_password }}
           {{ vault_seq_api_tokens.ansible }}

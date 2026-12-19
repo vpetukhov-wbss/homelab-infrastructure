@@ -42,7 +42,7 @@
     - name: Run the company drill
       ansible.builtin.command:
         cmd: "timeout -k 30 600 /usr/local/sbin/homelab-company-restore-drill /var/tmp/{{ restore_drill_company_latest }}"
-        stdin: "{{ vault_backup_passphrase }}"
+        stdin: "{{ vault_company_backup_passphrase }}"
       register: restore_drill_company_run
       changed_when: false
       failed_when: false
