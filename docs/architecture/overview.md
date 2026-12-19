@@ -74,8 +74,11 @@ Docker-published services never pass ufw's INPUT chain, and since 2026-12-06 the
 it by the owner's decision: PostgreSQL's `pg_hba` lists `10.44.1.0/24`, SFTP accepts the
 owner's laptop key. Every service answers by its own protocol from all four nodes
 and from the devices' range (`scripts/probe-services.py` and `scripts/probe-as-device.sh`,
-15 of 15), and none along the LAN route. The owner's
-connection sheet: [`../connect.md`](../connect.md). The servers'
+15 of 15), and none along the LAN route. Seq on node4 (since 2026-12-15) has no ufw rule
+and is not in that count: its two ports are published on `10.44.0.4` only, and from node3
+along a LAN route neither answered while the overlay guard counted the drops. The probe
+from the devices' range, with Seq's two ports and its private name added, passed 24 of 24
+on 2026-12-15. The owner's connection sheet: [`../connect.md`](../connect.md). The servers'
 range stays theirs.
 
 node4 joined `wg1` as `10.44.0.4` on 2026-11-24; Ansible still reaches the fleet over the
@@ -109,7 +112,7 @@ reachable only over WireGuard.
 
 | Service | Node | Version | Listens on | State lives in | Backed up | Failover / runbook |
 |---|---|---|---|---|---|---|
-| Caddy (edge) | node1 | 2.11.9, local build with the Cloudflare DNS plugin | public: LAN address `:443`, `:80` (redirect only), the router's target; `pulse.homelab.<domain>` → `10.44.0.4:8088`; `<domain>` and `portal.<domain>` → `https://10.44.0.4:443` (the company's Caddy, checked against its own root); `www.<domain>` → 308 to the apex; `cunningbears.` and `cunningbears-api.homelab.<domain>` → `10.44.0.4:8096` (The Cunning Bears' test copy, since 2026-12-13); private: overlay `:443` for `vault.`, `git.`, `rabbitmq.`, `bulgaria.`, `cunningbears-seq.`, `admin.homelab.<domain>` (the last → `https://10.44.0.4:443`; `bulgaria.` → `http://10.44.0.4:8095`; `cunningbears-seq.` → `http://10.44.0.4:8096`), overlay `:80` (`/health`, redirects). Certificates by DNS-01 (since 2026-12-07) | `caddy_data` volume (ACME account and certificates) | config in this repo; certificates are issued again if lost | — |
+| Caddy (edge) | node1 | 2.11.9, local build with the Cloudflare DNS plugin | public: LAN address `:443`, `:80` (redirect only), the router's target; `pulse.homelab.<domain>` → `10.44.0.4:8088`; `<domain>` and `portal.<domain>` → `https://10.44.0.4:443` (the company's Caddy, checked against its own root); `www.<domain>` → 308 to the apex; `cunningbears.` and `cunningbears-api.homelab.<domain>` → `10.44.0.4:8096` (The Cunning Bears' test copy, since 2026-12-13); private: overlay `:443` for `vault.`, `git.`, `rabbitmq.`, `bulgaria.`, `seq.`, `cunningbears-seq.`, `admin.homelab.<domain>` (the last → `https://10.44.0.4:443`; `bulgaria.` → `http://10.44.0.4:8095`; `seq.` → `http://10.44.0.4:8097`, since 2026-12-15; `cunningbears-seq.` → `http://10.44.0.4:8096`), overlay `:80` (`/health`, redirects). Certificates by DNS-01 (since 2026-12-07) | `caddy_data` volume (ACME account and certificates) | config in this repo; certificates are issued again if lost | — |
 | Vault | node1 | 2.2.2 | overlay `:8200` (initialised and set up 2026-12-06; re-seals on restart, the owner unseals it) | Raft data dir | nightly Raft snapshot (`vault.snap`, since 2026-12-06), checked by the monthly drill | [vault-init](../runbooks/vault-init.md) |
 | SFTP | node1 | atmoz/sftp (digest-pinned) | overlay `:2022` | `~/stacks/edge/sftp_data` | nightly tree + live mirror on node3 | promote the mirror (`chown 1001:1001`) |
 | RabbitMQ | node1 | 3.13.7 | overlay `:5672`, `:15672` (UI) | volume | definitions nightly (not messages) | — |
@@ -131,6 +134,7 @@ reachable only over WireGuard.
 | MongoDB | node4 | 8.0.38 (digest-pinned), a single-node replica set `homelab`, authentication on, WiredTiger cache 1 GB, since 2026-12-07 | overlay and loopback `:27017` | volume | nightly `mongodump` in node1's archive; restored in the drill the same day | no HA; redeploy: `mongodb.yml`, [backup-restore](../runbooks/backup-restore.md#mongodb) |
 | TheBulgariaWeLost | node4 | the owner's community archive from its public repository at a pinned commit, in the project's staging mode, since 2026-12-07: seven containers with its own MongoDB 8, OpenSearch and SFTP store | overlay `:8095` (its Caddy, plain HTTP); `https://bulgaria.homelab.<domain>` via node1, from the overlay and the owner's devices only | its own volumes | nightly copy to node3's `/srv/company-backups` (14 days); restored into a throwaway stack the same day | [bulgaria-archive](../runbooks/bulgaria-archive.md) |
 | The Cunning Bears (test copy) | node4 | the street-food ordering site the owner builds, from its own repository, since 2026-12-13: images of a commit copied from the owner's computer and started by hand; five containers: its Caddy, the API, the web site, PostgreSQL 18 and Seq; Stripe in test mode | overlay `:8096` (its Caddy, plain HTTP); `https://cunningbears.homelab.<domain>` and `https://cunningbears-api.homelab.<domain>` via node1, public; `cunningbears-seq.` (its Seq) from the overlay and the owner's devices only | `/srv/deploy/thecunningbears-test` | — (test data, disposable by design) | [cunning-bears-test](../runbooks/cunning-bears-test.md) |
+| Seq | node4 | 2026.2.17886 (digest-pinned), the structured log server, since 2026-12-15; the free Individual licence (one user, the owner's own use); one container with a read-only root, an unprivileged uid, one capability and a 768 MiB memory cap. Not the Seq inside The Cunning Bears' test copy, which keeps its own | overlay `:8097` (web UI and REST API) and `:5341` (ingestion only: CLEF and OTLP over HTTP, an ingest key required), both published on `10.44.0.4`, never on `0.0.0.0`; no ufw rule. Reached at `https://seq.homelab.<domain>` (Caddy's private listener on node1, since 2026-12-15) and at `http://10.44.0.4:8097`, both over WireGuard only | `/opt/homelab/seq/data`; events kept 14 days, Debug and Verbose events 2 days; Seq stops taking events when the volume has under 20 GiB free | the configuration only (keys, signals, retention rules, settings, users, dashboards); the events are not, on purpose. Seq's own backup at 23:30 UTC on node4 (the last 7), and at 23:50 UTC an encrypted copy to node3's `/srv/company-backups` (14 days), with an alert when the newest is over 26 hours old; restored into a throwaway Seq in the drill (2026-12-15) | redeploy: `seq.yml` ([seq](../runbooks/seq.md#deploy)); restore: [seq](../runbooks/seq.md#restore), not yet run on the live data directory |
 | Backup job | node1 (+ copy on node3) | — | — | `~/backups` (21 complete), node3 30 days and always the newest 14 | monthly restore drill from node4 | [backup-restore](../runbooks/backup-restore.md) |
 
 Planned on node4 (not deployed): Vaultwarden — see the [roadmap](../roadmap.md).
@@ -253,6 +257,15 @@ TheBulgariaWeLost has a job of its own too (role `bulgaria_backup`, since 2026-1
 23:40 UTC its database, files and journal of deleted accounts go, encrypted, through the
 same drop box, with the same 14 days
 ([bulgaria-archive](../runbooks/bulgaria-archive.md#backup)).
+Seq's configuration has a job of its own as well (role `seq_backup`, since 2026-12-15):
+at 23:50 UTC node4 asks Seq for a fresh backup, encrypts it with the company backup's
+passphrase, checks that it decrypts back, and pushes it through the same drop box. It
+holds the keys, signals, retention rules, settings, users and dashboards. The events are
+not backed up, on purpose. node3 prunes after 14 days, and an alert fires when the newest
+copy is over 26 hours old ([seq](../runbooks/seq.md#backup)). The drill's Seq step
+restores the newest copy into a throwaway Seq (`restore-drill.yml --tags seq`; first run
+2026-12-15: 7 keys, 6 signals, 3 retention rules, 17 s). A restore into the live data
+directory has not been run.
 
 Two properties matter more than the schedule:
 
@@ -318,7 +331,7 @@ containers are configured without the Docker socket, and no job has run yet.
   Docker, smartd and the watchdog since the same day (roadmap M3). LocalStack since 2026-12-06;
   HomeLab Pulse, the company's site, MongoDB 8 (on the only AVX machine) and
   TheBulgariaWeLost since 2026-12-07; a test copy of The Cunning Bears since 2026-12-13;
-  then Vaultwarden (M5). On `wg1` since 2026-11-24.
+  Seq since 2026-12-15; then Vaultwarden (M5). On `wg1` since 2026-11-24.
 - **TheBulgariaWeLost, the rest.** The first administrator account; a restore onto the
   live stack has not been run; whether it ever becomes public is the owner's open decision
   ([bulgaria-archive](../runbooks/bulgaria-archive.md)).
@@ -326,6 +339,13 @@ containers are configured without the Docker socket, and no job has run yet.
   its secrets (`settings.env`) into ansible-vault or the recovery bundle; an alert on its
   backup's age ([company-site](../runbooks/company-site.md)). Its database backup off node4,
   the restore drill and the first administration account are done (2026-12-07).
+- **Seq, the rest.** A Pulse row for it (the public dashboard would list an application
+  named `seq`, so it waits for the owner's agreement and a full `pulse.yml` run); any
+  client that sends logs (the Pulse receiver by OTLP to
+  `10.44.0.4:5341`, the company's site, The Cunning Bears); the move of The Cunning Bears'
+  test copy from its own Seq to this one, once this one is proven (the owner, 2026-12-15);
+  host logs (journald, Docker), a separate decision; a reboot test of node4 and a restore
+  into the live data directory ([seq](../runbooks/seq.md)).
 - **Remote access over WireGuard, the rest.** The Windows laptop and the iPhone are peers
   since 2026-12-05; the Mac is not yet. SSH to node4 through a router forward (port 2345)
   is still open, a tracked gap that closes once the owner agrees.

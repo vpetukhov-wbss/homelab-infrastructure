@@ -1,0 +1,48 @@
+# Managed by Ansible (homelab), role seq: Seq on {{ inventory_hostname }}
+# Both ports are published on the overlay address only. Docker's publishing bypasses ufw, so
+# the bind address (and the overlay guard) is what keeps them private. The UI port is what
+# Caddy on the edge proxies to; the ingestion port is behind no name, and serves nothing but
+# ingestion (the API answers 404 there).
+name: seq
+
+services:
+  seq:
+    image: {{ image_seq }}
+    container_name: {{ seq_container }}
+    restart: unless-stopped
+    # Not the image's default, root: an unprivileged uid that owns the data directory and nothing else.
+    user: "{{ seq_uid }}:{{ seq_uid }}"
+    env_file: [{{ seq_stack_dir }}/seq.env]
+    read_only: true
+    cap_drop: [ALL]
+    # The server binary carries the file capability cap_net_bind_service, because it listens on
+    # port 80 inside the container. A capability that is missing from the bounding set makes
+    # the exec fail ("Operation not permitted"), so this one stays in it. The process itself
+    # has none (CapEff is 0, which the role checks).
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: [no-new-privileges:true]
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=64m"]
+    volumes:
+      - {{ seq_stack_dir }}/data:/data
+    ports:
+      - "{{ wg_overlay_ip }}:{{ seq_ui_port }}:80"
+      - "{{ wg_overlay_ip }}:{{ seq_ingest_port }}:5341"
+    mem_limit: {{ seq_memory }}
+    memswap_limit: {{ seq_memory }}
+    cpus: {{ seq_cpus }}
+    pids_limit: {{ seq_pids }}
+    # No core dump: it would write the server's memory, the storage key included, to disk.
+    ulimits:
+      core: 0
+    # Seq closes its store on a stop; the default ten seconds is short for a busy one.
+    stop_grace_period: 60s
+    healthcheck:
+      test: [CMD, curl, -fsS, -o, /dev/null, --max-time, "4", "http://127.0.0.1/health"]
+      interval: 30s
+      timeout: 6s
+      retries: 3
+      start_period: 40s
+
+networks:
+  default:
+    name: seq

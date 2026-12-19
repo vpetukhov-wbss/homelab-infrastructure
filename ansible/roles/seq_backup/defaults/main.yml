@@ -1,0 +1,10 @@
+---
+# Seq's configuration (API keys, signals, retention rules, users; no events), copied off node4
+# every night (docs/runbooks/seq.md). The copy goes through the drop box that role company_backup
+# keeps on node3, under that role's passphrase and 14-day pruning.
+# UTC. After the company's copy at 23:20 and TheBulgariaWeLost's at 23:40, and before node1's
+# job at 00:00. Seq makes its own backup at 23:30 (role seq), a second copy on node4.
+seq_backup_on_calendar: "*-*-* 23:50:00"
+# On node4. One request header, the token of the `backup` key (the System permission only: it may
+# take a backup and read settings, and may not read keys or events). Root only.
+seq_backup_header_file: /etc/homelab-seq-backup/api-key-header

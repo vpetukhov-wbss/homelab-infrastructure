@@ -66,7 +66,7 @@ the old processes still run (`PROJECT-CONTEXT.md` §7).
 | node1 | `docker exec vault vault status -address=https://127.0.0.1:8200 -ca-cert=/vault/tls/vault.crt`. It is sealed after every restart: the owner unseals it ([vault-init](vault-init.md)). RabbitMQ `rabbitmq-diagnostics -q check_running`; `systemctl list-timers homelab-backup.timer`; `lsyncd` active |
 | node2, node3 | PostgreSQL standby `streaming`, Redis role and link, `SENTINEL CKQUORUM` ([redis-failover](redis-failover-and-reboots.md)). Do not promote PostgreSQL because a node is late |
 | node3 | Gitea `/api/healthz`; `systemctl list-timers homelab-exports.timer` |
-| node4 | the tmux session is gone: `claude --continue`; `systemctl --user list-timers` |
+| node4 | the tmux session is gone: `claude --continue`; `systemctl --user list-timers`. Seq (`restart: unless-stopped`) comes back by itself once Docker is up, and Docker starts after `wg1` and the overlay guard. Check: `curl -s -o /dev/null -w '%{http_code}\n' http://10.44.0.4:8097/health` answers 200, or `playbooks/seq.yml` runs with `changed=0`. A full reboot of node4 was not tested for Seq, only `docker restart seq` ([seq](seq.md#deploy)) |
 
 If node2 or node3 was away, a Redis failover may have happened. That is normal; do not
 move the master back without a reason.

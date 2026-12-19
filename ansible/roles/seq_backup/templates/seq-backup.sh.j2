@@ -1,0 +1,29 @@
+#!/bin/bash
+# Managed by Ansible (homelab), role seq_backup. Started by seq-backup.timer.
+# Seq's configuration (API keys with their tokens, signals, retention rules, users, settings; no
+# events) as one file. Seq makes it on request (POST /api/backups/immediate answers with the file),
+# so this does not depend on its own nightly job. Then it is encrypted under the homelab backup
+# passphrase, checked, and copied to node3's drop box.
+set -Eeuo pipefail
+umask 077
+PASS_FILE="{{ seq_drop.company_backup_pass_file }}"
+HEADER_FILE="{{ seq_backup_header_file }}"
+DEST="{{ seq_drop.company_backup_drop_user }}@{{ hostvars[seq_drop.company_backup_target_host].wg_overlay_ip }}"
+SSH="ssh -i {{ seq_drop.company_backup_key }} -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10"
+
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+# The key is read from a file, so that it is not an argument that `ps` would show.
+curl --silent --show-error --fail --max-time 300 --retry 5 --retry-delay 30 --retry-connrefused \
+  --request POST --header "@$HEADER_FILE" \
+  --output "$work/seq.seqbac" "http://{{ wg_overlay_ip }}:{{ seq_ui_port }}/api/backups/immediate"
+# A backup of a used Seq is several kilobytes. An empty answer, or a short one, is not a backup.
+size="$(stat -c %s "$work/seq.seqbac")"
+[ "$size" -ge 1024 ] || { echo "Seq's backup is only $size bytes" >&2; exit 1; }
+
+name="seq-config-$(date -u +%Y%m%dT%H%M%SZ).seqbac.enc"
+openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass "file:$PASS_FILE" -in "$work/seq.seqbac" -out "$work/$name"
+# A copy that does not decrypt to the backup is not a copy.
+openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass "file:$PASS_FILE" -in "$work/$name" | cmp -s - "$work/seq.seqbac"
+rsync -t -e "$SSH" "$work/$name" "$DEST:"
+echo "sent $name, $(stat -c %s "$work/$name") bytes"

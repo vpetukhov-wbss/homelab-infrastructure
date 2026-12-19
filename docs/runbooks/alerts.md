@@ -33,6 +33,7 @@ numbers, never a path in a home directory, a journal line or a user name.
 | Redis, Sentinel | the master, found at run time | no replica online, or more than 10 s behind (from the master's `INFO`); `SENTINEL CKQUORUM` not OK |
 | Vault | node1 | sealed, or not answering |
 | Backup age | node1; node3 | the newest archive (node1), copy or export (node3) older than 26 h |
+| Seq copy age | node3, only where the Seq secrets exist (`vault_seq_secret_key` is defined) | the newest `seq-config-*.seqbac.enc` in `/srv/company-backups` older than 26 h |
 
 **Not covered:** silence from the whole house (power, Internet). That needs an outside
 heartbeat such as healthchecks.io, which the owner has not decided on (plan R2.1).
@@ -62,7 +63,7 @@ calls, well under a second of CPU. No resident memory; the state is a few small 
 | `nodeX booted` without a planned reboot | `journalctl -t netconsole-nodeX` on node3 (node1, node2), then [node-restart](node-restart.md) |
 | `no wg1 handshake with nodeX` from two or more nodes | nodeX is down or off the network: [node-restart](node-restart.md) |
 | `Vault is sealed` | [vault-init](vault-init.md), unseal |
-| backup, copy or export too old | `systemctl status homelab-backup` (node1), `homelab-exports` (node3); [backup-restore](backup-restore.md) |
+| backup, copy or export too old | `systemctl status homelab-backup` (node1), `homelab-exports` (node3); [backup-restore](backup-restore.md). Seq's copy: `systemctl status seq-backup` on node4, then [backup-restore](backup-restore.md#seq) |
 | PostgreSQL or Redis | [postgres-promotion](postgres-promotion.md), [redis-failover-and-reboots](redis-failover-and-reboots.md) |
 | SMART | Plan a disk replacement now; check that the latest backup is complete |
 
@@ -90,7 +91,8 @@ Two real problems were sent at once: Vault sealed on node1, and node3's
 
 Not provoked: SMART not PASSED, no standby streaming, no Redis replica online, Sentinel
 quorum lost, Vault not answering, `wg1` down, a container unhealthy. Each would need a
-real fault.
+real fault. The Seq copy check (2026-12-15) is not in the tests above, and an alert from it has
+not been verified.
 
 ## Rotate the topic
 

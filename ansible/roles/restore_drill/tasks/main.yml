@@ -118,3 +118,8 @@
   ansible.builtin.import_tasks: bulgaria.yml
   when: restore_drill_bulgaria | bool
   tags: [bulgaria]
+
+- name: Seq's configuration
+  ansible.builtin.import_tasks: seq.yml
+  when: restore_drill_seq | bool
+  tags: [seq]

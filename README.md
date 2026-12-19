@@ -20,7 +20,7 @@ including what went wrong.
 One owner, four machines, and:
 
 - **the services my applications need**: replicated PostgreSQL and Redis, RabbitMQ,
-  SQLite, SFTP, **MongoDB** and an AWS emulator (**LocalStack**);
+  SQLite, SFTP, **MongoDB**, an AWS emulator (**LocalStack**) and a log server (**Seq**);
 - **self-hosted Git with CI**, application hosting behind a single edge, and a password
   manager of my own (**Vaultwarden**);
 - **my own monitoring**, [HomeLab Pulse](apps/homelab-pulse/README.md): an agent on
@@ -39,7 +39,7 @@ One owner, four machines, and:
 | Hardware | Lenovo desktop, Pentium G620 | Lenovo desktop, Pentium G630 | Dell OptiPlex 755, Core 2 Duo | ThinkPad L470, i5-6200U |
 | RAM / disk | 3.7 GB / 250 GB HDD | 3.7 GB / 250 GB HDD | 3.7 GB / 500 GB HDD | 7.3 GB / 256 GB SSD |
 | Network | wired | wired | wired | Wi-Fi |
-| Runs | **Edge**: Caddy, Vault, SFTP, RabbitMQ, Sentinel, backups | PostgreSQL **primary**, Redis, Sentinel | PostgreSQL standby, Redis, Sentinel, app host, Gitea + CI runner, SFTP mirror, backup copy | **Controller** (Ansible, Claude Code), headless since 2026-11-22, on wg1 since 2026-11-24. LocalStack since 2026-12-06; HomeLab Pulse, the company's site (behind the edge), MongoDB and my community archive since 2026-12-07. Next: the rest of WireGuard remote access, then Vaultwarden |
+| Runs | **Edge**: Caddy, Vault, SFTP, RabbitMQ, Sentinel, backups | PostgreSQL **primary**, Redis, Sentinel | PostgreSQL standby, Redis, Sentinel, app host, Gitea + CI runner, SFTP mirror, backup copy | **Controller** (Ansible, Claude Code), headless since 2026-11-22, on wg1 since 2026-11-24. LocalStack since 2026-12-06; HomeLab Pulse, the company's site (behind the edge), MongoDB and my community archive since 2026-12-07; Seq, a log server, since 2026-12-15. Next: the rest of WireGuard remote access, then Vaultwarden |
 
 The CPUs have two cores and the disks spin. **Disk I/O is the ceiling**, and containers
 do not change that. Memory is not the limit yet. Measured on the live machines on

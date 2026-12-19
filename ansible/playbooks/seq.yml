@@ -1,0 +1,11 @@
+---
+# Seq, the structured log server, on node4 (roles/seq), reachable on the overlay address only.
+# Needs node4's Docker, the overlay and its guard (base.yml, overlay.yml, security.yml), and the
+# vault file with Seq's secrets (scripts/create-seq-secrets.sh). The private name seq.<homelab_names>
+# comes from playbooks/edge.yml. Backed up by playbooks/seq-backup.yml.
+- name: Seq
+  hosts: controller
+  become: true
+  gather_facts: false
+  roles:
+    - seq

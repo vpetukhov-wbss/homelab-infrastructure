@@ -1,0 +1,231 @@
+---
+# Seq on the controller (node4), on the overlay address only (docs/runbooks/seq.md). The image is
+# pinned in inventory/group_vars/all/images.yml; the secrets are in ansible-vault
+# (inventory/group_vars/homelab/seq.yml, made by scripts/create-seq-secrets.sh).
+#
+# Seq is set up through its REST API, by one program (files/seq-reconcile.py) that reads, compares
+# and writes only what differs, and says in plain words what it did. Ansible's own uri module
+# would hide every error behind no_log, since each call carries a token.
+
+# --- Before anything is touched ----------------------------------------------------------
+- name: Require the licence decision, the vault values and well-formed tokens
+  ansible.builtin.assert:
+    that:
+      - seq_accept_eula | bool
+      - vault_seq_admin_password is defined
+      - vault_seq_admin_password_hash is defined
+      - vault_seq_secret_key is defined
+      - vault_seq_api_tokens is defined
+      - seq_token_names | difference(vault_seq_api_tokens | list) | length == 0
+      - seq_token_values | select('match', '^[0-9a-f]{32}$') | list | length == seq_token_names | length
+      # Seq lists a key by the first four characters of its token, and the role matches on them.
+      - seq_token_values | map('regex_replace', '^(.{4}).*$', '\\1') | unique | list | length == seq_token_names | length
+    fail_msg: >-
+      Seq needs the owner's licence decision (seq_accept_eula) and inventory/group_vars/homelab/seq.yml,
+      made by scripts/create-seq-secrets.sh: the admin password and its hash, the storage key and one
+      32-digit hex token per key ({{ seq_token_names | join(', ') }}), each with its own first four digits.
+    quiet: true
+  vars:
+    seq_token_names: "{{ ['ansible', 'backup'] + seq_sources }}"
+    seq_token_values: "{{ seq_token_names | map('extract', vault_seq_api_tokens) | list }}"
+
+# The container runs as this uid and owns the data directory: an account of the host on the same
+# uid would be able to read the logs.
+- name: Look for an account or a group of the host on the container's uid
+  ansible.builtin.shell:
+    cmd: "getent passwd {{ seq_uid }}; getent group {{ seq_uid }}; true"
+    executable: /bin/bash
+  register: seq_uid_owners
+  changed_when: false
+  check_mode: false
+
+- name: Refuse a uid that the host already uses
+  ansible.builtin.assert:
+    that: seq_uid_owners.stdout == ''
+    fail_msg: >-
+      The uid {{ seq_uid }} is used by {{ seq_uid_owners.stdout_lines | join(' and ') }}. It would own Seq's data:
+      pick another one in inventory/group_vars/all/seq.yml.
+    quiet: true
+
+# --- Configuration --------------------------------------------------------------------------
+- name: Create the stack directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner | default('root') }}"
+    group: "{{ item.owner | default('root') }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: /opt/homelab, mode: "0755"}
+    - {path: "{{ seq_stack_dir }}", mode: "0755"}
+    # Seq's store, and its own nightly backups of its configuration (data/Backups).
+    - {path: "{{ seq_stack_dir }}/data", owner: "{{ seq_uid }}", mode: "0700"}
+  loop_control:
+    label: "{{ item.path }}"
+
+- name: Write the environment file
+  ansible.builtin.template:
+    src: seq.env.j2
+    dest: "{{ seq_stack_dir }}/seq.env"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  diff: false
+
+- name: Template the Compose file
+  ansible.builtin.template:
+    src: docker-compose.yml.j2
+    dest: "{{ seq_stack_dir }}/docker-compose.yml"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Install the program that sets Seq up and checks it
+  ansible.builtin.copy:
+    src: seq-reconcile.py
+    dest: /usr/local/sbin/seq-reconcile
+    owner: root
+    group: root
+    mode: "0700"
+
+# --- Run -------------------------------------------------------------------------------------
+- name: Start Seq and wait until it is healthy
+  ansible.builtin.command:
+    argv: [docker, compose, up, --detach, --remove-orphans, --wait, --wait-timeout, "180"]
+    chdir: "{{ seq_stack_dir }}"
+  register: seq_up
+  changed_when: seq_up.stderr is search('Creat|Recreat|Start')
+  when: not ansible_check_mode
+
+# --- Effect: what runs, and where it listens --------------------------------------------------
+- name: Read where Docker publishes the container, and what the process runs as
+  ansible.builtin.command:
+    argv: "{{ item }}"
+  loop:
+    - [docker, port, "{{ seq_container }}"]
+    # The process's own user and capabilities, not the ones the configuration asks for.
+    - [docker, exec, "{{ seq_container }}", sh, -c, 'id -u; grep -E "^(CapEff|NoNewPrivs):" /proc/1/status']
+    # What actually listens on the two ports, on the host.
+    - [ss, -H, -ltn, "( sport = :{{ seq_ui_port }} or sport = :{{ seq_ingest_port }} )"]
+  loop_control:
+    label: "{{ item[:3] | join(' ') }}"
+  register: seq_effect
+  changed_when: false
+  when: not ansible_check_mode
+
+# Only the restrictions and the user are read. A full inspection also lists the container's
+# environment, which holds the storage key and the admin's password hash.
+- name: Read how Docker started the container
+  ansible.builtin.command:
+    argv:
+      - docker
+      - inspect
+      - --format
+      - '{% raw %}{"HostConfig":{{json .HostConfig}},"User":{{json .Config.User}}}{% endraw %}'
+      - "{{ seq_container }}"
+  register: seq_started
+  changed_when: false
+  when: not ansible_check_mode
+
+# Docker's publishing bypasses ufw: the bind address is what keeps these two private.
+- name: Assert that both ports are published, and listen, on the overlay address only
+  ansible.builtin.assert:
+    that:
+      - published | sort == expected_published | sort
+      - listening | length == 2
+      - listening | reject('search', ' ' ~ (wg_overlay_ip | regex_escape) ~ ':(' ~ seq_ui_port ~ '|' ~ seq_ingest_port ~ ') ') | list | length == 0
+    fail_msg: "Seq is published as {{ published }} and listens as {{ listening }}"
+    quiet: true
+  vars:
+    published: "{{ seq_effect.results[0].stdout_lines }}"
+    expected_published:
+      - "80/tcp -> {{ wg_overlay_ip }}:{{ seq_ui_port }}"
+      - "5341/tcp -> {{ wg_overlay_ip }}:{{ seq_ingest_port }}"
+    listening: "{{ seq_effect.results[2].stdout_lines }}"
+  when: not ansible_check_mode
+
+- name: Assert that the container runs as intended
+  ansible.builtin.assert:
+    that:
+      - host.ReadonlyRootfs
+      - not host.Privileged
+      - host.CapDrop == ['ALL']
+      # Docker 29 prints the name with the CAP_ prefix, older versions without it.
+      - host.CapAdd | map('regex_replace', '^CAP_', '') | list == ['NET_BIND_SERVICE']
+      - "'no-new-privileges:true' in host.SecurityOpt"
+      - host.Memory > 0
+      - host.MemorySwap == host.Memory
+      - host.PidsLimit > 0
+      - container.User == seq_uid ~ ':' ~ seq_uid
+      # The server itself: the unprivileged uid, no capability in effect, no way to gain one.
+      - process[0] == seq_uid | string
+      - process[1].split() == ['CapEff:', '0000000000000000']
+      - process[2].split() == ['NoNewPrivs:', '1']
+    fail_msg: "The container does not run as intended: {{ host }} {{ process }}"
+    quiet: true
+  vars:
+    container: "{{ seq_started.stdout | from_json }}"
+    host: "{{ container.HostConfig }}"
+    process: "{{ seq_effect.results[1].stdout_lines }}"
+  when: not ansible_check_mode
+
+- name: Wait until Seq answers on its published address
+  ansible.builtin.uri:
+    url: "http://{{ wg_overlay_ip }}:{{ seq_ui_port }}/health"
+  register: seq_health
+  until: seq_health.status == 200
+  retries: 20
+  delay: 3
+  when: not ansible_check_mode
+
+# --- Effect: Seq's own setup ------------------------------------------------------------------
+# Secrets go in on stdin. The program prints only names and values that are not secret.
+- name: Bring Seq to the declared state, and check what each key may do
+  ansible.builtin.command:
+    argv: [python3, -I, /usr/local/sbin/seq-reconcile]
+    stdin: "{{ seq_reconcile_spec | to_json }}"
+  vars:
+    seq_reconcile_spec:
+      ui: "http://{{ wg_overlay_ip }}:{{ seq_ui_port }}"
+      ingest: "http://{{ wg_overlay_ip }}:{{ seq_ingest_port }}"
+      admin_password: "{{ vault_seq_admin_password }}"
+      automation_token: "{{ vault_seq_api_tokens.ansible }}"
+      backup_token: "{{ vault_seq_api_tokens.backup }}"
+      sources: "{{ vault_seq_api_tokens | dict2items | selectattr('key', 'in', seq_sources) | list | items2dict }}"
+      settings:
+        RequireApiKeyForWritingEvents: true
+        MinimumFreeStorageSpace: "{{ seq_minimum_free_storage_bytes | int }}"
+        BackupUtcTimeOfDay: "{{ seq_backup_utc_time }}"
+        BackupsToKeep: "{{ seq_backups_to_keep | int }}"
+        # Seq reminds its admin to back the storage key up until this is true. It stays false until the
+        # owner has checked that a recovery bundle holding seq.yml is kept off node4.
+        SecretKeyIsBackedUp: "{{ seq_secret_key_is_backed_up | bool }}"
+        CheckForUpdates: false
+        CheckForPackageUpdates: false
+        UseGravatar: false
+        InstanceTitle: "{{ seq_instance_title }}"
+      signal:
+        title: Debug and Verbose
+        levels: [Debug, Verbose]
+      retention:
+        - {data_source: Stream, days: "{{ seq_retention_days | int }}", signal: false}
+        - {data_source: Stream, days: "{{ seq_retention_days_debug | int }}", signal: true}
+        - {data_source: Series, days: "{{ seq_retention_days_metrics | int }}", signal: false}
+  register: seq_reconcile
+  changed_when: "seq_reconcile.stdout_lines | select('match', '^changed: ') | list | length > 0"
+  failed_when: false
+  no_log: true
+  when: not ansible_check_mode
+
+- name: Report what was found and done
+  ansible.builtin.debug:
+    msg: "{{ seq_reconcile.stdout_lines + seq_reconcile.stderr_lines }}"
+  when: not ansible_check_mode
+
+- name: Assert that Seq is as declared
+  ansible.builtin.assert:
+    that: seq_reconcile.rc == 0
+    fail_msg: Seq is not as declared; see the report above.
+    quiet: true
+  when: not ansible_check_mode

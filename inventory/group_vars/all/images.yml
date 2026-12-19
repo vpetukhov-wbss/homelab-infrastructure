@@ -20,3 +20,6 @@ gitea_runner_image: "gitea/act_runner:0.6.1"
 mongodb_image: "mongo:8.0.38-noble"   # the 8.0 major-release line
 # LocalStack: the last free community release (2026-02-26), frozen by the owner's decision.
 localstack_image: "localstack/localstack:4.14.0@sha256:3ebc37595918b8accb852f8048fef2aff047d465167edd655528065b07bc364a"
+# Seq, the structured log server on node4 (role seq). Pinned on 2026-12-15, the day it was probed. The image runs
+# as root by default; the role runs it as an unprivileged uid with every capability dropped but one.
+image_seq: "datalust/seq:2026.2.17886@sha256:64ade58f3f5e4100f6ee6b0b7374460985193204a132c24063a3d00a99fa980e"

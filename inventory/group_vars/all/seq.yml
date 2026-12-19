@@ -1,0 +1,23 @@
+---
+# Seq, the structured log server on node4 (roles seq and seq_backup, docs/runbooks/seq.md).
+# Nothing here is secret: the admin password, the storage key and the API keys' tokens are
+# in ansible-vault (inventory/group_vars/homelab/seq.yml, listed in inventory/secrets.example.yml).
+seq_ui_port: 8097            # the web UI and the REST API, on the overlay address; Caddy on the edge proxies to it
+seq_ingest_port: 5341        # ingestion only (CLEF and OTLP over HTTP), on the overlay address, behind no name
+seq_name: "seq.{{ homelab_names }}"
+seq_stack_dir: /opt/homelab/seq
+
+# The account the container runs as and the owner of its data directory. No account of the
+# host may have this uid: the role checks. (999, the image's own, is the localstack account
+# on node4.)
+seq_uid: 10001
+
+# The owner's licence decision of 2026-12-15. Seq's free Individual tier allows one user and
+# the owner's own systems, and no one else's use (docs/runbooks/seq.md). The role refuses to
+# start without this.
+seq_accept_eula: true
+
+# Seq nags until it is told that its storage key is backed up, and the role does not claim it is.
+# Set this to true once a recovery bundle that holds inventory/group_vars/homelab/seq.yml is kept
+# somewhere other than node4 (docs/runbooks/seq.md). The role's default is false.
+# seq_secret_key_is_backed_up: true

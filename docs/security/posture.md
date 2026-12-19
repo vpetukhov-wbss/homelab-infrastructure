@@ -16,10 +16,10 @@ What each machine listens on, and from where it can be reached.
 
 | Host | Reachable from the LAN | Overlay only (`10.44.0.x`, via `wg1`) | Loopback only |
 |---|---|---|---|
-| node1-gateway | 2222 SSH (LAN subnet only); 443 + 80 Caddy's public listener on the LAN address only (router: TCP 443 and 80 since 2026-12-07, so from the Internet too; public names, today `pulse.homelab.<domain>`, the company's `<domain>`, `portal.<domain>` and `www.<domain>`, the last only a redirect, and since 2026-12-13 The Cunning Bears' test copy, `cunningbears.` and `cunningbears-api.homelab.<domain>`; 80 only redirects them); 51821/udp WireGuard (router: 51821) | 443 + 80 Caddy's private listener (the private names, the company's `admin.homelab.<domain>` and The Cunning Bears' `cunningbears-seq.homelab.<domain>` among them), 2022 SFTP, 8200 Vault, 26379 Sentinel, 5672 + 15672 RabbitMQ | — |
+| node1-gateway | 2222 SSH (LAN subnet only); 443 + 80 Caddy's public listener on the LAN address only (router: TCP 443 and 80 since 2026-12-07, so from the Internet too; public names, today `pulse.homelab.<domain>`, the company's `<domain>`, `portal.<domain>` and `www.<domain>`, the last only a redirect, and since 2026-12-13 The Cunning Bears' test copy, `cunningbears.` and `cunningbears-api.homelab.<domain>`; 80 only redirects them); 51821/udp WireGuard (router: 51821) | 443 + 80 Caddy's private listener (the private names, the company's `admin.homelab.<domain>`, Seq's `seq.homelab.<domain>` since 2026-12-15 and The Cunning Bears' `cunningbears-seq.homelab.<domain>` among them), 2022 SFTP, 8200 Vault, 26379 Sentinel, 5672 + 15672 RabbitMQ | — |
 | node2-data-replica | 22 SSH (LAN subnet only); 51821/udp WireGuard (router: 51822) | 5432 PostgreSQL, 6379 Redis, 26379 Sentinel | — |
 | node3-data | 22 SSH (LAN subnet only); 51821/udp WireGuard (router: 51823); 6666 + 6667/udp netconsole, each from one sender's address (node1, node2) | 5432 PostgreSQL, 6379 Redis, 26379 Sentinel, 8080 nginx, 3000 + 2223 Gitea | — |
-| node4 (laptop) | 2345 SSH from any source, including the router forward (the tracked exception), 51821/udp WireGuard (router: 51824) | 4566 LocalStack (since 2026-12-06; no authentication: WireGuard is its only gate; rootless Docker, so ufw applies); 5080 Pulse receiver (ingest needs a per-node token; the API and `/health/*` are open) and 8088 Pulse dashboard (since 2026-12-07; Docker-published, so the guard keeps them off the LAN); 443 + 80 the company site's own Caddy (since 2026-12-07; Docker-published, so the guard keeps them off the LAN; the public names reach it through node1's Caddy); 8095 TheBulgariaWeLost's Caddy (since 2026-12-07; plain HTTP inside WireGuard, Docker-published, so the guard keeps it off the LAN); 8096 The Cunning Bears' test copy, its Caddy (since 2026-12-13; the same, and its public names reach it through node1's Caddy); 27017 MongoDB (since 2026-12-07; password; on the host network, so ufw applies too) | 27017 MongoDB, also on the overlay |
+| node4 (laptop) | 2345 SSH from any source, including the router forward (the tracked exception), 51821/udp WireGuard (router: 51824) | 4566 LocalStack (since 2026-12-06; no authentication: WireGuard is its only gate; rootless Docker, so ufw applies); 5080 Pulse receiver (ingest needs a per-node token; the API and `/health/*` are open) and 8088 Pulse dashboard (since 2026-12-07; Docker-published, so the guard keeps them off the LAN); 443 + 80 the company site's own Caddy (since 2026-12-07; Docker-published, so the guard keeps them off the LAN; the public names reach it through node1's Caddy); 8095 TheBulgariaWeLost's Caddy (since 2026-12-07; plain HTTP inside WireGuard, Docker-published, so the guard keeps it off the LAN); 8096 The Cunning Bears' test copy, its Caddy (since 2026-12-13; the same, and its public names reach it through node1's Caddy); 8097 Seq's web UI and REST API and 5341 its ingestion (CLEF and OTLP over HTTP), both TCP (since 2026-12-15; reached over `wg1`; Docker-published on `10.44.0.4`, so the guard keeps them off the LAN and no ufw rule exists; the UI has a login and ingestion needs an API key); 27017 MongoDB (since 2026-12-07; password; on the host network, so ufw applies too) | 27017 MongoDB, also on the overlay |
 
 node4 was reinstalled on 2026-11-22. Since 2026-11-24 it has `ufw` (default deny),
 Fail2Ban, the overlay guard with its unreachable route, and the same sshd hardening as
@@ -58,6 +58,37 @@ Docker-published ports it passes ufw's INPUT chain: the servers' range was accep
 day: from node1 along a LAN route to `10.44.0.4`, and on node4's LAN address, `:4566` timed
 out; over `wg1` it answered node1, node3 and the devices' range, and a Lambda function ran
 from each. Lambda containers can reach whatever node4 can, as any overlay client can.
+
+**Seq on node4** (2026-12-15, [runbook](../runbooks/seq.md)) publishes two ports on
+`10.44.0.4` only: 8097 for the web UI and the REST API, and 5341 for ingestion (CLEF and OTLP
+over HTTP; the API answers 404 there). Docker-published ports bypass ufw, and no ufw rule was
+added. The bind address and the overlay guard are what keep both off the LAN. Authentication is
+on, and ingestion needs an API key (a post without one gets 401). An ingest key stamps its own
+`Application` on every event it carries, so one source cannot pass as another. The container
+runs as the unprivileged uid 10001 with a read-only root. The role reads its effective state from
+the process's own `/proc/1/status` and asserts that no capability is in effect and `NoNewPrivs`
+is 1. Tested the same day from node3, a LAN host that is also on `wg1`: over `wg1` the UI's
+`/health` answered 200 and a post without a key got 401. After a LAN route to `10.44.0.4`, 8097
+and 5341 got no answer, and the guard's drop counter on node4 rose from 35 to 45 packets.
+node4's LAN address answers neither port. Seq's restore takes the storage key only as a
+command-line option, so for the two seconds a restore takes, any account on the host can read the
+key in the process table ([secrets](secrets-management.md#where-every-secret-lives)). The private
+name `seq.homelab.<domain>` has been live since the same day, when `playbooks/edge.yml` ran with
+the owner's go-ahead (it restarts Caddy on node1, which was down for about 2 seconds). It is one
+more block on the private listener (`10.44.0.1:443`, overlay and devices only), under the existing
+wildcard certificate, and a private name has no route on the public listener. The play's own
+checks for it passed: the A record resolves to `10.44.0.1` at 1.1.1.1, the name answers over the
+overlay, and the public listener (node1's LAN address) gives no answer for it on 443 or 80.
+Tested along the other paths: from the owner's laptop (`10.44.1.11`, a device) the name answered
+200 with the certificate verified, and `scripts/probe-as-device.sh` passed 24 of 24 from
+`10.44.1.250`. From node3 along a LAN route to `10.44.0.1`, ports 443 and 80 got no answer and
+node1's overlay guard counted 49 dropped packets. Against node1's public listener, 44 requests to
+the home's public address and 13 from node3 to the LAN address (with the SNI and Host variants:
+trailing dot, upper case, port suffixes, HTTP/1.0, absolute URI) got no Seq content: with the
+name's SNI the handshake completes under the wildcard certificate and Caddy closes the connection,
+and without an SNI the handshake fails. One part of the design did not hold: Caddy's `remote_ip`
+lock on the private listener does not run (a gap, below). It was already so for the older private
+names.
 
 **HomeLab Pulse on node4** (2026-12-07, [runbook](../runbooks/pulse.md)) publishes two
 ports on `10.44.0.4` only, and the role asserts both addresses on every run:
@@ -164,7 +195,7 @@ node1's public listener does not serve the name.
 **The Cunning Bears' test copy on node4** (2026-12-13,
 [runbook](../runbooks/cunning-bears-test.md)) is public: node1's public listener serves
 `cunningbears.` and `cunningbears-api.homelab.<domain>` and proxies them to its Caddy on
-`10.44.0.4:8096`. Its database and Seq are on the stack's internal network; Seq's name is
+`10.44.0.4:8096`. Its database and its own Seq are on the stack's internal network; Seq's name is
 on the private listener only, the copy's Caddy answers it only for the WireGuard ranges,
 and Seq's own login is behind that. Its Caddy trusts `X-Forwarded-For` from `10.44.0.1`
 alone and reads it from the right, so the API limits sign-ins and orders per visitor (a
@@ -491,11 +522,14 @@ restrict,from="10.44.0.4",command="/usr/bin/rrsync -wo /srv/company-drop/in" ssh
 `authorized_keys` is root's and outside the rrsync root. node4 trusts node3's host key as
 Ansible read it from node3's own file, not as scanned over the network.
 `company-backup-intake.path` moves each arrival at once into `/srv/company-backups` (root,
-0700, the same filesystem), refusing any name but `company-wbss-<UTC stamp>.dump.enc` and
-TheBulgariaWeLost's `archive-bulgaria-<UTC stamp>.tar.enc`, a name the store already holds,
-links and hard links; it prunes both after 14 days by the date in the name. TheBulgariaWeLost
+0700, the same filesystem), refusing any name but `company-wbss-<UTC stamp>.dump.enc`,
+TheBulgariaWeLost's `archive-bulgaria-<UTC stamp>.tar.enc` and Seq's
+`seq-config-<UTC stamp>.seqbac.enc`, a name the store already holds, links and hard links; it
+prunes all three after 14 days by the date in the name. TheBulgariaWeLost
 uses the same drop box and key (since 2026-12-07; wrong names and an old date were re-tested
-against the changed intake). Tested along the attacker's path, as root on node4 with that key:
+against the changed intake), and so does Seq's configuration copy (since 2026-12-15,
+[runbook](../runbooks/seq.md#backup); what was checked then is that node3's intake takes the new
+name). Tested along the attacker's path, as root on node4 with that key:
 
 - a shell command is refused (`SSH_ORIGINAL_COMMAND does not run rsync`);
 - listing and reading are refused (`reading from write-only server is not allowed`);
@@ -524,6 +558,12 @@ already holds every ansible-vault secret, so this adds no new holder.
 | **Pulse's pipelines producer reaches the Internet** | Live since 2026-12-09 with the Pipelines screen: `pulse-pipelines.service` on node4 asks GitHub's API every 15 s with the deployer's read-only Actions token. Any public address is reachable at the IP level; a flaw in parsing GitHub's answers is in a unit with that token | Accepted. Compensating: its own account, the token only as a credential, every private address cut off by the unit's network sandbox (checked from inside the live unit's account and settings on 2026-12-09), no capabilities, a read-only system, strict re-validation in the agent ([above](#homelab-pulse-agents)) |
 | **Pulse keeps visitors' IP addresses** | Since the visitor counter (deployed 2026-12-13), the receiver stores each public visitor's address, with times and a browser label, for 30 days after the last visit. IP addresses are personal data. The public sees only the network part; the owner's networks see them in full | Accepted by the owner's decision (2026-12-12: masked publicly, full over WireGuard). Compensating: 30-day retention, no `User-Agent` and no log in the receiver, the page says what is kept, and the database is not copied anywhere ([above](#exposure-map)). Open: the proxies' access logs keep full addresses, limited by size and not by age; anything on node4 that reaches 8088 or 5080 sees full addresses and can name any address |
 | **Pulse's Docker producer holds the `docker` group** | `pulse-docker.service` on every node runs with the `docker` group while it inspects containers, which is root on that host. A flaw in the producer could be used as root | Accepted (2026-12-07). Compensating: no network, no capabilities, a read-only system and an allowlist of container names ([above](#homelab-pulse-agents)) |
+| **Seq's ingest keys trust the client's timestamps** | A stolen ingest key could plant events dated far in the future, and retention would not remove them until their date | No fix yet. For now no client sends logs, and both ports are on the overlay only ([runbook](../runbooks/seq.md#sources-and-keys)) |
+| **Seq: a rotated `ansible` key is not detected** | The role does not notice a second API key named `ansible`, so a leftover old key after a rotation would go unreported. The key has not been rotated yet | Delete the old key in Seq's UI before rotating ([runbook](../runbooks/seq.md#sources-and-keys)) |
+| **Seq: a restore into the live data directory and a reboot of node4 are untested** | The drill proves the restore command in a throwaway directory, not the swap on the live one (stop the container, set the data aside, restore, start). For a restart only `docker restart seq` was tried, followed by a playbook run with `changed=0` | Planned, not done ([restore](../runbooks/seq.md#restore), [deploy](../runbooks/seq.md#deploy)) |
+| **Seq's storage key may exist on node4 only** | A restore needs `vault_seq_secret_key`. The recovery bundle takes every file under `inventory/`, so it will hold `seq.yml` the next time one is made, but whether the owner keeps a bundle off node4 is not known. Without the key the copies on node3 do not restore | A bundle with `seq.yml` kept off node4, then `seq_secret_key_is_backed_up` set to true in `inventory/group_vars/all/seq.yml` ([secrets-management](secrets-management.md#where-every-secret-lives)) |
+| **Caddy's `remote_ip` lock on the private listener does not run** | `abort @outside_overlay` is written first in the private block, but Caddy sorts `abort` after `handle`, and a `handle` that proxies ends the request, so a routed private name (`vault`, `git`, `rabbitmq`, `bulgaria`, `seq`, `admin`, `cunningbears-seq`) is answered before the abort is reached. Found on 2026-12-15 while Seq's name was checked: from node1's Docker bridge address, outside the overlay ranges, `seq.` and `git.` answered 200 and an unknown name was aborted. The first lock holds (bind address plus overlay guard: from node3 along a LAN route nothing answered and the guard counted the drops), so what is open is a process or container on node1 reaching every private name, and no second lock if the guard ever fails | Not fixed. Proposed: a first `handle @outside_overlay { abort }` in the private block, tested with a request from a non-overlay source. It restarts Caddy once, and callers on node1 itself would be refused too, so it needs the owner's decision ([trap](../PROJECT-CONTEXT.md#7-traps-discovered-the-hard-way)) |
+| **The `unreachable` overlay route is missing on node2 and node4** | The guard's unit is meant to install `unreachable 10.44.0.0/24` and `10.44.1.0/24` (metric 4000), so that a node whose `wg1` is down fails locally and does not send overlay traffic towards the ISP, where the range also exists ([above](#the-overlay-guard--the-control-that-actually-keeps-services-private)). On 2026-12-15 `ip route show type unreachable` was empty on node2 and node4 and listed both ranges on node1 and node3. On all four the unit is active and enabled, the guard chain is in place, and the route command works in a throwaway namespace, so something removes the routes after the unit has run, and `systemctl is-active` does not show it. While `wg1` is up nothing leaks. With it down, those two nodes would send overlay traffic, a Redis `AUTH` or a Seq key in clear text, out of the default route | Not fixed, cause not found. First suspect: something that reconfigures the network after the unit has run, such as systemd-networkd. Then keep the routes where that cannot remove them, for example as a netplan route, and check them after a reboot |
 | **node4 SSH is Internet-forwarded** | Besides node1's Caddy (public by design since 2026-12-07), the one public attack surface; key-only auth and Fail2Ban stand in front of it, and the firewall has to let 2345 in from anywhere | M4: remove the forward and the exception (`inventory/group_vars/controller/firewall.yml`), use WireGuard for remote access |
 | **CI job containers reach overlay services** | A job can open connections to PostgreSQL, Redis and RabbitMQ; only passwords stop it | Rules in `DOCKER-USER` before the first pipeline (plan R4.8) |
 | **Reused sudo password** | node1–3 share one sudo password (node4 has its own) | Per-host passwords, kept in Vault (initialised, still empty) |

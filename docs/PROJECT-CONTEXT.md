@@ -25,7 +25,7 @@ The repository is **public**. Architecture, automation and runbooks belong in it
 Credentials, private keys and real inventory do not, and are git-ignored.
 
 **The goal** — one owner, these four machines, the services their applications need
-(plus MongoDB, Vaultwarden and LocalStack on node4), reachable from anywhere by the owner
+(plus MongoDB, Vaultwarden, LocalStack and Seq on node4), reachable from anywhere by the owner
 over WireGuard and by nobody else, encrypted backups with tested restores, and every
 machine rebuildable from a USB stick and one password — and the milestones towards it
 are in [`roadmap.md`](roadmap.md).
@@ -108,7 +108,7 @@ addresses (narrowed from .10–.254 on 2026-12-04).
 | **node1** | Caddy (public 80/443), Vault, SFTP primary, Redis Sentinel, RabbitMQ, backup job | The security boundary. Its disk is the least busy, which is why the broker and backups live here. |
 | **node2** | PostgreSQL **primary**, Redis, Sentinel | Newest CPU of the three. (It does *not* have a second data disk — see §2.) |
 | **node3** | PostgreSQL standby, Redis, Sentinel, nginx app host, SQLite, Gitea + Actions runner, SFTP mirror | Twice the disk of the others (466 G) — repositories, application data and the mirror all need space. Read-mostly database load leaves headroom. |
-| **laptop → node4** | Ansible controller, LocalStack (since 2026-12-06), HomeLab Pulse receiver and dashboard (since 2026-12-07), the company's site (since 2026-12-07: its own deployment kit, a Caddy, three ASP.NET sites and PostgreSQL 18, on the overlay only behind node1's Caddy; about 330 MB of RAM, measured as the development server), MongoDB 8 (since 2026-12-07: single-node replica set, no HA, ~140 MB idle), TheBulgariaWeLost (since 2026-12-07: the owner's community archive, private, ~1.5 GB idle; [runbook](runbooks/bulgaria-archive.md)) and a test copy of The Cunning Bears (since 2026-12-13: five containers, public behind node1's Caddy, ~320 MB idle; [runbook](runbooks/cunning-bears-test.md)). Planned: Vaultwarden | Only AVX CPU, only SSD, most RAM (7.3 GB). CI stays on node3 so the password manager and MongoDB never share a host with CI. The company's site stayed where it already ran as a development server. |
+| **laptop → node4** | Ansible controller, LocalStack (since 2026-12-06), HomeLab Pulse receiver and dashboard (since 2026-12-07), the company's site (since 2026-12-07: its own deployment kit, a Caddy, three ASP.NET sites and PostgreSQL 18, on the overlay only behind node1's Caddy; about 330 MB of RAM, measured as the development server), MongoDB 8 (since 2026-12-07: single-node replica set, no HA, ~140 MB idle), TheBulgariaWeLost (since 2026-12-07: the owner's community archive, private, ~1.5 GB idle; [runbook](runbooks/bulgaria-archive.md)), a test copy of The Cunning Bears (since 2026-12-13: five containers, public behind node1's Caddy, ~320 MB idle; [runbook](runbooks/cunning-bears-test.md)) and Seq (since 2026-12-15: the log server, on the overlay only, ~60 to 85 MiB idle and capped at 768 MiB; [runbook](runbooks/seq.md)). Planned: Vaultwarden | Only AVX CPU, only SSD, most RAM (7.3 GB). CI stays on node3 so the password manager and MongoDB never share a host with CI. The company's site stayed where it already ran as a development server. |
 
 ### Placement decisions worth understanding
 
@@ -162,8 +162,9 @@ The bind address still matters — it keeps ports off `0.0.0.0` — and the `app
 inside the ISP's network. Without `wg1`, traffic for the overlay would follow the
 default route there (Redis `AUTH` is clear text). The guard unit therefore also
 installs `unreachable 10.44.0.0/24 metric 4000`; `wg1`'s route wins whenever it is up.
-A machine that is not on the overlay must not talk to `10.44.0.x`. All four machines have
-the guard's unreachable route, so such traffic fails locally.
+A machine that is not on the overlay must not talk to `10.44.0.x`. All four machines were
+given the guard's unreachable route (2026-12-04), so such traffic fails locally. On 2026-12-15
+node2 and node4 no longer had it, with the unit still active ([gap](security/posture.md#known-gaps)).
 
 **The owner's devices get a range of their own, `10.44.1.0/24`** (2026-12-04, before any
 device exists). ufw trusts `wg1` only from the servers' `10.44.0.0/24` and allows SSH
@@ -194,12 +195,14 @@ WireGuard → node1 10.44.0.1:443 (private listener; overlay and devices only)
                       ├── rabbitmq.homelab.<domain>         → 10.44.0.1:15672
                       ├── admin.homelab.<domain>            → https://10.44.0.4:443 (the company's administration)
                       ├── bulgaria.homelab.<domain>         → 10.44.0.4:8095 (TheBulgariaWeLost's own Caddy)
+                      ├── seq.homelab.<domain>              → 10.44.0.4:8097 (Seq, the platform's log server; since 2026-12-15)
                       └── cunningbears-seq.homelab.<domain> → 10.44.0.4:8096 (The Cunning Bears' Seq, through its Caddy)
 ```
 
 A private name has no route on the public listener, so a mistake in a matcher cannot
-serve it to the Internet; `remote_ip` on the private one is the second lock. Inside the
-container the private listener is 8443/8080, since both cannot be 443. Certificates come
+serve it to the Internet. `remote_ip` on the private one was written as a second lock, but
+it does not run today (see the trap in section 7). Inside the container the private
+listener is 8443/8080, since both cannot be 443. Certificates come
 by DNS-01 at Cloudflare: issuing them opens no port, and the private names share one
 wildcard certificate, which keeps them out of Certificate Transparency logs. A CAA record
 lets only Let's Encrypt issue under `homelab.<domain>`. The private names are public A
@@ -721,6 +724,23 @@ booted without a watchdog. The role now asks which driver owns `watchdog0`.
   over 30 s said 0.45 (MongoDB alone 0.29). Measure `cpu.stat` over half a minute before
   acting on the tile. The role has run that check every 15 s since 2026-12-11; the archive
   then measured 0.26 cores (MongoDB 0.09) and the tile 0.06.
+- **Seq's container needs one capability, and its restore needs `seqinit` first.** The
+  server binary carries `NET_BIND_SERVICE` as a file capability, so with `cap_drop: ALL`
+  alone the exec fails; the role adds it back. `seqsvr restore` stops with "No configuration
+  file could be found at /data/Seq.json" until `seqinit` has written it, so the restore runs
+  `seqinit && exec seqsvr restore` ([runbook](runbooks/seq.md#restore)).
+- **Caddy runs `abort` after `handle`, whatever the order in the file, so the `remote_ip`
+  lock on the private listener never runs.** In the private block of the Caddyfile,
+  `abort @outside_overlay` is written first, but Caddy sorts `abort` after `handle` and a
+  `handle` that proxies ends the request, so every routed private name is answered before
+  the abort is reached (`caddy adapt` shows the abort as the last route). Found on
+  2026-12-15 while the name for Seq was checked: from node1's own Docker bridge address,
+  which is outside the overlay ranges, `seq.` and `git.` answered 200 and an unknown name
+  was aborted. What keeps the private names private is the bind address and the overlay
+  guard, which did its job (from node3 along a LAN route to `10.44.0.1` ports 443 and 80
+  got no answer and the guard counted the drops). A `handle @outside_overlay { abort }`
+  before the other `handle` blocks would make the lock real. Open, see the gap in
+  [posture.md](security/posture.md#known-gaps).
 
 ### Toolchain mechanics
 
