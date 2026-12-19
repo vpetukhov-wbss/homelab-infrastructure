@@ -137,7 +137,7 @@ recovery codes, which are shown once.
    the project wants both from one moment. The health check runs just before, so that the
    freeze does not raise an alert.
 2. The journal of deleted accounts is added; a restore replays it.
-3. The set is encrypted with the backup passphrase, checked to decrypt byte for byte, and
+3. The set is encrypted with the copies' own passphrase (`vault_company_backup_passphrase`), checked to decrypt byte for byte, and
    pushed to node3 into `/srv/company-backups` (root only), pruned after 14 days.
 4. The run is reported to the application, whose administration shows when a copy was
    made, verified and restore-tested, and raises `backup_overdue` after 30 hours. A failed
@@ -175,7 +175,7 @@ replaces the database, so it is the owner's decision.
    ~~~bash
    install -d -m 700 /root/restore
    openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 \
-     -in /var/tmp/archive-bulgaria-<stamp>.tar.enc | tar -x -C /root/restore   # asks the backup passphrase
+     -in /var/tmp/archive-bulgaria-<stamp>.tar.enc | tar -x -C /root/restore   # asks vault_company_backup_passphrase
    cd /srv/bulgaria/checkout
    stack() { docker compose -p the-bulgaria-we-lost-staging -f compose.yaml -f compose.staging.yaml \
      -f /etc/bulgaria-archive/compose.homelab.yaml --env-file /etc/bulgaria-archive/staging.env "$@"; }

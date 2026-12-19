@@ -127,7 +127,11 @@ store: node3 at 01:10 UTC, the others at 01:40 from `feed/company/`, with the sa
 key (node1 has one since then). Each copy is read back from the stick. A copy leaves the stick
 14 days after the date in its name, as in the store, and **only** by that date: a store that
 is empty or lost does not empty the sticks, but 14 days later no stick holds a copy. A kind
-with no copy younger than 14 days fails the job. The encryption passphrase is the archive's.
+with no copy younger than 14 days fails the job. They have a passphrase of
+their own (`vault_company_backup_passphrase`), not the archive's: node1 holds the archive's,
+faces the Internet and keeps these copies on its stick. Copies dated before the switch on
+2026-12-19 open with `vault_backup_passphrase` until they expire. Checked that day: node1's passphrase file opens none of the three new
+copies on its stick, and the drill restores all three from node3's stick with the new one.
 First run 2026-12-19: 40 copies, 2.6 MB per stick; restored from node3's stick by the drill.
 
 Restore one as below, taking the file from the stick. To drill them from a stick (node3's):
@@ -205,7 +209,7 @@ archive, which keeps 30 days and more copies.
 
 - **node4, 23:20 UTC** (`company-backup.timer`, `/usr/local/sbin/company-backup`): the kit's
   own `scripts/backup.sh` (`pg_dump` custom format, checked with `pg_restore --list`, 14
-  days in `/var/lib/wbss/backups/`, linked from the kit's `deploy/backups`). The newest dump is encrypted with the backup passphrase
+  days in `/var/lib/wbss/backups/`, linked from the kit's `deploy/backups`). The newest dump is encrypted with a passphrase of its own
   (`/etc/homelab-company-backup/passphrase`, root 0600; the same cipher as the archive),
   decrypted back and compared byte for byte, then pushed to node3.
 - **node3**: node4's key logs in only as `company-drop`, only from `10.44.0.4`, and only as
@@ -229,7 +233,7 @@ missed night yet.
 ~~~
 
 Then as root on node4 (the passphrase file is there; elsewhere it is
-`vault_backup_passphrase`, fed with `-pass stdin`), in the kit's directory:
+`vault_company_backup_passphrase`, fed with `-pass stdin`), in the kit's directory:
 
 ~~~bash
 cd /srv/deploy/company/deploy
@@ -265,7 +269,7 @@ fires when the newest copy is older than 26 h ([alerts](alerts.md)).
 
 To restore, follow [seq](seq.md#restore). It needs a Seq of exactly the version that made the copy,
 the storage key (`vault_seq_secret_key`) and the passphrase (on node4
-`/etc/homelab-company-backup/passphrase`; elsewhere `vault_backup_passphrase`). After an image bump,
+`/etc/homelab-company-backup/passphrase`; elsewhere `vault_company_backup_passphrase`). After an image bump,
 take a fresh copy at once (`seq-backup.yml`): a copy of the old version does not restore into the
 new one.
 
