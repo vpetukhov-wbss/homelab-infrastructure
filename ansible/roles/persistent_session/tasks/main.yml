@@ -90,3 +90,10 @@
         fail_msg: >-
           The running tmux server still shows a status bar or captures the mouse:
           {{ persistent_session_live.stdout_lines }}
+
+# scripts/vault-totp.sh shows the new TOTP secret as a QR code in the owner's terminal.
+- name: Install qrencode
+  ansible.builtin.apt:
+    name: qrencode
+    state: present
+  become: true
