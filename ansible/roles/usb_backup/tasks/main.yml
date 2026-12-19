@@ -1,0 +1,335 @@
+---
+# One USB stick per machine with a verified copy of the nightly encrypted backups, pruned to
+# the newest N. Runbook: docs/runbooks/backup-restore.md ("USB sticks").
+#
+# Order across machines (playbooks/usb-backup.yml): node3 first, because it publishes the
+# feed that node2 and node4 fetch from, and authorises their keys.
+
+- name: Check the settings
+  ansible.builtin.assert:
+    that:
+      - usb_backup_mount is match('^/[a-z0-9/_-]+$')
+      - usb_backup_mode in ['local', 'pull']
+      - usb_backup_keep | int >= 2
+      - usb_backup_keep | int <= 31
+      - usb_backup_max_fill_pct | int >= 50
+      - usb_backup_max_fill_pct | int <= 90
+    fail_msg: "usb_backup settings out of range: see defaults/main.yml"
+    quiet: true
+
+- name: Install rsync
+  ansible.builtin.apt:
+    name: rsync
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+  become: true
+
+- name: Create the secrets and state directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  loop:
+    - "{{ usb_backup_secrets_dir }}"
+    - "{{ usb_backup_state_dir }}"
+  become: true
+
+# --- the stick, mounted by its label --------------------------------------------------
+- name: Find the stick by its label
+  ansible.builtin.command:
+    cmd: "blkid -L {{ usb_backup_label }}"
+  register: usb_backup_blkid
+  changed_when: false
+  failed_when: false
+  become: true
+
+- name: Stop when this machine has no stick
+  ansible.builtin.fail:
+    msg: >-
+      No filesystem labelled {{ usb_backup_label }} on {{ inventory_hostname }}. Plug the stick in
+      (formatting: scripts/format-usb-backup-stick.sh), or set usb_backup_stick_required: false to
+      rebuild the machine first; the alert reports the missing stick until it is back.
+  when: usb_backup_stick_required | bool and usb_backup_blkid.rc != 0
+
+- name: Is something mounted at the mount point already?
+  ansible.builtin.command:
+    cmd: "mountpoint -q {{ usb_backup_mount }}"
+  register: usb_backup_mounted
+  changed_when: false
+  failed_when: false
+  become: true
+
+# A directory with nothing mounted on it is a place where a copy lands on the system disk
+# and looks like success. Immutable, it refuses every write while the stick is out; the
+# script checks mountpoint -q as well. (Only while nothing is mounted: the attribute belongs
+# to the directory underneath, which a mounted stick hides.)
+- name: Create the mount point
+  ansible.builtin.file:
+    path: "{{ usb_backup_mount }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  become: true
+  when: usb_backup_mounted.rc != 0
+
+- name: Make the empty mount point immutable
+  ansible.builtin.file:
+    path: "{{ usb_backup_mount }}"
+    attributes: i
+  become: true
+  when: usb_backup_mounted.rc != 0
+
+- name: Mount the stick by its label, also at every boot
+  ansible.posix.mount:
+    path: "{{ usb_backup_mount }}"
+    src: "LABEL={{ usb_backup_label }}"
+    fstype: ext4
+    opts: "{{ usb_backup_mount_opts }}"
+    dump: "0"
+    passno: "2"
+    state: "{{ 'mounted' if usb_backup_blkid.rc == 0 else 'present' }}"
+  become: true
+
+- name: Make the stick's own top directory root-only
+  ansible.builtin.file:
+    path: "{{ usb_backup_mount }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  become: true
+  when: usb_backup_blkid.rc == 0
+
+# --- node3: the feed for the other nodes ----------------------------------------------
+# A separate account with one read-only key per fetching node. It is not in the docker or sudo
+# groups, and it cannot reach the store: the feed is a copy of the newest archives, kept by
+# the script. The account's home and .ssh stay root-owned, outside what rrsync serves.
+- name: Create the feed account and directories
+  when: usb_backup_feed | bool
+  become: true
+  block:
+    - name: Create the feed account (no docker, no sudo)
+      ansible.builtin.user:
+        name: "{{ usb_backup_feed_user }}"
+        system: true
+        shell: /bin/sh
+        home: "{{ usb_backup_feed_root }}"
+        create_home: false
+        groups: []
+        append: false
+
+    - name: Create the feed directories
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: root
+        group: "{{ item.group }}"
+        mode: "{{ item.mode }}"
+      loop:
+        - { path: "{{ usb_backup_feed_root }}", group: root, mode: "0755" }
+        - { path: "{{ usb_backup_feed_root }}/.ssh", group: root, mode: "0755" }
+        - { path: "{{ usb_backup_feed_dir }}", group: "{{ usb_backup_feed_user }}", mode: "0750" }
+
+    - name: Create the authorized keys file once
+      ansible.builtin.copy:
+        dest: "{{ usb_backup_feed_root }}/.ssh/authorized_keys"
+        content: |
+          # Managed by Ansible (homelab), role usb_backup: one read-only key per fetching node.
+        owner: root
+        group: root
+        mode: "0644"
+        force: false
+
+# --- node2, node4: a key of their own, read-only, from their own overlay address ------
+- name: Set up the fetch from node3
+  when: usb_backup_mode == 'pull'
+  block:
+    - name: Generate this node's fetch key (once)
+      community.crypto.openssh_keypair:
+        path: "{{ usb_backup_feed_key }}"
+        type: ed25519
+        comment: "usb-backup {{ inventory_hostname }}"
+        mode: "0600"
+      become: true
+      register: usb_backup_key
+
+    - name: Read node3's SSH host key from node3 itself
+      ansible.builtin.slurp:
+        src: /etc/ssh/ssh_host_ed25519_key.pub
+      delegate_to: "{{ usb_backup_feed_host }}"
+      become: true
+      register: usb_backup_host_key
+
+    # Pinned from node3, not learned on first contact: an impostor on the path gets nothing.
+    - name: Trust exactly that host key for the overlay address
+      ansible.builtin.copy:
+        dest: "{{ usb_backup_feed_known_hosts }}"
+        content: "{{ hostvars[usb_backup_feed_host].wg_overlay_ip }} {{ (usb_backup_host_key.content | b64decode).split()[0:2] | join(' ') }}\n"
+        owner: root
+        group: root
+        mode: "0600"
+      become: true
+
+    # rrsync -ro: the key can read the feed and nothing else; from=: only from this node.
+    - name: Authorise the key on node3, read-only and from this node's overlay address
+      ansible.builtin.lineinfile:
+        path: "{{ usb_backup_feed_root }}/.ssh/authorized_keys"
+        regexp: " usb-backup {{ inventory_hostname }}$"
+        line: >-
+          restrict,from="{{ wg_overlay_ip }}",command="/usr/bin/rrsync -ro {{ usb_backup_feed_dir }}"
+          {{ usb_backup_key.public_key }}
+        owner: root
+        group: root
+        mode: "0644"
+      delegate_to: "{{ usb_backup_feed_host }}"
+      become: true
+
+# --- the job ----------------------------------------------------------------------------
+- name: Install the checksum helper
+  ansible.builtin.copy:
+    src: usb-backup-sum.py
+    dest: "{{ usb_backup_secrets_dir }}/usb-backup-sum"
+    owner: root
+    group: root
+    mode: "0700"
+  become: true
+
+- name: Install the copy script
+  ansible.builtin.template:
+    src: usb-backup.sh.j2
+    dest: "{{ usb_backup_secrets_dir }}/usb-backup.sh"
+    owner: root
+    group: root
+    mode: "0700"
+    validate: bash -n %s
+  become: true
+
+- name: Install the service and timer
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - homelab-usb-backup.service
+    - homelab-usb-backup.timer
+  become: true
+
+- name: Enable the timer
+  ansible.builtin.systemd:
+    name: homelab-usb-backup.timer
+    enabled: true
+    state: started
+    # Also makes systemd see the new fstab entry.
+    daemon_reload: true
+  become: true
+  # In check mode the unit files above are not written yet, so there is nothing to enable.
+  when: not ansible_check_mode
+
+# --- alerts: homelab-check runs the drop-in (role alerts is its loader) -----------------
+- name: Create the homelab-check drop-in directory
+  ansible.builtin.file:
+    path: /etc/homelab-check.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  become: true
+
+- name: Install the stick drop-in for homelab-check
+  ansible.builtin.template:
+    src: homelab-check-usb.sh.j2
+    dest: /etc/homelab-check.d/usb.sh
+    owner: root
+    group: root
+    mode: "0700"
+    validate: bash -n %s
+  become: true
+
+# --- prove it: the effective state, not that the tasks ran ------------------------------
+# One run now, so the role does not pass on a stick that has never been written. Changed
+# stays false: a run with nothing new to copy changes nothing, and the second run of the
+# role must report none.
+- name: Run the copy once now
+  ansible.builtin.systemd:
+    name: homelab-usb-backup.service
+    state: started
+  become: true
+  changed_when: false
+  when: not ansible_check_mode and usb_backup_blkid.rc == 0
+
+- name: Show what the run did
+  ansible.builtin.command:
+    cmd: journalctl -u homelab-usb-backup.service -n 12 --no-pager -o cat
+  become: true
+  register: usb_backup_journal
+  changed_when: false
+  when: not ansible_check_mode and usb_backup_blkid.rc == 0
+
+- name: Show the run
+  ansible.builtin.debug:
+    var: usb_backup_journal.stdout_lines
+  when: not ansible_check_mode and usb_backup_blkid.rc == 0
+
+- name: Read the stick's state
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      mnt={{ usb_backup_mount }}
+      mountpoint -q "$mnt" && echo mounted=yes
+      echo "source=$(readlink -f "$(findmnt -rno SOURCE "$mnt")")"
+      echo "label=$(readlink -f /dev/disk/by-label/{{ usb_backup_label }})"
+      echo "options=$(findmnt -rno OPTIONS "$mnt")"
+      echo "mode=$(stat -c %a "$mnt")"
+      newest=$(find "$mnt/archives" -maxdepth 1 -type f -name 'homelab-*.tar.gz.enc' -printf '%f\n' | sort -r | head -n 1)
+      echo "newest=$newest"
+      echo "count=$(find "$mnt/archives" -maxdepth 1 -type f -name 'homelab-*.tar.gz.enc' | wc -l)"
+      sum=$({{ usb_backup_secrets_dir }}/usb-backup-sum "$mnt/archives/$newest")
+      echo "sum=$sum"
+      echo "listed=$(grep -c -x "$sum  $newest" "$mnt/archives/SHA256SUMS")"
+      echo "timer=$(systemctl is-active homelab-usb-backup.timer)"
+      echo "result=$(systemctl show -p Result --value homelab-usb-backup.service)"
+      echo "alerts=$(bash /etc/homelab-check.d/usb.sh | wc -l)"
+    executable: /bin/bash
+  register: usb_backup_live
+  changed_when: false
+  become: true
+  when: not ansible_check_mode and usb_backup_blkid.rc == 0
+
+# node3's store is the one place every node's copy can be compared with, node1's included:
+# node1 pushed each archive there, and the store holds the very bytes.
+- name: Read the same archive's checksum in node3's store
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      name="{{ (usb_backup_live.stdout_lines | select('match', '^newest=') | first).split('=', 1)[1] }}"
+      sha256sum "/srv/homelab-backups/$name" | cut -d' ' -f1
+    executable: /bin/bash
+  register: usb_backup_reference
+  changed_when: false
+  delegate_to: "{{ usb_backup_feed_host }}"
+  become: true
+  when: not ansible_check_mode and usb_backup_blkid.rc == 0
+
+- name: Assert that the stick holds a verified copy that the timer will keep fresh
+  ansible.builtin.assert:
+    that:
+      - "'mounted=yes' in usb_backup_live.stdout_lines"
+      - "'source=' ~ (usb_backup_live.stdout_lines | select('match', '^label=') | first).split('=', 1)[1] in usb_backup_live.stdout_lines"
+      - "'mode=700' in usb_backup_live.stdout_lines"
+      - usb_backup_live.stdout_lines | select('match', '^options=(.*,)?rw(,|$)') | list | length == 1
+      - "'timer=active' in usb_backup_live.stdout_lines"
+      - "'result=success' in usb_backup_live.stdout_lines"
+      - "'alerts=0' in usb_backup_live.stdout_lines"
+      - "'listed=1' in usb_backup_live.stdout_lines"
+      - (usb_backup_live.stdout_lines | select('match', '^count=') | first).split('=', 1)[1] | int >= 1
+      - (usb_backup_live.stdout_lines | select('match', '^count=') | first).split('=', 1)[1] | int <= usb_backup_keep | int
+      - (usb_backup_live.stdout_lines | select('match', '^sum=') | first).split('=', 1)[1] == usb_backup_reference.stdout
+    fail_msg: "{{ usb_backup_live.stdout_lines }} / node3's store says {{ usb_backup_reference.stdout }}"
+    quiet: true
+  when: not ansible_check_mode and usb_backup_blkid.rc == 0

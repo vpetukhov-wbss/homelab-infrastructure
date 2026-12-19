@@ -1,0 +1,53 @@
+---
+# One USB stick in every machine holds a verified copy of the nightly encrypted backups
+# (decided 2026-12-05; roadmap M8). A stick protects against a dead disk or a dead node,
+# not against fire, theft or a surge through the house: the off-site copy stays open.
+# It holds archives that are already encrypted. The passphrase never goes onto a stick.
+
+# The ext4 label the formatting step gave every stick (scripts/format-usb-backup-stick.sh).
+usb_backup_label: HLBACKUP
+usb_backup_mount: /srv/usb-backup
+# nofail: a missing stick must never stop a boot (node3 already ends its boot degraded).
+usb_backup_mount_opts: nofail,noatime,x-systemd.device-timeout=5s
+# true: the role fails on a machine without a stick. Set false to rebuild a machine before
+# its stick is back; the alert then reports the missing stick until it is.
+usb_backup_stick_required: true
+
+# The newest archives kept on a stick. Never more than the primary keeps (backup_keep, 21 on
+# node1). The script lowers it for a small stick: N x the largest archive must stay within
+# usb_backup_max_fill_pct of the filesystem, and it stops with an error rather than fill it.
+usb_backup_keep: 21
+usb_backup_max_fill_pct: 80
+
+# Where each node gets the archives from. Pull, never push: no node can write to another
+# node's copies, the same rule as node3's store.
+#   edge (node1):         its own backup directory.
+#   data_replica (node3): its own store, the one the edge's copies move into.
+#   the others:           node3, over the overlay, through the feed below.
+usb_backup_mode: "{{ 'local' if (group_names | intersect(['edge', 'data_replica'])) else 'pull' }}"
+usb_backup_source: "{{ '/srv/homelab-backups' if 'data_replica' in group_names else '/home/' ~ ansible_user ~ '/backups' }}"
+# node3 also refreshes the feed that the other two nodes fetch from.
+usb_backup_feed: "{{ 'data_replica' in group_names }}"
+usb_backup_secrets_dir: /etc/homelab
+usb_backup_state_dir: /var/lib/homelab-usb-backup
+
+# The feed: node3 keeps the newest usb_backup_keep archives and their checksums in a
+# directory that only an account with one read-only key can fetch from. The store itself
+# stays root-only and outside that account's reach.
+usb_backup_feed_host: "{{ groups['data_replica'][0] }}"
+usb_backup_feed_user: homelab-usb
+usb_backup_feed_root: /srv/homelab-usb
+usb_backup_feed_dir: "{{ usb_backup_feed_root }}/feed"
+usb_backup_feed_key: "{{ usb_backup_secrets_dir }}/usb-backup.key"
+usb_backup_feed_known_hosts: "{{ usb_backup_secrets_dir }}/usb-backup.known_hosts"
+
+# UTC. The nightly job starts at 00:00 (plus up to 15 minutes) and takes under a minute;
+# node3's intake moves its copy out of the drop box at once. The copies from the local
+# sources run an hour later, the pulls after them, once node3's feed is fresh. The
+# randomised delay spreads the start; it is far smaller than the gap between the two.
+usb_backup_on_calendar: "{{ '*-*-* 01:30:00' if usb_backup_mode == 'pull' else '*-*-* 01:00:00' }}"
+usb_backup_delay_s: 300
+
+# Alerts, through /etc/homelab-check.d (docs/runbooks/alerts.md, "Drop-ins").
+usb_backup_alert_max_age_h: 36
+usb_backup_alert_min_free_pct: 15

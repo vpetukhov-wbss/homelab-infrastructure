@@ -1,0 +1,20 @@
+# Managed by Ansible (homelab), role usb_backup
+[Unit]
+Description=Copy the newest encrypted backups onto this machine's USB stick
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart={{ usb_backup_secrets_dir }}/usb-backup.sh
+User=root
+# A stuck read from a failing stick must not wedge the timer for ever.
+TimeoutStartSec=1800
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=read-only
+ProtectSystem=strict
+# The stick, the staging area and the feed. A leading "-" lets the unit start when the stick
+# is missing, so that the script can say so itself and fail with a reason.
+ReadWritePaths=-{{ usb_backup_mount }} {{ usb_backup_state_dir }} /run{% if usb_backup_feed %} {{ usb_backup_feed_root }}{% endif %}
+
