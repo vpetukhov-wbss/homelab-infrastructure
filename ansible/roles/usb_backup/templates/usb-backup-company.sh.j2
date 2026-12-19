@@ -1,0 +1,164 @@
+#!/bin/bash
+# Managed by Ansible (homelab), role usb_backup. Started by homelab-usb-company.timer.
+#
+# Copies the company site's database, TheBulgariaWeLost and Seq's configuration from node3's
+# store onto this machine's USB stick, checks each copy by reading it back, and removes every
+# copy older than {{ usb_backup_company_keep_days }} days: the sites' privacy notice keeps a backup no longer. A copy goes
+# only by the date in its name, never because the source lacks it, so an emptied or lost
+# store does not empty the sticks. The copies arrive encrypted; the passphrase is not here.
+set -Eeuo pipefail
+
+MNT="{{ usb_backup_mount }}"
+LABEL="{{ usb_backup_label }}"
+DAYS={{ usb_backup_company_keep_days | int }}
+MAX_FILL={{ usb_backup_max_fill_pct }}
+KINDS="{{ usb_backup_company_kinds | join(' ') }}"
+DIR="$MNT/company"
+STATUS=0
+
+log() { echo "[$(date +%H:%M:%S)] $*"; }
+die() { log "ERROR: $*"; exit 1; }
+direct_sum() { {{ usb_backup_secrets_dir }}/usb-backup-sum "$1"; }
+
+exec 9>/run/homelab-usb-company.lock
+flock -n 9 || die "another run is in progress"
+
+cutoff="$(date -u -d "-$DAYS days" +%Y%m%dT%H%M%SZ)"
+NAME='^(company-wbss-[0-9]{8}T[0-9]{6}Z\.dump|archive-bulgaria-[0-9]{8}T[0-9]{6}Z\.tar|seq-config-[0-9]{8}T[0-9]{6}Z\.seqbac)\.enc$'
+stamp() { local s=${1##*-}; echo "${s%%.*}"; }
+# Names of the copies in a directory that are still within the limit, newest first.
+current() {
+  local f n
+  for f in "$1"/*.enc; do
+    n=${f##*/}
+    [[ -f $f && $n =~ $NAME ]] || continue
+    [[ "$(stamp "$n")" < "$cutoff" ]] || echo "$(stamp "$n") $n"
+  done | sort -r | cut -d' ' -f2
+}
+expire() {
+  local f n
+  for f in "$1"/*.enc; do
+    n=${f##*/}
+    [[ -f $f && $n =~ $NAME ]] || continue
+    if [[ "$(stamp "$n")" < "$cutoff" ]]; then
+      rm -f "$f"
+      log "expired $n from $1"
+    fi
+  done
+}
+
+# --- 1. the limit comes first: it must not depend on the source or on anything below ---
+stick_ok() {
+  mountpoint -q "$MNT" || return 1
+  local dev by_label
+  dev="$(findmnt -rno SOURCE "$MNT")"
+  by_label="$(readlink -f "/dev/disk/by-label/$LABEL" 2>/dev/null || true)"
+  [ -n "$by_label" ] && [ "$(readlink -f "$dev")" = "$by_label" ] || return 1
+  findmnt -rno OPTIONS "$MNT" | tr ',' '\n' | grep -qx rw
+}
+if stick_ok && [ -d "$DIR" ]; then expire "$DIR"; fi
+
+# --- 2. the source ------------------------------------------------------------
+{% if usb_backup_feed %}
+# This node holds the store. It also refreshes the feed the other nodes fetch from.
+SRC="{{ usb_backup_company_store }}"
+FEED="{{ usb_backup_company_feed_dir }}"
+FEED_GROUP="{{ usb_backup_feed_user }}"
+[ -d "$SRC" ] || die "the store $SRC does not exist"
+[ -d "$FEED" ] || die "the feed directory $FEED is missing"
+mapfile -t WANT < <(current "$SRC")
+: > "$FEED/.SHA256SUMS.part"
+for f in "${WANT[@]}"; do
+  sum="$(sha256sum "$SRC/$f" | cut -d' ' -f1)"
+  if [ ! -f "$FEED/$f" ] || [ "$(sha256sum "$FEED/$f" | cut -d' ' -f1)" != "$sum" ]; then
+    install -o root -g "$FEED_GROUP" -m 0640 "$SRC/$f" "$FEED/.$f.part"
+    mv "$FEED/.$f.part" "$FEED/$f"
+  fi
+  printf '%s  %s\n' "$sum" "$f" >> "$FEED/.SHA256SUMS.part"
+done
+chown root:"$FEED_GROUP" "$FEED/.SHA256SUMS.part"
+chmod 0640 "$FEED/.SHA256SUMS.part"
+mv "$FEED/.SHA256SUMS.part" "$FEED/SHA256SUMS"
+# The feed only repeats the store: what left the store leaves the feed.
+for f in "$FEED"/*.enc; do
+  [ -f "$f" ] || continue
+  case " ${WANT[*]} " in *" ${f##*/} "*) ;; *) rm -f "$f" ;; esac
+done
+{% else %}
+SRC="{{ usb_backup_state_dir }}/incoming-company"
+mkdir -p "$SRC"
+expire "$SRC"
+ssh_cmd="ssh -i {{ usb_backup_feed_key }} -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile={{ usb_backup_feed_known_hosts }} -o ConnectTimeout=10"
+if ! rsync -a --delete -e "$ssh_cmd" "{{ usb_backup_feed_user }}@{{ hostvars[usb_backup_feed_host].wg_overlay_ip }}:company/" "$SRC/" 2>"$SRC.err"; then
+  die "could not fetch the company feed from {{ usb_backup_feed_host }}: $(tr '\n' ' ' < "$SRC.err")"
+fi
+rm -f "$SRC.err"
+[ -s "$SRC/SHA256SUMS" ] || die "the feed lists no company copies"
+(cd "$SRC" && sha256sum -c --quiet SHA256SUMS) || die "the fetched copies do not match the feed's SHA256SUMS"
+mapfile -t WANT < <(current "$SRC")
+{% endif %}
+[ -n "${WANT[*]}" ] || die "no company copies younger than $DAYS days in $SRC"
+
+# --- 3. the stick -------------------------------------------------------------
+stick_ok || die "no stick labelled $LABEL is mounted writable at $MNT: nothing was copied"
+[ "$(findmnt -rno FSTYPE "$MNT")" = ext4 ] || die "the filesystem at $MNT is not ext4"
+mkdir -p "$DIR"
+chmod 0700 "$DIR"
+recorded="$DIR/SHA256SUMS"
+touch "$recorded"
+
+# --- 4. copy newest first, within the fill limit, and check --------------------
+total="$(df -B1 --output=size "$MNT" | tail -n 1 | tr -d ' ')"
+budget=$(( total * MAX_FILL / 100 ))
+copied=0
+declare -A SUM
+for f in "${WANT[@]}"; do
+  SUM[$f]="$(sha256sum "$SRC/$f" | cut -d' ' -f1)"
+  if [ -f "$DIR/$f" ] && grep -qx "${SUM[$f]}  $f" "$recorded"; then continue; fi
+  used="$(df -B1 --output=used "$MNT" | tail -n 1 | tr -d ' ')"
+  if [ $(( used + $(stat -c %s "$SRC/$f") )) -gt "$budget" ]; then
+    log "ERROR: $f does not fit within $MAX_FILL % of the stick"
+    STATUS=1
+    continue
+  fi
+  rm -f "$DIR/.$f.part"
+  install -m 0600 "$SRC/$f" "$DIR/.$f.part"
+  sync "$DIR/.$f.part"
+  if [ "$(direct_sum "$DIR/.$f.part")" != "${SUM[$f]}" ]; then
+    rm -f "$DIR/.$f.part"
+    die "the copy of $f does not match its source after reading it back"
+  fi
+  mv "$DIR/.$f.part" "$DIR/$f"
+  copied=$((copied + 1))
+done
+
+# The newest of each kind is read back from the stick on every run. A kind with no copy at
+# all is a source that stopped: say so and fail, after the others are safe.
+for kind in $KINDS; do
+  newest=""
+  for f in "${WANT[@]}"; do
+    case $f in "$kind"-*) newest=$f; break ;; esac
+  done
+  if [ -z "$newest" ]; then
+    log "ERROR: no $kind copy younger than $DAYS days in $SRC"
+    STATUS=1
+  elif [ -f "$DIR/$newest" ] && [ "$(direct_sum "$DIR/$newest")" != "${SUM[$newest]}" ]; then
+    die "$newest on the stick does not match its source"
+  fi
+done
+
+# The checksum list a restore can verify against, for what is on the stick.
+for f in "$DIR"/*.enc; do
+  [ -f "$f" ] || continue
+  n=${f##*/}
+  s="${SUM[$n]:-$(sed -n "s/^\\([0-9a-f]\\{64\\}\\)  $n\$/\\1/p" "$recorded" | head -n 1)}"
+  [ -n "$s" ] || s="$(direct_sum "$f")"
+  printf '%s  %s\n' "$s" "$n"
+done > "$DIR/.SHA256SUMS.part"
+mv "$DIR/.SHA256SUMS.part" "$recorded"
+chmod 0600 "$recorded"
+sync "$DIR"
+
+[ "$STATUS" -ne 0 ] || date -u +%Y-%m-%dT%H:%M:%SZ > "$DIR/LAST_OK"
+log "company copies: $copied copied, $(wc -l < "$recorded") on the stick, none older than $DAYS days"
+exit "$STATUS"

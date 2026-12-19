@@ -924,10 +924,11 @@ sealed as after every restart. It holds no secrets, and its "sealed" alert is ex
   Since 2026-12-06 the master is node2: a controlled failover before node3's reboot
   (epoch 8).
 - Edge: Caddy proxying to Gitea and the app host, with security headers.
-- Vault 2.2.2 (1.18.5 until 2026-12-05), initialised again on 2026-12-06 (one unseal key,
-  on paper and in Bitwarden with the owner; the paper copy unsealed it). The owner's login
-  `vpetukhov` and the AppRole `backup` exist; the root token is revoked. On the overlay
-  only (`10.44.0.1:8200`; the LAN-route test from node4 is blocked for 8200 and 8201).
+- Vault 2.2.2 (1.18.5 until 2026-12-05), initialised again on 2026-12-19 (one unseal key,
+  in Bitwarden with the owner). The owner's login `vpetukhov` and the AppRole `backup` exist;
+  the root token is revoked. On the overlay only (`10.44.0.1:8200`; the LAN-route test from
+  node4 was blocked for 8200 and 8201 again that day). The Vault of 2026-12-16 had been
+  initialised and never set up, so every nightly backup since had failed on `vault.snap`.
   Holds no secrets yet; re-seals on restart. Its TLS key is readable only by its owner and
   the group Vault runs in (2026-11-29).
 - RabbitMQ 3.13.7. nginx app host + SQLite on node3.
@@ -947,6 +948,9 @@ sealed as after every restart. It holds no secrets, and its "sealed" alert is ex
   pruned. node1 and node3 copy their own; node2 and node4 fetch from node3 with a read-only
   key. The sticks stay in the house, so the off-site copy is still open
   ([runbook](runbooks/backup-restore.md#usb-sticks)).
+- **The sticks also hold the 14-day copies, since 2026-12-19:** the company site's database,
+  TheBulgariaWeLost and Seq's configuration (`company/` on each stick). The monthly restore
+  drill is a system unit that runs `main`, not the working copy.
 - Key-only SSH, X11/agent forwarding off, SSH accepted from the LAN subnet and `wg1` only
   (on `wg1` from the servers' range and the devices' range). Ansible verifies host keys.
 - Fail2Ban on all four; only loopback, overlay and the controller are exempt. All four
@@ -1070,7 +1074,7 @@ sealed as after every restart. It holds no secrets, and its "sealed" alert is ex
 | Item | Why it is not done |
 |---|---|
 | **Audit findings** | The open ones are in [`audit-remediation-plan.md`](audit-remediation-plan.md). |
-| **Vault** | Set up and unsealed since 2026-12-06; its Raft snapshot is in the nightly backup and passes the monthly drill. Still to do: the restore drill with the paper key (the owner's unseal), then the first consumers (roadmap M7). |
+| **Vault** | Set up again on 2026-12-19; its Raft snapshot is in the nightly backup and passed the drill that day. Re-seals on every restart until the owner unseals it. Still to do: the restore drill with the paper key, then the first consumers (roadmap M7). |
 | **node3 reboot (kernel -181 → -204, libc)** | Needs a controlled Redis failover first; failovers need the user's go-ahead. Runbook ready. |
 | **node2 reboot (kernel -149 → -151, since 11-25)** | The Windows USB stick comes out first. Its address is static now, so the reboot also proves that it persists. |
 | **100 Mb/s links, BIOS power-on-after-AC-loss** | Physical/BIOS. |

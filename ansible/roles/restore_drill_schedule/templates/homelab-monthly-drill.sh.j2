@@ -1,0 +1,21 @@
+#!/bin/bash
+# Managed by Ansible (homelab), role restore_drill_schedule. Started monthly by
+# homelab-restore-drill.service; by hand: sudo systemctl start homelab-restore-drill
+#
+# Runs the drill from a clean export of the `main` branch, never from the working copy: on
+# 2026-12-19 the working copy stood on an unfinished branch, whose drill expects files that
+# the deployed backup does not write yet. The git-ignored inventory is linked in.
+set -euo pipefail
+repo="{{ restore_drill_schedule_repo }}"
+work="$(mktemp -d /tmp/homelab-drill.XXXXXX)"
+trap 'rm -rf "$work"' EXIT
+git -C "$repo" archive main | tar -x -C "$work"
+git -C "$repo" ls-files --others --ignored --exclude-standard --directory inventory |
+  while IFS= read -r p; do
+    p="${p%/}"
+    mkdir -p "$work/$(dirname "$p")"
+    ln -s "$repo/$p" "$work/$p"
+  done
+echo "drill from main at $(git -C "$repo" rev-parse --short main)"
+cd "$work/ansible"
+"$HOME/homelab/.venv/bin/ansible-playbook" playbooks/restore-drill.yml "$@"

@@ -1,6 +1,6 @@
 ---
-# The controller's own environment (node4). User-level: needs no become password (the
-# restore drill itself does, and takes it from the vault when the timer runs it).
+# The controller's own environment (node4). The restore drill's schedule installs a system
+# unit and takes node4's become password from the vault; the rest is user-level.
 - name: Terminal session that survives a dropped SSH connection
   hosts: controller
   gather_facts: true

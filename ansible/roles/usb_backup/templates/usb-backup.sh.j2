@@ -39,7 +39,7 @@ direct_sum() { {{ usb_backup_secrets_dir }}/usb-backup-sum "$1"; }
 SRC="{{ usb_backup_state_dir }}/incoming"
 mkdir -p "$SRC"
 ssh_cmd="ssh -i {{ usb_backup_feed_key }} -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile={{ usb_backup_feed_known_hosts }} -o ConnectTimeout=10"
-if ! rsync -a --delete -e "$ssh_cmd" "{{ usb_backup_feed_user }}@{{ hostvars[usb_backup_feed_host].wg_overlay_ip }}:./" "$SRC/" 2>"$SRC.err"; then
+if ! rsync -a --delete --exclude='/company/' -e "$ssh_cmd" "{{ usb_backup_feed_user }}@{{ hostvars[usb_backup_feed_host].wg_overlay_ip }}:./" "$SRC/" 2>"$SRC.err"; then
   die "could not fetch the feed from {{ usb_backup_feed_host }}: $(tr '\n' ' ' < "$SRC.err")"
 fi
 rm -f "$SRC.err"

@@ -1,0 +1,15 @@
+# Managed by Ansible (homelab), roles/restore_drill_schedule
+# A system unit that runs as the controller's account: it needs that account's SSH key and
+# vault password, and a failed system unit is what homelab-check reports to the phone. As a
+# user unit (until 2026-12-19) a failed drill alerted nobody.
+[Unit]
+Description=Homelab restore drill: the newest backup into throwaway containers
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User={{ restore_drill_schedule_user }}
+Environment=LANG=C.UTF-8
+ExecStart=/usr/local/bin/homelab-monthly-drill
+TimeoutStartSec=1h

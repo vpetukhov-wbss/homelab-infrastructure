@@ -119,6 +119,23 @@ blocks formatting commands typed in a session; the script is the sanctioned way.
 immutable while nothing is mounted, so nothing lands on the system disk, and the job fails with
 the reason until the stick is back.
 
+**The copies with a 14-day limit** (since 2026-12-19). The company site's database,
+TheBulgariaWeLost and Seq's configuration are not in the archive; their copies are in
+`/srv/usb-backup/company/` on every stick, with their own `SHA256SUMS`. A second job
+(`homelab-usb-company.timer`, `/etc/homelab/usb-backup-company.sh`) takes them from node3's
+store: node3 at 01:10 UTC, the others at 01:40 from `feed/company/`, with the same read-only
+key (node1 has one since then). Each copy is read back from the stick. A copy leaves the stick
+14 days after the date in its name, as in the store, and **only** by that date: a store that
+is empty or lost does not empty the sticks, but 14 days later no stick holds a copy. A kind
+with no copy younger than 14 days fails the job. The encryption passphrase is the archive's.
+First run 2026-12-19: 40 copies, 2.6 MB per stick; restored from node3's stick by the drill.
+
+Restore one as below, taking the file from the stick. To drill them from a stick (node3's):
+
+~~~bash
+homelab-monthly-drill -e restore_drill_company_store=/srv/usb-backup/company --tags company,bulgaria,seq
+~~~
+
 **Cost.** 21 archives of about 56 KB per stick today, 1 % of 57.7 GB; the job runs a few seconds
 a night. `usb_backup_keep` and the fill limit scale it down for a smaller stick.
 
@@ -295,9 +312,14 @@ and `RESULT: everything restored`; any other result fails the play.
 | `wireguard` | the archived private key belongs to the peer node1 uses now |
 | `vault` | Vault's own check of the snapshot (`raft snapshot inspect`: checksums, Raft index), offline. Opening it needs the paper key, so the full restore is a separate drill with the owner ([vault-init.md](vault-init.md#restore-drill-with-the-paper-key)) |
 
-A user timer on node4 runs the drill on the 25th of every month
-(`systemctl --user list-timers homelab-restore-drill.timer`); the result stays in
-`journalctl --user -u homelab-restore-drill`.
+A system timer on node4 runs the drill on the 25th of every month, as the controller's
+account (`systemctl list-timers homelab-restore-drill.timer`; role `restore_drill_schedule`).
+It runs a clean export of the local `main` branch with the git-ignored inventory linked in
+(`/usr/local/bin/homelab-monthly-drill`), never the working copy. The result is in
+`journalctl -u homelab-restore-drill`; a failed run is a failed unit, which `homelab-check`
+sends to the phone (a reboot clears that state). By hand: `sudo systemctl start
+homelab-restore-drill`. Until 2026-12-19 it was a user unit that ran whatever branch the
+working copy stood on and alerted nobody.
 
 **Last run: 2026-11-29**, through that timer's service, archive of 09:26 UTC the same day
 (the new layout, two databases), everything restored in 21 s. Run again with a database

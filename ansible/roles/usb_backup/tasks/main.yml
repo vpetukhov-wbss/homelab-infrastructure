@@ -133,6 +133,7 @@
         - { path: "{{ usb_backup_feed_root }}", group: root, mode: "0755" }
         - { path: "{{ usb_backup_feed_root }}/.ssh", group: root, mode: "0755" }
         - { path: "{{ usb_backup_feed_dir }}", group: "{{ usb_backup_feed_user }}", mode: "0750" }
+        - { path: "{{ usb_backup_company_feed_dir }}", group: "{{ usb_backup_feed_user }}", mode: "0750" }
 
     - name: Create the authorized keys file once
       ansible.builtin.copy:
@@ -144,9 +145,9 @@
         mode: "0644"
         force: false
 
-# --- node2, node4: a key of their own, read-only, from their own overlay address ------
+# --- node1, node2, node4: a key of their own, read-only, from their own overlay address ------
 - name: Set up the fetch from node3
-  when: usb_backup_mode == 'pull'
+  when: not (usb_backup_feed | bool)
   block:
     - name: Generate this node's fetch key (once)
       community.crypto.openssh_keypair:
@@ -208,6 +209,16 @@
     validate: bash -n %s
   become: true
 
+- name: Install the company copy script
+  ansible.builtin.template:
+    src: usb-backup-company.sh.j2
+    dest: "{{ usb_backup_secrets_dir }}/usb-backup-company.sh"
+    owner: root
+    group: root
+    mode: "0700"
+    validate: bash -n %s
+  become: true
+
 - name: Install the service and timer
   ansible.builtin.template:
     src: "{{ item }}.j2"
@@ -219,15 +230,18 @@
     - homelab-usb-mount.service
     - homelab-usb-backup.service
     - homelab-usb-backup.timer
+    - homelab-usb-company.service
+    - homelab-usb-company.timer
   become: true
 
-- name: Enable the timer
+- name: Enable the timers
   ansible.builtin.systemd:
-    name: homelab-usb-backup.timer
+    name: "{{ item }}"
     enabled: true
     state: started
     # Also makes systemd see the new fstab entry.
     daemon_reload: true
+  loop: [homelab-usb-backup.timer, homelab-usb-company.timer]
   become: true
   # In check mode the unit files above are not written yet, so there is nothing to enable.
   when: not ansible_check_mode
@@ -275,6 +289,51 @@
 - name: Show the run
   ansible.builtin.debug:
     var: usb_backup_journal.stdout_lines
+  when: not ansible_check_mode and usb_backup_blkid.rc == 0
+
+# --- the company copies: run once, then compare with node3's store ----------------------
+# node3 runs first in the playbook, so its feed is fresh when the others fetch.
+- name: Run the company copy once now
+  ansible.builtin.systemd:
+    name: homelab-usb-company.service
+    state: started
+  become: true
+  changed_when: false
+  when: not ansible_check_mode and usb_backup_blkid.rc == 0
+
+- name: Read the newest company copy of each kind on the stick
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      cd {{ usb_backup_mount }}/company
+      for kind in {{ usb_backup_company_kinds | join(' ') }}; do
+        f=$(find . -maxdepth 1 -name "$kind-*.enc" -printf '%f\n' | sort -r | head -n 1)
+        echo "$({{ usb_backup_secrets_dir }}/usb-backup-sum "$f")  $f"
+      done
+    executable: /bin/bash
+  register: usb_backup_company_live
+  changed_when: false
+  become: true
+  when: not ansible_check_mode and usb_backup_blkid.rc == 0
+
+- name: Compare them with node3's store
+  ansible.builtin.command:
+    cmd: sha256sum -c -
+    chdir: "{{ usb_backup_company_store }}"
+    stdin: "{{ usb_backup_company_live.stdout }}"
+  register: usb_backup_company_compared
+  changed_when: false
+  delegate_to: "{{ usb_backup_feed_host }}"
+  become: true
+  when: not ansible_check_mode and usb_backup_blkid.rc == 0
+
+- name: Assert that every kind is on the stick, verified
+  ansible.builtin.assert:
+    that:
+      - usb_backup_company_live.stdout_lines | length == usb_backup_company_kinds | length
+      - "usb_backup_company_compared.stdout_lines | select('match', '.*: OK$') | list | length == usb_backup_company_kinds | length"
+    fail_msg: "{{ usb_backup_company_live.stdout_lines }} / {{ usb_backup_company_compared.stdout_lines }}"
+    quiet: true
   when: not ansible_check_mode and usb_backup_blkid.rc == 0
 
 - name: Read the stick's state

@@ -1,0 +1,11 @@
+# Managed by Ansible (homelab), role usb_backup
+[Unit]
+Description=Copy the company, TheBulgariaWeLost and Seq backups onto this machine's USB stick
+
+[Timer]
+OnCalendar={{ usb_backup_company_on_calendar }}
+RandomizedDelaySec={{ usb_backup_delay_s }}
+Persistent=true
+
+[Install]
+WantedBy=timers.target

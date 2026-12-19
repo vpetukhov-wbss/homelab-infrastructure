@@ -32,6 +32,17 @@ else
   fi
 fi
 
+for kind in {{ usb_backup_company_kinds | join(' ') }}; do
+  stamp="$(find "$MNT/company" -maxdepth 1 -type f -name "$kind-*.enc" -printf '%f\n' 2>/dev/null | sort -r | head -n 1)"
+  stamp="${stamp##*-}"
+  stamp="${stamp%%.*}"
+  if [ -z "$stamp" ]; then
+    emit "usb:$kind" "the backup stick holds no $kind copy"
+  elif [[ "$stamp" < "$(date -u -d "-$MAX_AGE_H hours" +%Y%m%dT%H%M%SZ)" ]]; then
+    emit "usb:$kind" "the newest $kind copy on the stick is older than ${MAX_AGE_H} h"
+  fi
+done
+
 free="$(df --output=pcent "$MNT" | tail -n 1 | tr -dc '0-9')"
 if [ -n "$free" ] && [ $((100 - free)) -lt "$MIN_FREE_PCT" ]; then
   emit usb:space "the backup stick is ${free} % full; less than ${MIN_FREE_PCT} % is free"

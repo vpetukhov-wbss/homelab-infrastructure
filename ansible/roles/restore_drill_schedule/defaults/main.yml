@@ -1,0 +1,4 @@
+---
+restore_drill_schedule_user: "{{ ansible_user }}"
+# The controller's checkout; only its `main` branch and its git-ignored inventory are used.
+restore_drill_schedule_repo: "/home/{{ restore_drill_schedule_user }}/Projects/homelab-infrastructure"
