@@ -1,0 +1,18 @@
+---
+# A verified copy of the nightly encrypted backups on a USB stick in every machine.
+# Runbook: docs/runbooks/backup-restore.md ("USB sticks"). The stick is formatted first, by
+# the owner's go-ahead (scripts/format-usb-backup-stick.sh).
+#
+# node3 goes first: it publishes the feed, and authorises the keys with which node2 and
+# node4 fetch from it.
+- name: USB backup copies, node3 and its feed
+  hosts: data_replica
+  gather_facts: true
+  roles:
+    - usb_backup
+
+- name: USB backup copies, the other nodes
+  hosts: homelab:!data_replica
+  gather_facts: true
+  roles:
+    - usb_backup

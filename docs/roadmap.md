@@ -123,6 +123,10 @@ drill. The same day, at the owner's request, their community archive TheBulgaria
 went up on node4 in the project's staging mode, private behind the edge
 ([runbook](runbooks/bulgaria-archive.md)); it is copied to node3 every night and its copy
 was restored into a throwaway stack. It has no account yet.
+Stage 9, 2026-12-19: a formatted USB stick in every node holds the newest 21 encrypted
+archives, read back from the stick and compared with their source
+([runbook](runbooks/backup-restore.md#usb-sticks)). Left: a reboot with the sticks in, and the
+alert drop-in that waits for its loader.
 The connection sheet: [connect.md](connect.md).
 
 ## Done
@@ -519,9 +523,14 @@ been drilled.
   they leave a drop box for a store outside its reach.
 - [ ] The reboots of node3 and node2 (plan R5) and the `pg_read_all_data` role for the
   dump (plan R3.4). node3 rebooted on 2026-12-06; node2 waits for its USB stick to come out.
-- [ ] A copy on a USB stick in every machine, with bounded retention (decided 2026-12-05).
-  The owner plugs the sticks in and types `/usb-backup`. They stay in the house, so the
-  off-site item above stays open.
+- [x] A copy on a USB stick in every machine, with bounded retention (decided 2026-12-05;
+  done 2026-12-19, role `usb_backup`). The owner plugged in four 57.7 GB sticks and gave the
+  go-ahead to format them. Every stick holds the newest 21 archives, read back from the stick
+  and compared with their source, pruned only after that; the job failed and recovered when
+  a stick was pulled on node4, and a second run of the playbook changed nothing
+  ([runbook](runbooks/backup-restore.md#usb-sticks)). **Open:** a reboot with the sticks in,
+  and the stick's drop-in alerts, which wait for the drop-in loader. The sticks stay in the
+  house, so the off-site item above stays open.
 
 **Done when** the whole platform can be restored from the off-site copy and the paper
 password alone.

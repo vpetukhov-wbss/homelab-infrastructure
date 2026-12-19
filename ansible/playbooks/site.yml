@@ -11,6 +11,7 @@
 #   app-host and gitea before sftp-mirror (node3's exports snapshot their data);
 #   mongodb before backup (with its password in the vault, the backup dumps it);
 #   backup after every service (it pulls those exports and dumps them all);
+#   usb-backup after backup (it copies the archives the backup makes; node3 first);
 #   bulgaria after edge (it is checked through its name there) and company-backup (it
 #   reads the company site's mail settings and uses that backup's drop box on node3);
 #   seq-backup after seq (it uses the key seq creates) and company-backup (the Seq copy goes
@@ -53,6 +54,8 @@
   ansible.builtin.import_playbook: mongodb.yml
 - name: Nightly backup
   ansible.builtin.import_playbook: backup.yml
+- name: USB copies of the backups
+  ansible.builtin.import_playbook: usb-backup.yml
 - name: Company site database backup
   ansible.builtin.import_playbook: company-backup.yml
 - name: TheBulgariaWeLost on node4

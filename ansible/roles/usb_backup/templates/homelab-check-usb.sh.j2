@@ -1,0 +1,39 @@
+#!/bin/bash
+# Managed by Ansible (homelab), role usb_backup. A homelab-check drop-in (contract in
+# docs/runbooks/alerts.md, "Drop-ins"): prints KEY|MESSAGE lines, one per problem.
+# Run as root by homelab-check, stdin from /dev/null, stderr discarded.
+set -u
+MNT="{{ usb_backup_mount }}"
+LABEL="{{ usb_backup_label }}"
+MAX_AGE_H={{ usb_backup_alert_max_age_h | int }}
+MIN_FREE_PCT={{ usb_backup_alert_min_free_pct | int }}
+# KEY|MESSAGE: one line, printable characters, at most 300 characters.
+emit() { printf '%s|%s\n' "$1" "$(printf '%s' "$2" | tr -c '[:print:]' ' ' | cut -c1-280)"; }
+
+# Not mounted, or something else mounted there: nothing else can be said about the copies.
+dev="$(findmnt -rno SOURCE "$MNT" 2>/dev/null)"
+by_label="$(readlink -f "/dev/disk/by-label/$LABEL" 2>/dev/null)"
+if ! mountpoint -q "$MNT" || [ -z "$by_label" ] || [ "$(readlink -f "$dev")" != "$by_label" ]; then
+  emit usb:mount "the backup stick ($LABEL) is not mounted at $MNT: no copy of the backups is being made on this machine"
+  exit 0
+fi
+if ! findmnt -rno OPTIONS "$MNT" | tr ',' '\n' | grep -qx rw; then
+  emit usb:mount "the backup stick at $MNT is mounted read-only (a device error?)"
+  exit 0
+fi
+
+newest="$(find "$MNT/archives" -maxdepth 1 -type f -name 'homelab-*.tar.gz.enc' -printf '%T@ %f\n' 2>/dev/null | sort -rn | head -n 1)"
+if [ -z "$newest" ]; then
+  emit usb:stale "the backup stick holds no archive yet"
+else
+  age_h=$(( ( $(date +%s) - ${newest%%.*} ) / 3600 ))
+  if [ "$age_h" -ge "$MAX_AGE_H" ]; then
+    emit usb:stale "the newest backup copy on the stick is ${age_h} h old (${newest#* }); the limit is ${MAX_AGE_H} h"
+  fi
+fi
+
+free="$(df --output=pcent "$MNT" | tail -n 1 | tr -dc '0-9')"
+if [ -n "$free" ] && [ $((100 - free)) -lt "$MIN_FREE_PCT" ]; then
+  emit usb:space "the backup stick is ${free} % full; less than ${MIN_FREE_PCT} % is free"
+fi
+exit 0

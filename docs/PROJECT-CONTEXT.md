@@ -942,6 +942,11 @@ sealed as after every restart. It holds no secrets, and its "sealed" alert is ex
   its newest 14, and `backup.yml` passes at any hour. The restore drill passed on the new
   layout that day, through the monthly timer on node4 (next run 2026-12-25). Production
   data is still tiny, Redis and Gitea are empty.
+- **A USB stick in every node, since 2026-12-19** (role `usb_backup`): the newest 21
+  archives, copied at 01:00 and 01:30 UTC and read back from the stick before anything is
+  pruned. node1 and node3 copy their own; node2 and node4 fetch from node3 with a read-only
+  key. The sticks stay in the house, so the off-site copy is still open
+  ([runbook](runbooks/backup-restore.md#usb-sticks)).
 - Key-only SSH, X11/agent forwarding off, SSH accepted from the LAN subnet and `wg1` only
   (on `wg1` from the servers' range and the devices' range). Ansible verifies host keys.
 - Fail2Ban on all four; only loopback, overlay and the controller are exempt. All four

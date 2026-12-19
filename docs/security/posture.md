@@ -477,6 +477,18 @@ prunes nothing. A monthly timer on node4 restores the newest archive (see
 [the runbook](../runbooks/backup-restore.md)). The company site's database has copies of
 its own on node3 since 2026-12-07, kept 14 days ([below](#company-site-database-backup)).
 
+**USB sticks** (since 2026-12-19, role `usb_backup`). A stick in every node holds the newest
+archives, **encrypted** as everywhere else; the passphrase never goes onto it. Whoever takes a
+stick gets what whoever takes node1's disk gets: ciphertext (AES-256, 200k iterations) and the
+file names and times, which show when the backups ran. The sticks are not encrypted themselves
+and sit beside the machines, so theft or fire in the house takes the copies with the machines;
+that is what the off-site copy is for. New access: node2 and node4 log in to node3 as the
+account `homelab-usb` (no docker, no sudo), each with a key limited to its own overlay address
+and forced to `rrsync -ro` on a directory that holds only encrypted archives and their checksums;
+node3's host key is pinned on them. node3's store is not reachable with those keys. The job
+refuses to write unless the filesystem labelled `HLBACKUP` is mounted, and an empty mount point is
+immutable, so a missing stick cannot fill the system disk.
+
 ### Sync key (SFTP mirror and backup)
 
 One dedicated ed25519 key, generated on node1. On node3 it is accepted only for the

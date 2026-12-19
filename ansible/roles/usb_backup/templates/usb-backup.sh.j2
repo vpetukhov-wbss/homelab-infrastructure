@@ -1,0 +1,169 @@
+#!/bin/bash
+# Managed by Ansible (homelab), role usb_backup. Started by homelab-usb-backup.timer.
+#
+# Copies the newest encrypted backup archives onto this machine's USB stick, checks each
+# copy by reading it back from the stick, and only then prunes. The archives are already
+# encrypted; the passphrase is not here and never goes onto a stick.
+#
+# Source here: {% if usb_backup_mode == 'pull' %}node3's feed, fetched over the overlay with a key that can only read it.{% else %}{{ usb_backup_source }}, on this machine.{% endif %}
+
+{% if usb_backup_feed %}
+# This node also refreshes the feed that the other nodes fetch from. That comes first, so a
+# missing stick here does not cost node2 and node4 their copies.
+{% endif %}
+#
+# A missing or wrong stick stops the run before anything is written: a copy into an
+# unmounted mount point would land on the system disk and look like success.
+set -Eeuo pipefail
+
+MNT="{{ usb_backup_mount }}"
+LABEL="{{ usb_backup_label }}"
+KEEP={{ usb_backup_keep }}
+MAX_FILL={{ usb_backup_max_fill_pct }}
+ARCH="$MNT/archives"
+STATUS=0
+
+log() { echo "[$(date +%H:%M:%S)] $*"; }
+die() { log "ERROR: $*"; exit 1; }
+# The number of arguments (the length syntax of bash arrays clashes with Jinja's comment tag).
+count() { echo "$#"; }
+
+exec 9>/run/homelab-usb-backup.lock
+flock -n 9 || die "another run is in progress"
+
+# SHA-256 of a file as the stick holds it, not the page cache (see the helper's header).
+direct_sum() { {{ usb_backup_secrets_dir }}/usb-backup-sum "$1"; }
+
+# --- 1. the source ------------------------------------------------------------
+{% if usb_backup_mode == 'pull' %}
+SRC="{{ usb_backup_state_dir }}/incoming"
+mkdir -p "$SRC"
+ssh_cmd="ssh -i {{ usb_backup_feed_key }} -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile={{ usb_backup_feed_known_hosts }} -o ConnectTimeout=10"
+if ! rsync -a --delete -e "$ssh_cmd" "{{ usb_backup_feed_user }}@{{ hostvars[usb_backup_feed_host].wg_overlay_ip }}:./" "$SRC/" 2>"$SRC.err"; then
+  die "could not fetch the feed from {{ usb_backup_feed_host }}: $(tr '\n' ' ' < "$SRC.err")"
+fi
+rm -f "$SRC.err"
+[ -s "$SRC/SHA256SUMS" ] || die "the feed has no SHA256SUMS"
+(cd "$SRC" && sha256sum -c --quiet SHA256SUMS) || die "the fetched archives do not match the feed's SHA256SUMS"
+{% else %}
+SRC="{{ usb_backup_source }}"
+[ -d "$SRC" ] || die "the source directory $SRC does not exist"
+{% endif %}
+
+mapfile -t ALL < <(find "$SRC" -maxdepth 1 -type f -name 'homelab-*.tar.gz.enc' -printf '%f\n' | sort -r)
+[ "$(count "${ALL[@]}")" -gt 0 ] || die "no archives in $SRC"
+NEWEST=("${ALL[@]:0:KEEP}")
+
+declare -A SUM
+for f in "${NEWEST[@]}"; do
+{% if usb_backup_mode == 'pull' %}
+  SUM[$f]="$(awk -v f="$f" '$2 == f || $2 == "*" f { print $1 }' "$SRC/SHA256SUMS")"
+  [ -n "${SUM[$f]}" ] || die "the feed's SHA256SUMS does not list $f"
+{% else %}
+  SUM[$f]="$(sha256sum "$SRC/$f" | cut -d' ' -f1)"
+{% endif %}
+done
+
+{% if usb_backup_feed %}
+# --- 1b. the feed for node2 and node4 -----------------------------------------
+# Archives first, then the checksum list that names them, then the removal of old ones, so a
+# fetch in between sees a list that is true or one that is a night old, never a wrong one.
+FEED="{{ usb_backup_feed_dir }}"
+FEED_GROUP="{{ usb_backup_feed_user }}"
+if [ -d "$FEED" ]; then
+  for f in "${NEWEST[@]}"; do
+    if [ -f "$FEED/$f" ] && [ "$(sha256sum "$FEED/$f" | cut -d' ' -f1)" = "${SUM[$f]}" ]; then continue; fi
+    rm -f "$FEED/.$f.part"
+    install -o root -g "$FEED_GROUP" -m 0640 "$SRC/$f" "$FEED/.$f.part"
+    mv "$FEED/.$f.part" "$FEED/$f"
+  done
+  for f in "${NEWEST[@]}"; do printf '%s  %s\n' "${SUM[$f]}" "$f"; done > "$FEED/.SHA256SUMS.part"
+  chown root:"$FEED_GROUP" "$FEED/.SHA256SUMS.part"
+  chmod 0640 "$FEED/.SHA256SUMS.part"
+  mv "$FEED/.SHA256SUMS.part" "$FEED/SHA256SUMS"
+  find "$FEED" -maxdepth 1 -type f -name 'homelab-*.tar.gz.enc' -printf '%f\n' | while read -r old; do
+    case " ${NEWEST[*]} " in *" $old "*) ;; *) rm -f "$FEED/$old" ;; esac
+  done
+  log "feed: $(count "${NEWEST[@]}") archive(s), newest ${NEWEST[0]}"
+else
+  log "ERROR: the feed directory $FEED is missing"
+  STATUS=1
+fi
+
+{% endif %}
+# --- 2. the stick -------------------------------------------------------------
+mountpoint -q "$MNT" || die "no stick is mounted at $MNT: nothing was copied"
+dev="$(findmnt -rno SOURCE "$MNT")"
+by_label="$(readlink -f "/dev/disk/by-label/$LABEL" 2>/dev/null || true)"
+[ -n "$by_label" ] && [ "$(readlink -f "$dev")" = "$by_label" ] ||
+  die "the stick is not mounted at $MNT (what is there is $dev, not the filesystem labelled $LABEL): nothing was copied"
+[ "$(findmnt -rno FSTYPE "$MNT")" = ext4 ] || die "the filesystem at $MNT is not ext4"
+findmnt -rno OPTIONS "$MNT" | tr ',' '\n' | grep -qx rw || die "the stick is mounted read-only (a device error?)"
+mkdir -p "$ARCH"
+chmod 0700 "$MNT" "$ARCH"
+probe="$ARCH/.write-test.$$"
+{ : > "$probe" && rm -f "$probe"; } || die "the stick cannot be written to"
+
+# --- 3. how many fit ----------------------------------------------------------
+# N x the largest archive must stay within MAX_FILL % of the filesystem. Fewer than two
+# means the stick is too small for a copy that survives one bad night.
+largest=0
+for f in "${NEWEST[@]}"; do
+  s="$(stat -c %s "$SRC/$f")"
+  [ "$s" -gt "$largest" ] && largest="$s"
+done
+total="$(df -B1 --output=size "$MNT" | tail -n 1 | tr -d ' ')"
+fit=$(( total * MAX_FILL / 100 / largest ))
+N=$(( fit < KEEP ? fit : KEEP ))
+[ "$N" -ge 2 ] || die "the stick holds only $fit archive(s) of $largest bytes within $MAX_FILL %: too small"
+SEL=("${ALL[@]:0:N}")
+
+# --- 4. copy, then check ------------------------------------------------------
+recorded="$ARCH/SHA256SUMS"
+touch "$recorded"
+copied=0
+for f in "${SEL[@]}"; do
+  if [ -f "$ARCH/$f" ] && [ "$(stat -c %s "$ARCH/$f")" = "$(stat -c %s "$SRC/$f")" ] &&
+     grep -qx "${SUM[$f]}  $f" "$recorded"; then
+    continue
+  fi
+  rm -f "$ARCH/.$f.part"
+  install -m 0600 "$SRC/$f" "$ARCH/.$f.part"
+  touch -r "$SRC/$f" "$ARCH/.$f.part"
+  sync "$ARCH/.$f.part"
+  if [ "$(direct_sum "$ARCH/.$f.part")" != "${SUM[$f]}" ]; then
+    rm -f "$ARCH/.$f.part"
+    die "the copy of $f does not match its source after reading it back"
+  fi
+  mv "$ARCH/.$f.part" "$ARCH/$f"
+  copied=$((copied + 1))
+done
+sync "$ARCH"
+# The newest one is read back from the stick on every run, copied or not.
+[ "$(direct_sum "$ARCH/${SEL[0]}")" = "${SUM[${SEL[0]}]}" ] || die "the newest archive ${SEL[0]} on the stick does not match its source"
+
+# --- 5. prune, only after every check above passed ----------------------------
+mapfile -t ON_STICK < <(find "$ARCH" -maxdepth 1 -type f -name 'homelab-*.tar.gz.enc' -printf '%f\n' | sort -r)
+removed=0
+for old in "${ON_STICK[@]:N}"; do
+  log "pruning $old"
+  rm -f "$ARCH/$old"
+  removed=$((removed + 1))
+done
+mapfile -t ON_STICK < <(find "$ARCH" -maxdepth 1 -type f -name 'homelab-*.tar.gz.enc' -printf '%f\n' | sort -r)
+# The checksum list a restore can verify against: what the source said, for what is here.
+for f in "${ON_STICK[@]}"; do
+  s="${SUM[$f]:-$(sed -n "s/^\\([0-9a-f]\\{64\\}\\)  $f\$/\\1/p" "$recorded" | head -n 1)}"
+  [ -n "$s" ] || s="$(direct_sum "$ARCH/$f")"
+  printf '%s  %s\n' "$s" "$f"
+done > "$ARCH/.SHA256SUMS.part"
+mv "$ARCH/.SHA256SUMS.part" "$recorded"
+chmod 0600 "$recorded"
+sync "$ARCH"
+
+used="$(df --output=pcent "$MNT" | tail -n 1 | tr -dc '0-9')"
+[ "$used" -le "$MAX_FILL" ] || die "the stick is $used % full, over the $MAX_FILL % limit"
+printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${ON_STICK[0]}" > "$MNT/LAST_OK"
+
+log "stick: $copied copied, $removed pruned, $(count "${ON_STICK[@]}") kept (limit $N), newest ${ON_STICK[0]}, $used % used"
+exit "$STATUS"

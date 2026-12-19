@@ -6,6 +6,7 @@
 |---|---|
 | Primary | node1 `/home/vpetukhov/backups/homelab-YYYYMMDD-HHMMSS.tar.gz.enc` (newest 21; pruned only by a complete run) |
 | Second disk | node3 `/srv/homelab-backups/`, root only (node3 prunes copies older than 30 days, and always keeps the newest 14) |
+| USB sticks | every node `/srv/usb-backup/archives/` (a stick labelled `HLBACKUP`), the newest 21 or fewer on a small stick, each with its checksum; since 2026-12-19, [below](#usb-sticks) |
 | The company site's database | node3 `/srv/company-backups/company-wbss-YYYYMMDDTHHMMSSZ.dump.enc`, root only, 14 days; node4 keeps the kit's own dumps, unencrypted, in `/var/lib/wbss/backups/` (14 days; linked from the kit's `deploy/backups`). Not in node1's archive: [below](#the-company-sites-database) |
 | TheBulgariaWeLost (database, files, journal of deleted accounts) | node3 `/srv/company-backups/archive-bulgaria-YYYYMMDDTHHMMSSZ.tar.enc`, root only, 14 days. Backup, drill and restore: [bulgaria-archive](bulgaria-archive.md#backup) |
 | Seq's configuration (API keys with their tokens, signals, retention rules, settings, users, dashboards; no events) | node3 `/srv/company-backups/seq-config-YYYYMMDDTHHMMSSZ.seqbac.enc`, root only, 14 days; Seq's own last 7 stay on node4 in `/opt/homelab/seq/data/Backups`. Backup, drill and restore: [below](#seq) |
@@ -30,6 +31,88 @@ on node1. Nothing alerts yet.
 `backup.yml` makes node3 export first and then runs the job once, so it passes at any
 hour. A run of `backup.sh` by hand more than 6 h after the nightly export reports stale
 exports: start `homelab-exports.service` on node3 first.
+
+## USB sticks
+
+**State:** deployed 2026-12-19 (role `usb_backup`, `playbooks/usb-backup.yml`, in `site.yml` after
+the backup). Checked live that day on all four machines: the newest archive on each stick has the
+checksum of the same archive in node3's store; every stick's `SHA256SUMS` verifies; one archive
+decrypted and listed from node1's stick; a pulled stick (node4's, unmounted) stopped the job with a
+reason, refused a write into the empty mount point and opened the failed-unit alert, and putting it
+back closed it; a prune to 5 and the copy back to 21 worked; a second run of the playbook changed
+nothing. **Not yet tried:** a reboot with the sticks in, and the alert on a stick that disappears
+between two nightly runs ([below](#usb-alerts)).
+
+Each machine has one 57.7 GB Kingston stick, ext4, label `HLBACKUP`, mounted at `/srv/usb-backup`
+by label (`nofail`, so a missing stick never stops a boot). The owner is told in the
+[owner-checklist](../owner-checklist.md) not to pull one without saying so. The stick holds archives that are already encrypted. The
+passphrase never goes onto it. It protects against a dead disk or a dead machine; it does **not**
+protect against fire, theft or a surge through the house. The off-site copy stays open (roadmap M8).
+
+| Machine | Copies from | At (UTC) |
+|---|---|---|
+| node1 | its own `~/backups/` | 01:00 |
+| node3 | its own store `/srv/homelab-backups/` (and refreshes the feed first) | 01:00 |
+| node2, node4 | node3's feed `/srv/homelab-usb/feed/`, over the overlay | 01:30 |
+
+Pull, never push: no machine can write to another's copies. node2 and node4 log in to node3 as
+`homelab-usb`, an account outside the docker and sudo groups, with a key of their own that is
+limited to their overlay address and forced to `rrsync -ro` on the feed. The feed is a copy of
+the newest 21 archives and their `SHA256SUMS`; the store itself stays root-only and out of that
+account's reach. node3 pins its host key in `/etc/homelab/usb-backup.known_hosts` on the pullers.
+
+`/etc/homelab/usb-backup.sh` does, in this order, and stops at the first failure:
+
+1. fetch the feed (pullers) and check it against its `SHA256SUMS`;
+2. refuse unless the filesystem labelled `HLBACKUP` is the one mounted at `/srv/usb-backup`, is
+   ext4, read-write, and takes a write. An unmounted mount point is immutable (`chattr +i`) and
+   the script checks `mountpoint -q` as well, because a copy into an empty mount point lands on
+   the system disk and looks like success;
+3. choose N, the newest archives to keep: at most `usb_backup_keep` (21, the primary's
+   `backup_keep`), and N times the largest archive within 80 % of the stick. Fewer than two is an
+   error, not a smaller copy;
+4. copy each missing archive to a `.part` file, flush it, read it back **from the stick** (not the
+   page cache) and compare its SHA-256 with the source's, and only then give it its name;
+5. read the newest archive back again on every run;
+6. prune to the newest N, only after all of the above passed, and write `SHA256SUMS` for what is
+   on the stick.
+
+`/srv/usb-backup/LAST_OK` holds the time of the last complete run and the newest archive.
+
+<a id="usb-alerts"></a>
+**Alerts.** Today a stick that is missing, wrong, read-only or full makes the nightly job fail, and
+the failed-unit alert of `homelab-check` reaches the phone (opened and closed on node4's stick on
+2026-12-19; the loader recorded both, the owner confirms the phone). **Planned:** the drop-in
+`/etc/homelab-check.d/usb.sh` is installed on every node and reports `usb:mount` (not mounted or
+read-only), `usb:stale` (the newest copy is 36 h old or more) and `usb:space` (under 15 % free)
+within five minutes, not at the next night. It runs once the drop-in loader of the `alerts` role
+is deployed (it is part of the Gitea migration work and is not on `main` yet).
+
+**Check:**
+
+~~~bash
+# from ansible/, every stick at once: mounted, the list verifies, space
+ansible homelab -b -m shell -a 'findmnt /srv/usb-backup; cd /srv/usb-backup/archives && sha256sum -c --quiet SHA256SUMS && echo ok; cat /srv/usb-backup/LAST_OK'
+ansible-playbook playbooks/usb-backup.yml      # runs the job once and asserts the stick's state
+~~~
+
+**Restore from a stick.** The archive is the same file as in [Decrypt](#decrypt): take it from
+`/srv/usb-backup/archives/<archive>` instead of `~/backups`, and check it first with
+`sha256sum -c --quiet SHA256SUMS` in that directory. A stick moved to another machine is mounted
+by hand and read-only: `mount -o ro,noexec,nosuid,nodev LABEL=HLBACKUP /mnt`. If two sticks are in
+one machine they share the label: look at `blkid` and mount by device.
+
+**Replace or reformat a stick.** Only after the owner's exact words „форматирай флашките“ (or the
+same with one machine named): `scripts/format-usb-backup-stick.sh` without arguments checks and
+says what it would format, with `--format` it formats the one Kingston stick on the machine (it
+refuses with two, or if one is mounted or `HLBACKUP` already exists). The project's safety hook
+blocks formatting commands typed in a session; the script is the sanctioned way. Then run
+`playbooks/usb-backup.yml`. **Pulling a stick:** tell Claude first; `/srv/usb-backup` is
+immutable while nothing is mounted, so nothing lands on the system disk, and the job fails with
+the reason until the stick is back.
+
+**Cost.** 21 archives of about 56 KB per stick today, 1 % of 57.7 GB; the job runs a few seconds
+a night. `usb_backup_keep` and the fill limit scale it down for a smaller stick.
 
 ## Decrypt
 
