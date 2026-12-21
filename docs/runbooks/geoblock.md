@@ -45,10 +45,12 @@ Israeli range back; to keep an exception, give the script an exclusion first) an
 playbook. For a quick, temporary exception on one host:
 
 ~~~bash
-sudo nft add element inet homelab_geoblock il_v4 { 203.0.113.0/24 }   # example, undone by a reload
+sudo nft insert rule inet homelab_geoblock prerouting ip saddr 203.0.113.0/24 accept   # example, undone by a reload
 ~~~
 
-(An element already covered by a larger listed block cannot be removed on its own.)
+The rule goes to the top of the chain, so it is read before the lists. Do not use
+`nft add element`: that puts the range on the blocked list. (An element already covered
+by a larger listed block cannot be removed on its own.)
 
 ## Rollback
 
