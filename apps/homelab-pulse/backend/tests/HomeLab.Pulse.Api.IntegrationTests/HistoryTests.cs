@@ -177,10 +177,11 @@ public sealed class HistoryTests : IDisposable
         Assert.Contains(history.GetProperty("history").GetProperty("points").EnumerateArray(), item =>
             item.GetProperty("memoryUsedBytes").ValueKind == JsonValueKind.Number);
 
-        using var unknown = await restartedClient.GetAsync("/api/v1/history/fleet/30d.json");
+        // Not "30d": the answer has a random trace id in hex digits, and once in a while that is a part of it.
+        using var unknown = await restartedClient.GetAsync("/api/v1/history/fleet/30days.json");
         Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
         Assert.True(unknown.Headers.CacheControl?.NoStore);
-        Assert.DoesNotContain("30d", await unknown.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        Assert.DoesNotContain("30days", await unknown.Content.ReadAsStringAsync(), StringComparison.Ordinal);
     }
 
     [Fact]
