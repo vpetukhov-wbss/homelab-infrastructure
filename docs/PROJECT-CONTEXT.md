@@ -742,6 +742,11 @@ booted without a watchdog. The role now asks which driver owns `watchdog0`.
   before the other `handle` blocks would make the lock real. Open, see the gap in
   [posture.md](security/posture.md#known-gaps).
 
+- **One machine that is off would have failed every Pulse deploy, and then its rollback.** The role waited for
+  all four nodes to report. Found in the code while node1 was off (2026-12-21), before a release met it. It
+  now waits only for the machines that answer on SSH, names the rest, and `pulse.yml` uses the hardware
+  profile the receiver already has of a machine it cannot read.
+
 ### Toolchain mechanics
 
 - **Run ansible from `ansible/`.** `ansible.cfg` points at `../inventory/hosts.yml`;

@@ -301,6 +301,9 @@ Play 2 runs on node4 (group `controller`), role `pulse_server`:
 
 The agent's code is copied from the checkout as it is, so commit it too before a deploy.
 
+A node that is switched off does not stop the run: the receiver keeps the hardware profile it has of it
+(the run still ends with that node "unreachable"). Run it again once the node is back, for its agent.
+
 ## What the role checks
 
 Every run asserts:
@@ -314,7 +317,8 @@ Every run asserts:
   `/internal/v1/telemetry` and `/health/ready` answer 404;
 - `/api/v1/visitors.json` on 8088, asked as a public address (`X-Forwarded-For: 192.0.2.1`),
   answers 200 with `masked` true and only `a.b.x.x` addresses;
-- all four nodes read `available` in `/api/v1/overview.json`, within 150 s;
+- every machine that answers on SSH reads `available` in `/api/v1/overview.json`, within 150 s. One that is
+  switched off is named and not waited for: it must not turn a good deploy into a rollback;
 - every listed application reads `available` with at least one container, and every release
   the deployer has recorded reads `available`, within three minutes (`playbooks/pulse.yml`
   only). It names the releases without a record: run `deploy-after-merge.yml` for them;

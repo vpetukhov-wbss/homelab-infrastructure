@@ -226,7 +226,28 @@
 
 # The agents queue their samples while the receiver starts; within a minute every node
 # should be reporting.
-- name: Wait until every node reports
+#
+# A machine that is switched off does not report whatever this deploy does, and must not turn a good
+# deploy into a rollback that would fail the same way: only those that answer on SSH are waited for.
+- name: See which of the other machines are on
+  ansible.builtin.wait_for:
+    host: "{{ hostvars[item].wg_overlay_ip }}"
+    port: "{{ hostvars[item].ansible_port | default(22) }}"
+    timeout: 5
+  loop: "{{ pulse_nodes | list | difference([inventory_hostname]) }}"
+  register: pulse_node_answers
+  failed_when: false
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Name the machines that are off
+  ansible.builtin.debug:
+    msg: "Not waiting for {{ pulse_nodes_off | join(', ') }}: no answer on SSH. The dashboard shows it as stale."
+  vars:
+    pulse_nodes_off: "{{ pulse_node_answers.results | rejectattr('state', 'defined') | map(attribute='item') | list }}"
+  when: not ansible_check_mode and pulse_nodes_off | length > 0
+
+- name: Wait until every machine that is on reports
   ansible.builtin.uri:
     url: "http://{{ wg_overlay_ip }}:{{ pulse_web_port }}/api/v1/overview.json"
     return_content: true
@@ -234,8 +255,13 @@
   register: pulse_overview
   until: >-
     pulse_overview.status == 200
-    and (pulse_overview.json.nodes | selectattr('status', 'equalto', 'available') | map(attribute='alias') | sort)
-        == (pulse_nodes.values() | map(attribute='alias') | sort)
+    and (pulse_aliases_on | difference(pulse_aliases_reporting) | length) == 0
   retries: 30
   delay: 5
   when: not ansible_check_mode
+  vars:
+    pulse_nodes_on: >-
+      {{ [inventory_hostname] + (pulse_node_answers.results | selectattr('state', 'defined') | map(attribute='item') | list) }}
+    pulse_aliases_on: "{{ pulse_nodes_on | map('extract', pulse_nodes, 'alias') | list }}"
+    pulse_aliases_reporting: >-
+      {{ pulse_overview.json.nodes | default([]) | selectattr('status', 'equalto', 'available') | map(attribute='alias') | list }}

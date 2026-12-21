@@ -93,6 +93,26 @@
 - name: Pulse receiver and dashboard
   hosts: controller
   become: true
+  pre_tasks:
+    # A machine that is switched off was not read above. The receiver has its profile from the last
+    # run it answered, so one machine that is down does not hold back the others.
+    - name: Find the hardware profile the receiver has of a machine that did not answer
+      ansible.builtin.slurp:
+        src: "{{ pulse_server_stack_dir | default('/opt/homelab/pulse') }}/config/hardware/{{ pulse_nodes[item].alias }}.json"
+      loop: "{{ pulse_nodes | list }}"
+      when: hostvars[item].pulse_hardware_profile is not defined
+      register: pulse_saved_profiles
+      failed_when: false
+
+    - name: Keep it for that machine
+      ansible.builtin.set_fact:
+        pulse_hardware_profile: "{{ item.content | b64decode | from_json }}"
+      delegate_to: "{{ item.item }}"
+      delegate_facts: true
+      loop: "{{ pulse_saved_profiles.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+      when: item.content is defined
   roles:
     - pulse_server
   post_tasks:
