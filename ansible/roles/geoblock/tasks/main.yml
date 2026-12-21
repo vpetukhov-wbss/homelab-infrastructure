@@ -1,0 +1,114 @@
+---
+# Drop packets from the listed sources (see defaults/main.yml). The last tasks read the
+# kernel's rules and check that no WireGuard peer of this host is on a list.
+
+- name: Require the nft tool
+  ansible.builtin.command: /usr/sbin/nft --version
+  changed_when: false
+  check_mode: false
+  become: true
+
+- name: Refuse to enforce an empty or thin list
+  ansible.builtin.assert:
+    that:
+      - geoblock_il_v4 | length > 300
+      - geoblock_il_v6 | length > 50
+      - geoblock_cato_v4 | length > 15
+    fail_msg: "a geoblock list is empty or truncated; run scripts/refresh-geoblock-lists.py and read the diff"
+    quiet: true
+
+- name: Read the WireGuard peers' public endpoints
+  ansible.builtin.shell:
+    cmd: |
+      set -o pipefail
+      wg show {{ geoblock_wg_interface }} endpoints \
+        | awk '$2 != "(none)" {sub(/:[0-9]+$/, "", $2); gsub(/[][]/, "", $2); print $2}'
+    executable: /bin/bash
+  register: geoblock_peers
+  changed_when: false
+  check_mode: false
+  become: true
+
+# Before anything is enforced: a peer on a list would be cut off the moment the table
+# loads. The check runs on the host, against the lists the play is about to install.
+- name: Refuse to enforce while a WireGuard peer is on a list
+  ansible.builtin.command:
+    argv: [python3, -I, -c, "{{ geoblock_peer_check }}"]
+    stdin: "{{ {'peers': geoblock_peers.stdout_lines,
+               'nets': geoblock_il_v4 + geoblock_il_v6 + geoblock_cato_v4} | to_json }}"
+  register: geoblock_precheck
+  changed_when: false
+  check_mode: false
+  failed_when: geoblock_precheck.rc != 0
+  vars:
+    geoblock_peer_check: |
+      import ipaddress, json, sys
+      d = json.load(sys.stdin)
+      nets = [ipaddress.ip_network(n) for n in d["nets"]]
+      hit = [p for p in d["peers"] if any(ipaddress.ip_address(p) in n for n in nets)]
+      if hit:
+          sys.exit("WireGuard peer(s) on a geoblock list, refusing to cut them off: " + ", ".join(hit))
+
+- name: Create the directory of the rules file
+  ansible.builtin.file:
+    path: "{{ geoblock_dir }}"
+    state: directory
+    mode: "0755"
+  become: true
+
+- name: Install the ruleset
+  ansible.builtin.template:
+    src: geoblock.nft.j2
+    dest: "{{ geoblock_ruleset }}"
+    mode: "0644"
+    # A syntax error must never reach the file the unit loads at boot.
+    validate: /usr/sbin/nft -c -f %s
+  become: true
+  notify: Reload geoblock
+
+- name: Install the unit
+  ansible.builtin.copy:
+    src: homelab-geoblock.service
+    dest: /etc/systemd/system/homelab-geoblock.service
+    mode: "0644"
+  become: true
+  notify: Reload geoblock
+
+- name: Enable the unit
+  ansible.builtin.systemd:
+    name: homelab-geoblock
+    enabled: true
+    daemon_reload: true
+  become: true
+  when: not ansible_check_mode
+
+- name: Load before the lock-out check, so the table exists to be tested
+  ansible.builtin.meta: flush_handlers
+
+- name: Make sure the unit is active
+  ansible.builtin.systemd:
+    name: homelab-geoblock
+    state: started
+  become: true
+  when: not ansible_check_mode
+
+# Effective state, not the file: ask the kernel.
+- name: Read the table the kernel enforces
+  ansible.builtin.command: "nft list table inet {{ geoblock_table }}"
+  register: geoblock_live
+  changed_when: false
+  check_mode: false
+  become: true
+
+- name: Assert the table and its hook are live
+  ansible.builtin.assert:
+    that:
+      - "'hook prerouting priority raw' in geoblock_live.stdout"
+      - "'ip saddr @il_v4 counter' in geoblock_live.stdout"
+      - "'ip6 saddr @il_v6 counter' in geoblock_live.stdout"
+      - "'ip saddr @cato_v4 counter' in geoblock_live.stdout"
+      - "'drop' in geoblock_live.stdout"
+    fail_msg: "geoblock is NOT active on {{ inventory_hostname }}"
+    success_msg: "geoblock active on {{ inventory_hostname }}"
+    quiet: false
+  when: not ansible_check_mode

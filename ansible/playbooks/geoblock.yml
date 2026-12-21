@@ -1,0 +1,8 @@
+---
+# Drop everything from Israel and Cato Networks addresses on all four nodes, ahead of
+# ufw and Docker. Also part of security.yml. Rollback: docs/runbooks/geoblock.md.
+- name: Geoblock
+  hosts: edge:data_primary:data_replica:controller
+  gather_facts: false
+  roles:
+    - geoblock

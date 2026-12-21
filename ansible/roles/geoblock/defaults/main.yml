@@ -1,0 +1,23 @@
+---
+# Drops, before any other rule, every packet whose SOURCE address is on one of the lists.
+# It is a separate nftables table (inet homelab_geoblock) hooked at the raw priority
+# (-300), so it sits ahead of conntrack, ufw's INPUT rules and Docker's DNAT: Docker's
+# published ports bypass ufw (docs/PROJECT-CONTEXT.md), and a ufw "deny from" would not
+# keep these sources off them. ufw reload and Docker restarts do not touch this table.
+#
+# The lists live in files/ and are rebuilt by scripts/refresh-geoblock-lists.py:
+#   il-*.txt    Israel, from the RIPE NCC registry
+#   cato-v4.txt Cato Networks' published PoP ranges (a Cato customer's dedicated egress
+#               addresses are not published and cannot be listed)
+geoblock_table: homelab_geoblock
+geoblock_priority: -300
+geoblock_dir: /etc/homelab
+geoblock_ruleset: "{{ geoblock_dir }}/geoblock.nft"
+geoblock_il_v4: "{{ lookup('ansible.builtin.file', 'il-v4.txt').splitlines() | reject('match', '^#') | reject('equalto', '') | list }}"
+geoblock_il_v6: "{{ lookup('ansible.builtin.file', 'il-v6.txt').splitlines() | reject('match', '^#') | reject('equalto', '') | list }}"
+geoblock_cato_v4: "{{ lookup('ansible.builtin.file', 'cato-v4.txt').splitlines() | reject('match', '^#') | reject('equalto', '') | list }}"
+
+# The role refuses to enforce if a WireGuard peer or the current SSH client of this play
+# sits on a list (a lock-out of the owner's own devices). Read from the live state, so
+# no personal address is kept in the repository.
+geoblock_wg_interface: wg1

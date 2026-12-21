@@ -1,0 +1,17 @@
+# Managed by Ansible (homelab)
+[Unit]
+Description=Homelab geoblock (drop packets from Israel and Cato Networks addresses)
+Documentation=file:///etc/homelab/geoblock.nft
+# In place before Docker publishes any port.
+Before=docker.service network.target
+After=network-pre.target
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/homelab/geoblock.nft
+ExecStop=-/usr/sbin/nft delete table inet homelab_geoblock
+
+[Install]
+WantedBy=multi-user.target

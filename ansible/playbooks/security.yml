@@ -7,4 +7,5 @@
   gather_facts: true
   roles:
     - firewall
+    - geoblock
     - ssh_hardening
