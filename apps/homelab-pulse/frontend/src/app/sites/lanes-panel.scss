@@ -1,0 +1,153 @@
+:host {
+  --names: clamp(116px, 32vw, 204px);
+  --hour: 84px;
+  display: block;
+}
+.caption {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: space-between;
+  gap: 6px 16px;
+  margin-bottom: 14px;
+}
+.caption p {
+  margin-top: 3px;
+  font-size: 13px;
+}
+.key {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #00a888;
+}
+.key-cross {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: #ff6b67;
+  stroke-width: 2.5;
+  stroke-linecap: round;
+}
+.lanes {
+  position: relative;
+  border-block: 1px solid var(--line);
+}
+.lanes > ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.lane {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 34px;
+}
+.lane a {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: calc(var(--names) - 12px);
+  height: 34px;
+  color: var(--sub);
+  font-weight: 600;
+}
+.lane a > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lane a:hover {
+  color: var(--mint);
+}
+.lane a:focus-visible {
+  outline-offset: -2px;
+}
+.lane app-site-glyph {
+  color: var(--mute);
+  font-size: 16px;
+}
+.lane > b {
+  font: 500 13px var(--mono);
+}
+.lane > b.missed {
+  color: #ff9c96;
+}
+/* One canvas for all lanes, over the space the rows leave between their names and their numbers. */
+.plot {
+  position: absolute;
+  inset: 0 var(--hour) 0 var(--names);
+}
+.plot:focus-visible {
+  outline-offset: 1px;
+}
+canvas {
+  display: block;
+  width: 100%;
+}
+.ring {
+  position: absolute;
+  width: 20px;
+  height: 20px;
+  margin: -10px 0 0 -10px;
+  border: 1.5px solid var(--text);
+  border-radius: 50%;
+  pointer-events: none;
+}
+.scale {
+  display: flex;
+  justify-content: space-between;
+  padding: 7px 0 0 var(--names);
+  color: var(--mute);
+  font: 400 12px var(--mono);
+  white-space: nowrap;
+}
+.scale > div {
+  position: relative;
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  margin-right: 10px;
+}
+.scale i {
+  font-style: normal;
+}
+.scale div > span:not(:first-child, :last-child) {
+  transform: translateX(-0.35em);
+}
+.scale div > span:last-child {
+  position: absolute;
+  top: 0;
+  right: -10px;
+}
+.scale > span {
+  width: var(--hour);
+  text-align: right;
+}
+@media (max-width: 760px) {
+  :host {
+    --hour: 64px;
+  }
+  .lane a {
+    font-size: 12px;
+    line-height: 1.15;
+  }
+  .lane a > span {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+  }
+  .lane app-site-glyph,
+  .scale i {
+    display: none;
+  }
+  .lane > b,
+  .scale {
+    font-size: 11px;
+  }
+  .scale div > span:last-child {
+    right: 0;
+  }
+}

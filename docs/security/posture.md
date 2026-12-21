@@ -149,6 +149,28 @@ nginx in front:
   request's full address and `User-Agent`, as they did before the counter. Docker's
   json-file logs limit them by size only (3 × 10 MB per container).
 
+**Sites page** (built 2026-12-21, [runbook](../runbooks/pulse.md#sites)). The same public origin gives two
+different answers, so what decides between them is a security control:
+- **What a stranger gets.** The four sites that are open to the Internet anyway. Of the company's site and
+  portal: whether they work, how fast, the uptime, the outages without their cause and the certificate's
+  expiry; not the machine, memory, version, start or containers. A private site's alias answers the same 404 as a name that
+  does not exist. Versions of other people's programs are left out everywhere. One class decides all of it
+  (`SitePublicView`), for the routes and for the live connection, where owner and strangers are in separate groups.
+- **What it does not change.** This holds for the Sites pages, their routes and their event. The Services and
+  Machines pages show everyone the containers and applications listed for them, as decided when the dashboard became public (above):
+  among them Vault, RabbitMQ, Gitea, the archive and the company's containers with their state, restarts, memory and
+  processor. So a stranger can still learn there that these run. Whether to hide them too is the owner's decision (open).
+- **Who is the owner.** A request from the WireGuard overlays only; the home's LAN is a stranger. The address comes along
+  the chain described for the visitor counter. The request must also name one of our own hosts or an IP address
+  (against DNS rebinding) and, when it has an `Origin`, come from the same host (against another page in the
+  owner's browser opening the live connection). Every answer is `no-store`.
+- **What is accepted.** Whatever reaches 8088 or 5080 from a private range can name an overlay address and read the
+  owner's view: names, state, versions and memory of the private sites, no content and no secret. That
+  includes the containers on node4, as for the visitor counter.
+- **What is checked.** The `pulse_server` role asks as a stranger on every deploy and fails if a private name, or
+  anything of the owner's about the company's two sites, is in the list of sites. The page's own code holds no
+  list of sites: it draws what the receiver tells it.
+
 Both containers run with a read-only root, no capabilities, `no-new-privileges`, memory and
 pids limits, as unprivileged users. The nginx base image is pinned by digest.
 
@@ -411,6 +433,21 @@ parses GitHub's answers. A flaw there yields a read-only Actions token for two r
 no network beyond the Internet, and no private file on this machine: the unit sees neither the
 company's checkout nor the agent's state.
 
+**Sites producer** (built 2026-12-21, [runbook](../runbooks/pulse.md#sites)). `pulse-sites.service` on node4 asks every portal
+and site for one page every 15 s. It holds no secret: its settings are names and addresses, and it presents no login.
+- an account of its own (`pulse-sites`), no capabilities, no new privileges, a system-call filter, a read-only
+  system but `/run/pulse-sites`, `MemoryMax=96M`; the other producers' output, the agent's settings and state, the
+  Docker socket, `/srv` and `/opt/homelab` are hidden from it; exposure 1.2 by `systemd-analyze security`;
+- `IPAddressDeny=any`, IPv4 only. Open are the resolver's stub, the edge's two addresses, the overlay
+  addresses of the machines with sites, and Docker's ranges, because a port published on the same machine is
+  already translated to the container's address when the filter sees the packet. So it can reach any container
+  on node4: more than it needs, and it cannot be narrowed while Docker picks the addresses. Not reachable: the Internet, the LAN and loopback;
+- it validates certificates in full (the company proxy's own authority is trusted for the direct question
+  only), follows no redirect and keeps no body; the agent checks its output again, field by field.
+
+The containers' memory and processor need no new right: the Docker producer names the cgroup of an allowlisted container,
+and the unprivileged agent reads its world-readable files.
+
 The public screen shows CI of the public repository in full (including failures, workflow, job
 and step names) and, for the private company repository, only successful runs, their durations
 and what went live: the receiver's projection nulls the rest, so it is in neither the REST answer
@@ -596,6 +633,7 @@ already holds every ansible-vault secret, so this adds no new holder.
 | **`docker` group = root** | The admin SSH key alone is root on node1–3; node4's account is in neither `docker` nor `lxd` | Move compose tasks to `become`, drop the group |
 | **Pulse's pipelines producer reaches the Internet** | Live since 2026-12-09 with the Pipelines screen: `pulse-pipelines.service` on node4 asks GitHub's API every 15 s with the deployer's read-only Actions token. Any public address is reachable at the IP level; a flaw in parsing GitHub's answers is in a unit with that token | Accepted. Compensating: its own account, the token only as a credential, every private address cut off by the unit's network sandbox (checked from inside the live unit's account and settings on 2026-12-09), no capabilities, a read-only system, strict re-validation in the agent ([above](#homelab-pulse-agents)) |
 | **Pulse keeps visitors' IP addresses** | Since the visitor counter (deployed 2026-12-13), the receiver stores each public visitor's address, with times and a browser label, for 30 days after the last visit. IP addresses are personal data. The public sees only the network part; the owner's networks see them in full | Accepted by the owner's decision (2026-12-12: masked publicly, full over WireGuard). Compensating: 30-day retention, no `User-Agent` and no log in the receiver, the page says what is kept, and the database is not copied anywhere ([above](#exposure-map)). Open: the proxies' access logs keep full addresses, limited by size and not by age; anything on node4 that reaches 8088 or 5080 sees full addresses and can name any address |
+| **The Services page tells everyone what the Sites page hides** | Found on 2026-12-21: `/api/v1/services.json` lists Vault, RabbitMQ, Gitea, the archive and the company's containers for every visitor, with state, restarts, memory and processor, since the dashboard became public (2026-12-07). The Sites pages, built later, show a stranger the public sites only | Open, the owner's decision: show the Services and Machines pages' private entries only over WireGuard as well, or keep them public on purpose ([above](#exposure-map)) |
 | **Pulse's Docker producer holds the `docker` group** | `pulse-docker.service` on every node runs with the `docker` group while it inspects containers, which is root on that host. A flaw in the producer could be used as root | Accepted (2026-12-07). Compensating: no network, no capabilities, a read-only system and an allowlist of container names ([above](#homelab-pulse-agents)) |
 | **Seq's ingest keys trust the client's timestamps** | A stolen ingest key could plant events dated far in the future, and retention would not remove them until their date | No fix yet. For now no client sends logs, and both ports are on the overlay only ([runbook](../runbooks/seq.md#sources-and-keys)) |
 | **Seq: a rotated `ansible` key is not detected** | The role does not notice a second API key named `ansible`, so a leftover old key after a rotation would go unreported. The key has not been rotated yet | Delete the old key in Seq's UI before rotating ([runbook](../runbooks/seq.md#sources-and-keys)) |

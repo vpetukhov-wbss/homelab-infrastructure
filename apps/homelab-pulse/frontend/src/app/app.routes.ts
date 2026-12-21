@@ -18,6 +18,23 @@ export const routes: Routes = [
     loadComponent: () => import('./dashboard/machine-detail').then((m) => m.MachineDetailPage),
   },
   {
+    path: 'sites',
+    loadComponent: () => import('./sites/sites-shell').then((m) => m.SitesShell),
+    children: [
+      {
+        path: '',
+        pathMatch: 'full',
+        title: 'Sites · HomeLab Pulse',
+        loadComponent: () => import('./sites/sites-page').then((m) => m.SitesPage),
+      },
+      {
+        path: ':alias',
+        title: 'Site · HomeLab Pulse',
+        loadComponent: () => import('./sites/site-page').then((m) => m.SitePage),
+      },
+    ],
+  },
+  {
     path: 'services',
     title: 'Services · HomeLab Pulse',
     loadComponent: () => import('./dashboard/services').then((m) => m.ServicesPage),

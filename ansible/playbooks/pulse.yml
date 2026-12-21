@@ -41,6 +41,20 @@
     pulse_agent_pipelines: >-
       {{ dict(pulse_pipeline_releases | map(attribute='key') | map('regex_replace', '^', 'p-')
               | zip(pulse_pipeline_releases | map(attribute='value.app'))) }}
+    # The containers of the sites that run here, by a name the receiver knows them by (k<12 hex of
+    # the container's name>, the same in role pulse_server). One container may serve several sites.
+    pulse_site_container_names: >-
+      {{ pulse_sites | selectattr('node', 'equalto', inventory_hostname) | map(attribute='containers')
+         | sum(start=[]) | map(attribute='container') | unique | list }}
+    pulse_agent_site_containers: >-
+      {{ dict(pulse_site_container_names | map('hash', 'sha1') | map('truncate', 12, true, '', 0)
+              | map('regex_replace', '^', 'k') | zip(pulse_site_container_names)) }}
+    # One node checks the sites: the public names where the router's port forward leads, the private
+    # ones on the edge's overlay address.
+    pulse_agent_sites: "{{ pulse_sites if inventory_hostname == pulse_server_host else [] }}"
+    pulse_agent_sites_public_edge: "{{ hostvars[groups['edge'] | first].lan_address.split('/') | first }}"
+    pulse_agent_sites_private_edge: "{{ hostvars[groups['edge'] | first].wg_overlay_ip }}"
+    pulse_agent_sites_authority_container: "{{ pulse_sites_authority_container }}"
     pulse_agent_tls_host: "{{ pulse_node.tls.host | default('') }}"
     pulse_agent_tls_server_name: "{{ pulse_node.tls.server_name | default('') }}"
     pulse_agent_gitea_health_url: "{{ pulse_node.gitea.url | default('') }}"
@@ -93,6 +107,11 @@
 - name: Pulse receiver and dashboard
   hosts: controller
   become: true
+  vars:
+    pulse_sites_stopped: >-
+      {{ pulse_sites | selectattr('node', 'equalto', inventory_hostname) | subelements('containers')
+         | rejectattr('1.container', 'in', pulse_containers_running.stdout_lines)
+         | map(attribute='0.alias') | unique | list }}
   pre_tasks:
     # A machine that is switched off was not read above. The receiver has its profile from the last
     # run it answered, so one machine that is down does not hold back the others.
@@ -181,6 +200,39 @@
       until: >-
         pulse_pipelines.status == 200
         and (expected_pipelines | difference(reported_pipelines) | length) == 0
+      retries: 36
+      delay: 5
+      when: not ansible_check_mode
+
+    # What does not run cannot be measured: that is for the dashboard to show, not for this to fail on.
+    - name: List the containers that run here
+      ansible.builtin.command:
+        argv: [docker, ps, --format, "{{ '{{.Names}}' }}"]
+      register: pulse_containers_running
+      changed_when: false
+      check_mode: false
+
+    - name: Name the sites with a container that does not run
+      ansible.builtin.debug:
+        msg: "Without a measurement of what they use: {{ pulse_sites_stopped | join(', ') }}"
+      when: pulse_sites_stopped | length > 0
+
+    # The checks are made every 15 s and reported as often. Asked from the overlay, so the answer
+    # is the owner's: every site, and for those on this machine what their containers use.
+    - name: Wait until every site is checked and measured
+      ansible.builtin.uri:
+        url: "http://{{ wg_overlay_ip }}:{{ pulse_web_port }}/api/v1/sites.json"
+        return_content: true
+        status_code: [200, 503]
+      register: pulse_sites_reported
+      vars:
+        reported_sites: "{{ pulse_sites_reported.json.sites | default([]) }}"
+        measured_sites: "{{ reported_sites | rejectattr('memory', 'none') | map(attribute='alias') | list }}"
+        sites_here: "{{ pulse_sites | selectattr('node', 'equalto', inventory_hostname) | map(attribute='alias') | list }}"
+      until: >-
+        pulse_sites_reported.status == 200
+        and (reported_sites | rejectattr('state', 'equalto', 'unknown') | list | length) == (pulse_sites | length)
+        and (sites_here | difference(pulse_sites_stopped) | difference(measured_sites) | length) == 0
       retries: 36
       delay: 5
       when: not ansible_check_mode

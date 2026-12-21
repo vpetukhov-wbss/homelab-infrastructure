@@ -72,6 +72,9 @@
 - name: Configure the local GitHub pipelines producer
   ansible.builtin.import_tasks: pipelines.yml
 
+- name: Configure the checks of the sites
+  ansible.builtin.import_tasks: sites.yml
+
 - name: Require a dedicated Redis monitoring credential
   ansible.builtin.assert:
     that:

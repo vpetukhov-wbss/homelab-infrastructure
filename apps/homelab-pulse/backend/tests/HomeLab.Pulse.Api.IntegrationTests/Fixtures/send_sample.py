@@ -20,7 +20,7 @@ values = {
     "temperaturesCelsius": {},
 }
 if directory := os.environ.get("PULSE_TEST_FILES"):
-    from pulse_agent.collectors import docker, pipelines, releases
+    from pulse_agent.collectors import docker, pipelines, releases, site_containers, sites
     from pulse_agent.snapshots import write_snapshot
 
     root = Path(directory)
@@ -51,6 +51,20 @@ if directory := os.environ.get("PULSE_TEST_FILES"):
     values["dockerApplications"] = docker.collect_applications({"a-private-shop": str(root / "a-shop.json")})
     values["releases"] = releases.collect({"r-private-pulse": str(root)})
     values["pipelines"] = pipelines.collect({"p-private-pulse": str(root / "p-pulse.json")})
+    edge = {"result": "ok", "connectMs": 0.5, "tlsMs": 8.0, "waitMs": 3.25, "downloadMs": 0.25, "lookupMs": 1.5}
+    write_snapshot(root / "sites.json", {
+        "status": "available", "observedAt": now, "sites": {"shop": {
+            "checks": [{"at": now, "edge": edge, "direct": {"result": "ok", "totalMs": 3.5}}],
+            "certificateExpiresAt": "2099-01-01T00:00:00Z",
+        }},
+    })
+    write_snapshot(root / "site-containers.json", {
+        "status": "available", "observedAt": now, "containers": {"k-shop-web": {
+            "id": "a" * 64, "state": "exited", "restartCount": 1, "startedAt": now, "createdAt": now, "version": "abcdef1",
+        }},
+    })
+    values["sites"] = sites.collect(str(root / "sites.json"))
+    values["siteContainers"] = site_containers.collect(str(root / "site-containers.json"), None)
 sample = Sample.host(values)
 if len(sys.argv) > 2:
     sample = replace(sample, observed_at=datetime.fromisoformat(sys.argv[2]))

@@ -1,0 +1,43 @@
+<a class="skip" href="#site-content" (click)="skip($event, content)">Skip the list of sites</a>
+<nav class="site-rail" aria-label="Sites">
+  <div
+    #row
+    class="site-rail-row"
+    [class.more-left]="moreLeft()"
+    [class.more-right]="moreRight()"
+    (scroll)="measure()"
+  >
+    <a routerLink="/sites" [attr.aria-current]="current() === null ? 'page' : null">All sites</a>
+    @for (site of store.sites(); track site.alias) {
+      @if (site.alias === firstPrivate()) {
+        <span class="site-rail-lock" title="Only over WireGuard">
+          <app-site-glyph name="lock" /><span class="sr-only">Private, only over WireGuard:</span>
+        </span>
+      }
+      <a
+        [routerLink]="['/sites', site.alias]"
+        [attr.aria-current]="current() === site.alias ? 'page' : null"
+      >
+        <span class="state-dot" [class]="site.state" aria-hidden="true"></span>{{ site.name
+        }}<span class="sr-only">, {{ stateWord[site.state] }}</span>
+      </a>
+    }
+  </div>
+</nav>
+<div #content id="site-content" class="site-content" tabindex="-1">
+  @if (!store.snapshot()) {
+    @if (store.unavailable()) {
+      <h1>Sites</h1>
+      <p class="empty" role="status">Site readings are temporarily unavailable.</p>
+      <button class="button" type="button" (click)="store.refresh()">Retry</button>
+    } @else {
+      <p class="empty" role="status">Loading sites…</p>
+    }
+  } @else if (store.unavailable() || store.stale()) {
+    <div class="notice" role="status">
+      Connection interrupted. The sites are shown as of the last update.
+      <button class="button compact" type="button" (click)="store.refresh()">Retry</button>
+    </div>
+  }
+  <router-outlet />
+</div>

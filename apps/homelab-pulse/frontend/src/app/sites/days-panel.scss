@@ -1,0 +1,72 @@
+.panel-heading {
+  flex-wrap: wrap;
+}
+.site-legend .day-bar {
+  flex: none;
+  width: 8px;
+  height: 14px;
+}
+.site-legend .day-bar.part {
+  height: 10px;
+}
+.site-legend .day-bar.down {
+  height: 6px;
+}
+.site-legend .day-bar.none {
+  height: 3px;
+}
+.day-strip {
+  height: 48px;
+}
+.day-bar.picked {
+  outline: 1.5px solid var(--text);
+}
+.chart-axis {
+  font-size: 11px;
+}
+.chart-tooltip {
+  top: 54px;
+}
+h3 {
+  margin-top: 18px;
+  font-size: 14px;
+}
+.outages {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.outages li {
+  display: grid;
+  grid-template-columns: 108px minmax(0, 1fr) auto;
+  gap: 4px 12px;
+  padding: 9px 0;
+  border-top: 1px solid var(--line);
+  color: var(--sub);
+  font-size: 13px;
+}
+.outages li:first-child {
+  border-top: 0;
+}
+.outages b {
+  color: var(--text);
+  font: 500 13px var(--mono);
+}
+.outages .open {
+  color: #ff9c96;
+}
+.none-seen {
+  margin-top: 14px;
+  font-size: 13px;
+}
+@media (max-width: 760px) {
+  .day-strip {
+    gap: 1px;
+  }
+  .outages li {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .outages span {
+    grid-area: 2 / 1 / 3 / 3;
+  }
+}

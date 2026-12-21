@@ -1,0 +1,41 @@
+<div class="panel-heading">
+  <div>
+    <h2>What it runs on</h2>
+    <p>Memory against its limit, and the processor in the last quarter of an hour.</p>
+  </div>
+</div>
+<ul>
+  @for (box of rows(); track box.name) {
+    <li>
+      <div class="name">
+        <strong>{{ box.name }}</strong>
+        <small [class.stopped]="box.stopped">{{ box.life }}</small>
+      </div>
+      <div class="memory">
+        @if (box.memory; as memory) {
+          @if (memory.percent !== null) {
+            <span class="meter" [class.full]="memory.percent > 90" aria-hidden="true"
+              ><span [style.width.%]="memory.percent"></span
+            ></span>
+          }
+          <small>{{ memory.text }}</small>
+        }
+      </div>
+      <div class="processor">
+        @if (box.line.length > 1) {
+          <app-spark-line [points]="box.line" [fromZero]="true" />
+        }
+      </div>
+      @if (box.cpu; as cpu) {
+        <b>{{ cpu }}<small> of a core</small></b>
+      }
+      @if (box.version; as version) {
+        <small class="version"
+          >version <code>{{ version }}</code></small
+        >
+      }
+    </li>
+  } @empty {
+    <li class="empty">No container readings yet.</li>
+  }
+</ul>

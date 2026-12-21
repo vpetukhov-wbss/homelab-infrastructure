@@ -1,0 +1,83 @@
+<div class="caption">
+  <div>
+    <h2 id="lanes-title">Right now</h2>
+    <p>The last five minutes. Each dot is one check, and a bigger dot took longer.</p>
+  </div>
+  <ul class="site-legend">
+    <li><span class="key" aria-hidden="true"></span>Answered</li>
+    <li>
+      <svg class="key-cross" viewBox="0 0 12 12" aria-hidden="true">
+        <path d="M2 2l8 8M10 2l-8 8" /></svg
+      >Failed
+    </li>
+  </ul>
+</div>
+<div class="lanes">
+  <ul>
+    @for (lane of lanes(); track lane.site.alias) {
+      <li class="lane">
+        <a [routerLink]="['/sites', lane.site.alias]"
+          ><app-site-glyph [name]="lane.site.icon" /><span>{{ lane.site.name }}</span></a
+        >
+        <span class="sr-only">{{ words(lane.dots) }}</span>
+        @if (lane.site.lastHour; as hour) {
+          @if (hour.checks) {
+            <b [class.missed]="hour.answered < hour.checks">
+              <span aria-hidden="true">{{ hour.answered }}/{{ hour.checks }}</span>
+              <span class="sr-only"
+                >{{ hour.answered }} of {{ hour.checks }} checks answered in the last hour</span
+              >
+            </b>
+          } @else {
+            <b><span aria-hidden="true">–</span><span class="sr-only">no checks this hour</span></b>
+          }
+        }
+      </li>
+    }
+  </ul>
+  <div
+    #plot
+    class="plot"
+    tabindex="0"
+    role="img"
+    aria-label="The checks of each site in the last five minutes. The arrow keys go from one to the next."
+    (pointerdown)="point($event)"
+    (pointermove)="point($event)"
+    (pointerleave)="leave($event)"
+    (pointercancel)="picked.set(null)"
+    (blur)="picked.set(null)"
+    (keydown)="step($event)"
+  >
+    <canvas #canvas></canvas>
+    @if (tip(); as at) {
+      <span class="ring" [style.left.%]="at.left" [style.top.px]="at.y"></span>
+      <div
+        class="chart-tooltip"
+        [class.flip]="at.left > 55"
+        [style.--at]="at.left + '%'"
+        [style.top.px]="at.y + 16"
+      >
+        <strong>{{ at.name }}</strong>
+        <ul>
+          <li>
+            {{ at.answer === null ? 'Failed' : 'Answered in' }}
+            @if (at.answer !== null) {
+              <b>{{ ms(at.answer) }}</b>
+            }
+          </li>
+          <li>
+            Checked at<b>{{ at.time | date: 'HH:mm:ss' }}</b>
+          </li>
+        </ul>
+      </div>
+    }
+  </div>
+</div>
+<p class="sr-only" role="status">{{ said() }}</p>
+<div class="scale" aria-hidden="true">
+  <div>
+    <span>5<i> min ago</i></span
+    ><span>4</span><span>3</span><span>2</span><span>1</span><span>now</span>
+  </div>
+  <span>last hour</span>
+</div>

@@ -1,6 +1,7 @@
 using System.Threading.Channels;
 using HomeLab.Pulse.Api.Dashboard.Overview;
 using HomeLab.Pulse.Api.Dashboard.Pipelines;
+using HomeLab.Pulse.Api.Dashboard.Sites;
 using Microsoft.AspNetCore.SignalR;
 
 namespace HomeLab.Pulse.Api.Dashboard.Realtime;
@@ -12,16 +13,23 @@ internal sealed partial class PulseBroadcastWorker(
     // never makes the receiver queue what it would be told again.
     private readonly Channel<OverviewSnapshot> _overviews = Newest<OverviewSnapshot>();
     private readonly Channel<PipelinesSnapshot> _pipelines = Newest<PipelinesSnapshot>();
+    private readonly Channel<PublishedSites> _sites = Newest<PublishedSites>();
 
     public void Publish(OverviewSnapshot snapshot) => _overviews.Writer.TryWrite(snapshot);
 
     public void Publish(PipelinesSnapshot snapshot) => _pipelines.Writer.TryWrite(snapshot);
 
+    public void Publish(PublishedSites sites) => _sites.Writer.TryWrite(sites);
+
     protected override Task ExecuteAsync(CancellationToken stoppingToken) => Task.WhenAll(
         RelayAsync(_overviews.Reader, (snapshot, token) => hub.Clients.All.TelemetryUpdated(snapshot, token),
             (snapshot, failure) => LogBroadcastFailure(logger, snapshot.Revision, failure), stoppingToken),
         RelayAsync(_pipelines.Reader, (snapshot, token) => hub.Clients.All.PipelinesUpdated(snapshot, token),
-            (_, failure) => LogPipelinesBroadcastFailure(logger, failure), stoppingToken));
+            (_, failure) => LogPipelinesBroadcastFailure(logger, failure), stoppingToken),
+        RelayAsync(_sites.Reader, (sites, token) => Task.WhenAll(
+                hub.Clients.Group(PulseHub.OwnerGroup).SitesUpdated(sites.Full, token),
+                hub.Clients.Group(PulseHub.PublicGroup).SitesUpdated(sites.Public, token)),
+            (_, failure) => LogSitesBroadcastFailure(logger, failure), stoppingToken));
 
     private static Channel<T> Newest<T>() => Channel.CreateBounded<T>(new BoundedChannelOptions(1)
     {
@@ -51,4 +59,7 @@ internal sealed partial class PulseBroadcastWorker(
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Pipelines broadcast failed ({FailureType}).")]
     private static partial void LogPipelinesBroadcastFailure(ILogger logger, string failureType);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Sites broadcast failed ({FailureType}).")]
+    private static partial void LogSitesBroadcastFailure(ILogger logger, string failureType);
 }

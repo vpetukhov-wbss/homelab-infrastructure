@@ -6,6 +6,7 @@ using HomeLab.Pulse.Api.Dashboard.Pipelines;
 using HomeLab.Pulse.Api.Dashboard.Realtime;
 using HomeLab.Pulse.Api.Dashboard.Services;
 using HomeLab.Pulse.Api.Dashboard.Signals;
+using HomeLab.Pulse.Api.Dashboard.Sites;
 using HomeLab.Pulse.Api.Hosting;
 using HomeLab.Pulse.Api.Telemetry.Ingest;
 using HomeLab.Pulse.Api.Telemetry.Persistence;
@@ -79,6 +80,7 @@ builder.Services.AddHostedService<PipelinesWorker>();
 builder.Services.AddSingleton<HistoryPublication>();
 builder.Services.AddScoped<HistoryProjection>();
 builder.Services.AddHostedService<HistoryWorker>();
+builder.Services.AddSites();
 builder.Services.AddVisitors(builder.Configuration);
 builder.Services.AddHealthChecks().AddCheck<TelemetryReadiness>("telemetry-storage", tags: ["ready"]);
 
@@ -89,6 +91,7 @@ _ = app.Services.GetRequiredService<TelemetryValidator>();
 _ = app.Services.GetRequiredService<MachineCatalog>();
 _ = app.Services.GetRequiredService<ServiceCatalog>();
 _ = app.Services.GetRequiredService<PipelineCatalog>();
+_ = app.Services.GetRequiredService<SiteAudience>();
 await TelemetryDatabase.InitializeAsync(app.Services, app.Lifetime.ApplicationStopping);
 
 app.UseExceptionHandler();
@@ -108,6 +111,7 @@ app.MapDashboardMachine();
 app.MapDashboardServices();
 app.MapDashboardPipelines();
 app.MapDashboardHistory();
+app.MapDashboardSites();
 app.MapVisitors();
 app.MapHub<PulseHub>("/hubs/pulse").AllowAnonymous();
 

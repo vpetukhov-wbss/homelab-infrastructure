@@ -1,0 +1,61 @@
+<div class="panel-heading">
+  <div>
+    <h2>The path of one check</h2>
+    <p>
+      It goes through the same edge as every visitor, but it starts inside the home and does not
+      cross the Internet.
+    </p>
+  </div>
+</div>
+<div class="path">
+  <ol>
+    @for (stop of stops(); track stop.key) {
+      <li class="stop" [class.broken]="stop.broken" [class.beyond]="stop.beyond">
+        <span #square class="square">
+          <app-site-glyph [name]="stop.icon" />
+          @if (stop.broken) {
+            <svg class="cross" viewBox="0 0 12 12" aria-hidden="true">
+              <path d="M3.5 3.5l5 5M8.5 3.5l-5 5" />
+            </svg>
+          }
+        </span>
+        <strong>{{ stop.title }}</strong>
+        <small>{{ stop.broken ? 'it stops here' : stop.note }}</small>
+      </li>
+    }
+  </ol>
+  <span #bead class="bead" aria-hidden="true"></span>
+</div>
+@if (split().length) {
+  <div class="split" aria-hidden="true">
+    @for (part of split(); track part.key) {
+      <span
+        [class]="part.key"
+        [class.largest]="part.largest"
+        [style.flex-grow]="part.milliseconds"
+        >{{ part.largest ? part.name : '' }}</span
+      >
+    }
+  </div>
+  <ul class="site-legend">
+    @for (part of split(); track part.key) {
+      <li>
+        <span
+          class="key"
+          [class]="part.key"
+          [class.largest]="part.largest"
+          aria-hidden="true"
+        ></span
+        >{{ part.name }}<b>{{ ms(part.milliseconds) }}</b>
+      </li>
+    }
+    @if (site().lastCheck?.parts?.lookup; as lookup) {
+      <li class="uncounted">
+        Finding the address<b>{{ ms(lookup) }}</b
+        >not counted, a browser remembers it
+      </li>
+    }
+  </ul>
+} @else {
+  <p class="outcome" [class.failed]="site().state === 'down'">{{ outcome() }}</p>
+}

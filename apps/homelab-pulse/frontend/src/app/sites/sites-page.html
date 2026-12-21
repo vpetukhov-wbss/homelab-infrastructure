@@ -1,0 +1,48 @@
+@if (store.snapshot(); as snapshot) {
+  <header class="site-head">
+    <div>
+      <h1>Sites</h1>
+      <p>
+        {{
+          snapshot.owner
+            ? 'Every site and portal the lab hosts.'
+            : 'The sites the lab opens to everyone.'
+        }}
+        Each one is checked every {{ snapshot.everySeconds }} seconds.
+      </p>
+    </div>
+    <div class="site-chips">
+      @if (checked(); as ago) {
+        <span class="checked">Last check {{ ago }}</span>
+      }
+      @if (chip(); as at) {
+        <span class="chip" [class]="at.tone" role="status">{{ at.text }}</span>
+      }
+    </div>
+  </header>
+  @if (edge(); as outage) {
+    <p class="edge-down" role="status">
+      <strong>The edge server does not answer,</strong> so {{ outage.sites }} sites cannot be
+      opened.
+      @if (outage.answering) {
+        {{ outage.answering === 1 ? 'One app' : outage.answering + ' apps' }} behind it still
+        {{ outage.answering === 1 ? 'answers' : 'answer' }} when asked directly.
+      }
+    </p>
+  }
+  @if (store.sites().length) {
+    <app-lanes-panel [sites]="store.sites()" />
+  } @else {
+    <p class="panel empty">No sites are published.</p>
+  }
+  @for (group of groups(); track group.title) {
+    <section class="site-group" [class.private]="group.icon === 'lock'">
+      <h2><app-site-glyph [name]="group.icon" />{{ group.title }}</h2>
+      <div class="site-cards">
+        @for (site of group.sites; track site.alias) {
+          <app-site-card [site]="site" />
+        }
+      </div>
+    </section>
+  }
+}

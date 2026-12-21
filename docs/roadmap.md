@@ -417,6 +417,13 @@ Each service goes through `/service-onboard`, which produces:
     at 22:43:22 UTC, was on the page as "running" at 22:43:54 (about 30 s, as designed) with
     its jobs counting 0, 2 and 4 of 5 done, and as a finished 52 s success at 22:44:42. Read
     from `/api/v1/pipelines.json` every 2 s through nginx on `10.44.0.4:8088`.
+  - [ ] A Sites page, **step 1** (built and rehearsed on 2026-12-21): all 11 portals and sites on one screen
+    and each on its own, checked every 15 s from node4: state, speed, outages and where they broke,
+    certificate, memory, processor, version. A stranger sees only the four public ones, and of the
+    company's two only whether they work and how fast; the owner sees everything over WireGuard
+    ([runbook](runbooks/pulse.md#sites)). Left: the rollout, and the look from outside.
+  - [ ] Sites page, **steps 2 and 3**: visits, the map and requests by result. They need an access log and
+    a restart of Caddy on node1. Not started; each waits for the owner's own decision.
   - [ ] Collectors for backup age, Vault's seal, quorum and replication lag, and a RabbitMQ
     probe (it needs a monitoring account).
   - [ ] A sender. Until then the `alerts` role covers these.

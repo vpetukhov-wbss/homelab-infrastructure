@@ -97,6 +97,8 @@
           "propertyNames": { "$ref": "#/$defs/alias" },
           "additionalProperties": { "$ref": "#/$defs/pipelineReading" }
         },
+        "sites": { "$ref": "#/$defs/sitesReading" },
+        "siteContainers": { "$ref": "#/$defs/siteContainersReading" },
         "tls": {
           "$ref": "#/$defs/tlsReading"
         },
@@ -293,6 +295,120 @@
       "maxItems": 4,
       "uniqueItems": true,
       "items": { "$ref": "#/$defs/alias" }
+    },
+    "milliseconds": { "type": "number", "minimum": 0, "maximum": 60000 },
+    "checkResult": { "enum": ["ok", "unreachable", "certificate", "timeout", "broken", "status"] },
+    "sitesReading": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status"],
+      "properties": {
+        "status": { "enum": ["available", "unavailable", "stale"] },
+        "observedAt": { "$ref": "#/$defs/utcTime" },
+        "sites": {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 16,
+          "propertyNames": { "$ref": "#/$defs/alias" },
+          "additionalProperties": { "$ref": "#/$defs/siteReading" }
+        }
+      },
+      "if": { "properties": { "status": { "const": "available" } } },
+      "then": { "required": ["observedAt", "sites"] },
+      "else": {
+        "propertyNames": { "enum": ["status", "observedAt"] },
+        "if": { "properties": { "status": { "const": "stale" } } },
+        "then": { "required": ["observedAt"] }
+      }
+    },
+    "siteReading": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["checks"],
+      "properties": {
+        "checks": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4,
+          "items": { "$ref": "#/$defs/siteCheck" }
+        },
+        "certificateExpiresAt": { "$ref": "#/$defs/utcTime" }
+      }
+    },
+    "siteCheck": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["at", "edge"],
+      "properties": {
+        "at": { "$ref": "#/$defs/utcTime" },
+        "edge": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["result"],
+          "properties": {
+            "result": { "$ref": "#/$defs/checkResult" },
+            "lookupMs": { "$ref": "#/$defs/milliseconds" },
+            "connectMs": { "$ref": "#/$defs/milliseconds" },
+            "tlsMs": { "$ref": "#/$defs/milliseconds" },
+            "waitMs": { "$ref": "#/$defs/milliseconds" },
+            "downloadMs": { "$ref": "#/$defs/milliseconds" }
+          },
+          "if": { "properties": { "result": { "const": "ok" } } },
+          "then": { "required": ["connectMs", "tlsMs", "waitMs", "downloadMs"] },
+          "else": { "propertyNames": { "enum": ["result", "lookupMs"] } }
+        },
+        "direct": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["result"],
+          "properties": {
+            "result": { "$ref": "#/$defs/checkResult" },
+            "totalMs": { "$ref": "#/$defs/milliseconds" }
+          },
+          "if": { "properties": { "result": { "const": "ok" } } },
+          "then": { "required": ["totalMs"] },
+          "else": { "maxProperties": 1 }
+        }
+      }
+    },
+    "siteContainersReading": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status"],
+      "properties": {
+        "status": { "enum": ["available", "unavailable", "stale"] },
+        "observedAt": { "$ref": "#/$defs/utcTime" },
+        "containers": {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 32,
+          "propertyNames": { "$ref": "#/$defs/alias" },
+          "additionalProperties": { "$ref": "#/$defs/siteContainer" }
+        }
+      },
+      "if": { "properties": { "status": { "const": "available" } } },
+      "then": { "required": ["observedAt", "containers"] },
+      "else": {
+        "propertyNames": { "enum": ["status", "observedAt"] },
+        "if": { "properties": { "status": { "const": "stale" } } },
+        "then": { "required": ["observedAt"] }
+      }
+    },
+    "siteContainer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["state", "restartCount"],
+      "properties": {
+        "state": { "enum": ["created", "running", "paused", "restarting", "removing", "exited", "dead"] },
+        "restartCount": { "type": "integer", "minimum": 0 },
+        "startedAt": { "$ref": "#/$defs/utcTime" },
+        "createdAt": { "$ref": "#/$defs/utcTime" },
+        "version": { "type": "string", "maxLength": 40, "pattern": "^([0-9a-f]{7}|[0-9]{1,8}([.][0-9]{1,8}){0,3})$" },
+        "memoryLimitBytes": { "type": "integer", "minimum": 1 },
+        "cpuLimitCores": { "type": "number", "exclusiveMinimum": 0 },
+        "memoryUsageBytes": { "$ref": "#/$defs/bytes" },
+        "cpuUsageCores": { "$ref": "#/$defs/nonnegative" }
+      }
     },
     "dockerVolumeReading": {
       "type": "object",

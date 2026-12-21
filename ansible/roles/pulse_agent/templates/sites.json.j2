@@ -1,0 +1,24 @@
+{
+  "sites": {
+{% for site in pulse_agent_sites %}
+    {{ site.alias | to_json }}: {
+      "host": {{ site.fqdn | to_json }},
+      "path": {{ site.path | to_json }},
+      "status": {{ site.status }},
+{% if site.direct is defined and (not site.direct.own_authority | default(false) or pulse_agent_sites_authority_known) %}
+      "direct": {
+        "address": {{ hostvars[site.node].wg_overlay_ip | to_json }},
+        "port": {{ site.direct.port }},
+        "tls": {{ site.direct.own_authority | default(false) | bool | to_json }},
+        "ownAuthority": {{ site.direct.own_authority | default(false) | bool | to_json }}
+      },
+{% endif %}
+      "edge": {
+        "address": {{ (pulse_agent_sites_public_edge if site.access == 'public' else pulse_agent_sites_private_edge) | to_json }},
+        "port": 443,
+        "tls": true
+      }
+    }{{ '' if loop.last else ',' }}
+{% endfor %}
+  }
+}

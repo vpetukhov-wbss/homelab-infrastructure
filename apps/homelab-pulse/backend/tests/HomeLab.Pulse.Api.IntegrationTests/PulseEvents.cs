@@ -12,13 +12,25 @@ internal sealed class PulseEvents : IAsyncDisposable
     private readonly IDisposable _handler;
     private readonly IDisposable _pipelinesHandler;
     private readonly Channel<JsonElement> _updates = Channel.CreateUnbounded<JsonElement>();
+    private readonly IDisposable _sitesHandler;
     private readonly Channel<JsonElement> _pipelines = Channel.CreateUnbounded<JsonElement>();
+    private readonly Channel<JsonElement> _sites = Channel.CreateUnbounded<JsonElement>();
 
-    public PulseEvents(Uri baseAddress)
+    public PulseEvents(Uri baseAddress, IReadOnlyDictionary<string, string>? headers = null)
     {
         _connection = new HubConnectionBuilder()
-            .WithUrl(new Uri(baseAddress, "/hubs/pulse"), HttpTransportType.WebSockets)
+            .WithUrl(new Uri(baseAddress, "/hubs/pulse"), HttpTransportType.WebSockets, options =>
+            {
+                foreach (var (name, value) in headers ?? new Dictionary<string, string>(StringComparer.Ordinal))
+                {
+                    options.Headers[name] = value;
+                }
+            })
             .Build();
+        _sitesHandler = _connection.On<JsonElement>(nameof(IPulseClient.SitesUpdated), snapshot =>
+        {
+            _sites.Writer.TryWrite(snapshot);
+        });
         _handler = _connection.On<JsonElement>(nameof(IPulseClient.TelemetryUpdated), snapshot =>
         {
             _updates.Writer.TryWrite(snapshot);
@@ -58,8 +70,22 @@ internal sealed class PulseEvents : IAsyncDisposable
         }
     }
 
+    // The first pushed list of sites that satisfies the condition.
+    public async Task<JsonElement> ReadSitesAsync(Func<JsonElement, bool> condition, CancellationToken cancellationToken)
+    {
+        while (true)
+        {
+            var snapshot = await _sites.Reader.ReadAsync(cancellationToken);
+            if (condition(snapshot))
+            {
+                return snapshot;
+            }
+        }
+    }
+
     public async ValueTask DisposeAsync()
     {
+        _sitesHandler.Dispose();
         _handler.Dispose();
         _pipelinesHandler.Dispose();
         await _connection.DisposeAsync();

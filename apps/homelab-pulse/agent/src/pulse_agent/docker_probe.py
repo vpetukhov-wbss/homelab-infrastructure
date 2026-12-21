@@ -9,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .collectors import docker
+from .collectors import docker, site_containers
 from .docker_stats import CONTAINER_ID, read_usage
 from .snapshots import write_snapshot
 
@@ -39,6 +39,16 @@ MEMBER_FORMAT = (
     '"health":{{if .State.Health}}{{json .State.Health.Status}}{{else}}null{{end}},'
     '"restartCount":{{json .RestartCount}},"restartPolicy":{{json .HostConfig.RestartPolicy.Name}}}'
 )
+# What the sites run in: only what the unprivileged agent needs to read the rest from the cgroups itself.
+SITE_FORMAT = (
+    '{"name":{{json .Name}},"id":{{json .ID}},"state":{{json .State.Status}},"startedAt":{{json .State.StartedAt}},'
+    '"createdAt":{{json .Created}},"restartCount":{{json .RestartCount}},"memoryLimitBytes":{{json .HostConfig.Memory}},'
+    '"nanoCpus":{{json .HostConfig.NanoCPUs}},"cpuQuota":{{json .HostConfig.CPUQuota}},"cpuPeriod":{{json .HostConfig.CPUPeriod}},'
+    '"image":{{json .Config.Image}},"revision":{{json (index .Config.Labels "org.opencontainers.image.revision")}}}'
+)
+DOCKER_TIME = re.compile(r"(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.\d+)?Z")
+COMMIT = re.compile(r"[0-9a-f]{12,40}")
+PROGRAM_VERSION = re.compile(r"v?(\d{1,8}(?:\.\d{1,8}){0,3})(?:[-_].*)?")
 STATS_WORKERS = 4
 # One stats reading takes about a second. The unit is stopped after 50 s, so readings still
 # missing by then are reported as unavailable rather than losing every snapshot.
@@ -56,6 +66,7 @@ def _valid_mapping(mapping: object, limit: int, value: re.Pattern = CONTAINER) -
 def refresh(
     containers: dict[str, str], output_dir: Path, *,
     volumes: dict[str, str] | None = None, applications: dict[str, str] | None = None,
+    sites: dict[str, str] | None = None,
 ) -> None:
     if not _valid_mapping(containers, MAX_CONTAINERS):
         raise ValueError("Invalid Docker container mapping")
@@ -65,6 +76,14 @@ def refresh(
     applications = {} if applications is None else applications
     if not _valid_mapping(applications, MAX_APPLICATIONS, PROJECT):
         raise ValueError("Invalid Docker application mapping")
+    if sites:
+        # First: the agent reads it every 15 seconds, and the readings below take a while.
+        if not _valid_mapping(sites, site_containers.MAX_CONTAINERS) or len(set(sites.values())) != len(sites):
+            raise ValueError("Invalid site container mapping")
+        found = _site_containers(sites)
+        write_snapshot(output_dir / site_containers.SNAPSHOT, {
+            "status": "available" if found else "unavailable", "observedAt": _now(), "containers": found,
+        })
     deadline = time.monotonic() + STATS_DEADLINE_SECONDS
     aliases = {name: alias for alias, name in volumes.items()}
     inspected = {alias: _inspect(name, aliases) for alias, name in containers.items()}
@@ -85,10 +104,60 @@ def refresh(
 
 
 def _write(output_dir: Path, alias: str, metrics: dict[str, object]) -> None:
-    observed_at = datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
     write_snapshot(output_dir / f"{alias}.json", {
-        "status": "available" if metrics else "unavailable", "observedAt": observed_at, **metrics,
+        "status": "available" if metrics else "unavailable", "observedAt": _now(), **metrics,
     })
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+def _site_containers(sites: dict[str, str]) -> dict[str, dict[str, object]]:
+    """Each approved container that exists; docker exits 1 after printing them when one does not."""
+    result = _docker("container", "inspect", "--format", SITE_FORMAT, "--", *sites.values())
+    if result is None or len(result.stdout) > MAX_INSPECT_BYTES:
+        return {}
+    aliases = {f"/{name}": alias for alias, name in sites.items()}
+    found = {}
+    for line in result.stdout.splitlines():
+        try:
+            data = json.loads(line)
+        except (ValueError, RecursionError):
+            continue
+        alias = aliases.get(data.get("name")) if isinstance(data, dict) and isinstance(data.get("name"), str) else None
+        if alias is None:
+            continue
+        reading = {
+            "id": data.get("id"), "state": data.get("state"), "restartCount": data.get("restartCount"),
+            "startedAt": _docker_time(data.get("startedAt")), "createdAt": _docker_time(data.get("createdAt")),
+            "version": _version(data.get("image"), data.get("revision")),
+            "memoryLimitBytes": data.get("memoryLimitBytes") or None, "cpuLimitCores": _cpu_limit(data),
+        }
+        reading = {key: value for key, value in reading.items() if value is not None}
+        if site_containers.described(reading):
+            found[alias] = reading
+    return found
+
+
+def _docker_time(value: object) -> str | None:
+    match = DOCKER_TIME.fullmatch(value) if isinstance(value, str) else None
+    # Docker's zero time, year 1: never started.
+    return f"{match[1]}Z" if match and not value.startswith("0001-") else None
+
+
+def _version(image: object, revision: object) -> str | None:
+    """What runs: the commit an image of our own was built from, or the version in someone else's tag."""
+    if not isinstance(image, str):
+        return None
+    name, _, tag = image.partition("@")[0].rpartition(":")
+    if not name or "/" in tag:
+        return None
+    if COMMIT.fullmatch(tag):
+        built = revision if isinstance(revision, str) and COMMIT.fullmatch(revision) else tag
+        return built[:7]
+    match = PROGRAM_VERSION.fullmatch(tag)
+    return match[1] if match else None
 
 
 def _docker(*args: str) -> subprocess.CompletedProcess | None:
@@ -231,7 +300,7 @@ def main() -> int:
         if isinstance(settings, dict) and isinstance(settings.get("containers"), dict):
             if not isinstance(settings.get("volumes"), dict):
                 raise ValueError("Invalid Docker volume mapping")
-            optional = {"applications": settings["applications"]} if "applications" in settings else {}
+            optional = {key: settings[key] for key in ("applications", "sites") if key in settings}
             refresh(settings["containers"], args.output_dir, volumes=settings["volumes"], **optional)
         else:
             refresh(settings, args.output_dir)

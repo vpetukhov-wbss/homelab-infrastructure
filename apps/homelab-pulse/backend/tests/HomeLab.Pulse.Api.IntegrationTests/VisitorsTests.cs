@@ -2,10 +2,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using HomeLab.Pulse.Api.Visitors;
-using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -16,7 +13,6 @@ namespace HomeLab.Pulse.Api.IntegrationTests;
 
 public sealed class VisitorsTests : IDisposable
 {
-    private const string PeerHeader = "X-Test-Peer";
     private const string Nginx = "172.18.0.5";
     private const string Chrome = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
     private const string Googlebot = "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)";
@@ -29,7 +25,7 @@ public sealed class VisitorsTests : IDisposable
     {
         var clock = new FakeTimeProvider(Now);
         await using var app = new PulseApiFactory(DatabasePath, clock: clock);
-        var peered = Peered(app);
+        var peered = TestPeer.In(app);
         using var client = peered.CreateClient();
 
         Assert.Equal(HttpStatusCode.NoContent, (await VisitAsync(client, "198.51.100.7")).StatusCode);
@@ -59,7 +55,7 @@ public sealed class VisitorsTests : IDisposable
     {
         var clock = new FakeTimeProvider(Now);
         await using var app = new PulseApiFactory(DatabasePath, clock: clock);
-        var peered = Peered(app);
+        var peered = TestPeer.In(app);
         using var client = peered.CreateClient();
         await VisitAsync(client, "198.51.100.7");
         clock.Advance(TimeSpan.FromMinutes(1));
@@ -79,7 +75,7 @@ public sealed class VisitorsTests : IDisposable
     public async Task TheOwnersNetworksAndTheHomeAreNeverRecorded()
     {
         await using var app = new PulseApiFactory(DatabasePath, clock: new FakeTimeProvider(Now));
-        var peered = Peered(app);
+        var peered = TestPeer.In(app);
         using var client = peered.CreateClient();
         peered.Services.GetRequiredService<HomeAddress>().Replace([IPAddress.Parse("203.0.113.50")]);
 
@@ -90,7 +86,7 @@ public sealed class VisitorsTests : IDisposable
 
         // Straight from the overlay, with nothing forwarded.
         using var direct = Visit(owner: false);
-        direct.Headers.Add(PeerHeader, "10.44.0.1");
+        direct.Headers.Add(TestPeer.Header, "10.44.0.1");
         Assert.Equal(HttpStatusCode.NoContent, (await client.SendAsync(direct)).StatusCode);
 
         var root = await ReadAsync(client, Get(forwardedFor: "10.44.1.5"));
@@ -103,16 +99,16 @@ public sealed class VisitorsTests : IDisposable
     public async Task AForwardedHeaderFromAPublicPeerIsIgnored()
     {
         await using var app = new PulseApiFactory(DatabasePath, clock: new FakeTimeProvider(Now));
-        var peered = Peered(app);
+        var peered = TestPeer.In(app);
         using var client = peered.CreateClient();
 
         // A visitor who reached the receiver directly cannot pass for the owner's network.
         using var visit = Visit(owner: false);
-        visit.Headers.Add(PeerHeader, "198.51.100.7");
+        visit.Headers.Add(TestPeer.Header, "198.51.100.7");
         visit.Headers.Add("X-Forwarded-For", "10.44.1.5");
         await client.SendAsync(visit);
         using var read = new HttpRequestMessage(HttpMethod.Get, VisitorsEndpoint.VisitorsPath);
-        read.Headers.Add(PeerHeader, "203.0.113.9");
+        read.Headers.Add(TestPeer.Header, "203.0.113.9");
         read.Headers.Add("X-Forwarded-For", "10.44.1.5");
         var root = await ReadAsync(client, read);
 
@@ -125,7 +121,7 @@ public sealed class VisitorsTests : IDisposable
     {
         var clock = new FakeTimeProvider(Now);
         await using var app = new PulseApiFactory(DatabasePath, clock: clock);
-        var peered = Peered(app);
+        var peered = TestPeer.In(app);
         using var client = peered.CreateClient();
         await VisitAsync(client, "198.51.100.7");
         await VisitAsync(client, "198.51.100.8");
@@ -152,7 +148,7 @@ public sealed class VisitorsTests : IDisposable
     {
         var clock = new FakeTimeProvider(Now);
         await using var app = new PulseApiFactory(DatabasePath, clock: clock);
-        var peered = Peered(app);
+        var peered = TestPeer.In(app);
         using var client = peered.CreateClient();
 
         await VisitAsync(client, "66.249.74.77", userAgent: Googlebot);
@@ -180,7 +176,7 @@ public sealed class VisitorsTests : IDisposable
     {
         var clock = new FakeTimeProvider(Now);
         await using var app = new PulseApiFactory(DatabasePath, clock: clock);
-        var peered = Peered(app);
+        var peered = TestPeer.In(app);
         using var client = peered.CreateClient();
         for (var host = 1; host <= 25; host++)
         {
@@ -200,7 +196,7 @@ public sealed class VisitorsTests : IDisposable
     {
         var clock = new FakeTimeProvider(Now);
         await using var app = new PulseApiFactory(DatabasePath, clock: clock);
-        var peered = Peered(app);
+        var peered = TestPeer.In(app);
         using var client = peered.CreateClient();
         await VisitAsync(client, "198.51.100.7");
         await VisitAsync(client, "198.51.100.8");
@@ -235,7 +231,7 @@ public sealed class VisitorsTests : IDisposable
     public async Task SimultaneousFirstVisitsFromOneAddressCountOnce()
     {
         await using var app = new PulseApiFactory(DatabasePath, clock: new FakeTimeProvider(Now));
-        var peered = Peered(app);
+        var peered = TestPeer.In(app);
         using var client = peered.CreateClient();
 
         await Task.WhenAll(Enumerable.Range(0, 10).Select(_ => VisitAsync(client, "198.51.100.7")));
@@ -249,7 +245,7 @@ public sealed class VisitorsTests : IDisposable
     public async Task ALockedDatabaseAnswers503AndTheNextVisitIsRecorded()
     {
         await using var app = new PulseApiFactory(DatabasePath, clock: new FakeTimeProvider(Now));
-        var peered = Peered(app);
+        var peered = TestPeer.In(app);
         using var client = peered.CreateClient();
         await VisitAsync(client, "198.51.100.8");
         await using var blocker = PulseApiFactory.Connect(DatabasePath);
@@ -258,7 +254,7 @@ public sealed class VisitorsTests : IDisposable
         using (var writeLock = blocker.BeginTransaction(deferred: false))
         {
             using var visit = Visit(owner: false);
-            visit.Headers.Add(PeerHeader, Nginx);
+            visit.Headers.Add(TestPeer.Header, Nginx);
             visit.Headers.Add("X-Forwarded-For", "198.51.100.7");
             using var refused = await client.SendAsync(visit);
             Assert.Equal(HttpStatusCode.ServiceUnavailable, refused.StatusCode);
@@ -273,7 +269,7 @@ public sealed class VisitorsTests : IDisposable
     public async Task AnAddressThatTurnsOutToBeTheHomeIsForgottenWithItsShareOfTheTotal()
     {
         await using var app = new PulseApiFactory(DatabasePath, clock: new FakeTimeProvider(Now));
-        var peered = Peered(app);
+        var peered = TestPeer.In(app);
         using var client = peered.CreateClient();
         await VisitAsync(client, "198.51.100.7");
         await VisitAsync(client, "198.51.100.8", userAgent: Googlebot);
@@ -297,14 +293,14 @@ public sealed class VisitorsTests : IDisposable
     public async Task OnlyAProxyOnTheRangesNginxTrustsIsBelieved()
     {
         await using var app = new PulseApiFactory(DatabasePath, clock: new FakeTimeProvider(Now));
-        var peered = Peered(app);
+        var peered = TestPeer.In(app);
         using var client = peered.CreateClient();
 
         // Carrier-grade NAT and link-local are the owner's (never recorded), but they forward for nobody.
         foreach (var peer in new[] { "100.64.0.1", "169.254.1.1" })
         {
             using var visit = Visit(owner: false);
-            visit.Headers.Add(PeerHeader, peer);
+            visit.Headers.Add(TestPeer.Header, peer);
             visit.Headers.Add("X-Forwarded-For", "198.51.100.7");
             Assert.Equal(HttpStatusCode.NoContent, (await client.SendAsync(visit)).StatusCode);
         }
@@ -316,7 +312,7 @@ public sealed class VisitorsTests : IDisposable
     public async Task AMalformedReportIsRejectedAndRecordsNothing()
     {
         await using var app = new PulseApiFactory(DatabasePath, clock: new FakeTimeProvider(Now));
-        var peered = Peered(app);
+        var peered = TestPeer.In(app);
         using var client = peered.CreateClient();
         foreach (var (body, type, expected) in new[]
         {
@@ -330,7 +326,7 @@ public sealed class VisitorsTests : IDisposable
             {
                 Content = new StringContent(body, Encoding.UTF8, type),
             };
-            request.Headers.Add(PeerHeader, Nginx);
+            request.Headers.Add(TestPeer.Header, Nginx);
             request.Headers.Add("X-Forwarded-For", "198.51.100.7");
             using var response = await client.SendAsync(request);
             Assert.Equal(expected, response.StatusCode);
@@ -405,10 +401,6 @@ public sealed class VisitorsTests : IDisposable
     public void Dispose() => _temporary.Delete(recursive: true);
 
     // The test server has no TCP peer; this stands in for the one Kestrel would see. The parent disposes it.
-    private static WebApplicationFactory<Program> Peered(PulseApiFactory app) =>
-        app.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
-            services.AddSingleton<IStartupFilter, TestPeer>()));
-
     private static HttpRequestMessage Visit(bool owner) => new(HttpMethod.Post, VisitorsEndpoint.VisitPath)
     {
         Content = new StringContent(owner ? "{\"owner\":true}" : "{\"owner\":false}", Encoding.UTF8, "application/json"),
@@ -418,7 +410,7 @@ public sealed class VisitorsTests : IDisposable
     private static async Task<HttpResponseMessage> VisitAsync(HttpClient client, string forwardedFor, bool owner = false, string userAgent = Chrome)
     {
         using var request = Visit(owner);
-        request.Headers.Add(PeerHeader, Nginx);
+        request.Headers.Add(TestPeer.Header, Nginx);
         request.Headers.Add("X-Forwarded-For", forwardedFor);
         request.Headers.TryAddWithoutValidation("User-Agent", userAgent);
         var response = await client.SendAsync(request);
@@ -429,7 +421,7 @@ public sealed class VisitorsTests : IDisposable
     private static HttpRequestMessage Get(string forwardedFor)
     {
         var request = new HttpRequestMessage(HttpMethod.Get, VisitorsEndpoint.VisitorsPath);
-        request.Headers.Add(PeerHeader, Nginx);
+        request.Headers.Add(TestPeer.Header, Nginx);
         request.Headers.Add("X-Forwarded-For", forwardedFor);
         return request;
     }
@@ -459,22 +451,5 @@ public sealed class VisitorsTests : IDisposable
         await using var command = connection.CreateCommand();
         command.CommandText = sql;
         return (long)(await command.ExecuteScalarAsync())!;
-    }
-
-    private sealed class TestPeer : IStartupFilter
-    {
-        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) => app =>
-        {
-            app.Use((context, following) =>
-            {
-                if (context.Request.Headers.TryGetValue(PeerHeader, out var peer))
-                {
-                    context.Connection.RemoteIpAddress = IPAddress.Parse(peer.ToString());
-                }
-
-                return following(context);
-            });
-            next(app);
-        };
     }
 }

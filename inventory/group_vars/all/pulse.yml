@@ -98,3 +98,184 @@ pulse_nodes:
       pulse: {app: pulse, detail: all, pipeline: true}
     sqlite:
       pulse-db: /opt/homelab/pulse/data/pulse.db
+
+# --- The Sites screens -----------------------------------------------------------------------
+# Every portal and site the lab hosts, in the order they are shown. pulse_server_host checks each
+# one every 15 seconds, twice: through the edge by its name, with full certificate verification,
+# and straight from the app. Its containers' memory and processor time come from its node's agent.
+#
+#   access      public   anyone can open it, and a stranger sees it on the dashboard
+#               private  only over WireGuard; to a stranger the Sites pages do not mention it. The
+#                        Services page is another matter: it shows everyone what `containers` lists
+#   detail      status   a stranger learns here whether it works and how fast, its uptime and its
+#                        certificate, and nothing else
+#               full     a stranger also sees what it runs on (but only our own version numbers)
+#   fqdn        the edge's name for it (role edge)
+#   path, status  a light page that writes nothing to the site's log, and what it answers when all is well
+#   node        where its containers run
+#   direct      the app's port on that node's overlay address, past the edge. With own_authority its
+#               certificate is checked against the root of pulse_sites_authority_container.
+#               Without `direct` a failure cannot be told between the edge and the app
+#   containers  as shown -> container name; the first is the site's own program, whose version and
+#               start are the site's
+pulse_sites_authority_container: wbss-production-proxy-1
+pulse_sites:
+  - alias: company-site
+    name: Company site
+    about: The public website
+    icon: globe
+    access: public
+    detail: status
+    fqdn: "{{ homelab_domain }}"
+    path: /
+    status: 200
+    node: node4-laptop
+    direct: {port: 443, own_authority: true}
+    containers:
+      - {name: Web, container: wbss-production-web-1}
+      - {name: Proxy, container: wbss-production-proxy-1}
+      - {name: Database, container: wbss-production-postgres-1}
+  - alias: recipients-portal
+    name: Recipients' portal
+    about: Documents for invited people
+    icon: inbox
+    access: public
+    detail: status
+    fqdn: "portal.{{ homelab_domain }}"
+    path: /
+    status: 404          # its own page for somebody without an invitation
+    node: node4-laptop
+    direct: {port: 443, own_authority: true}
+    containers:
+      - {name: Portal, container: wbss-production-portal-1}
+      - {name: Proxy, container: wbss-production-proxy-1}
+      - {name: Database, container: wbss-production-postgres-1}
+  - alias: pulse
+    name: Pulse
+    about: This dashboard
+    icon: pulse
+    access: public
+    detail: full
+    fqdn: "pulse.{{ homelab_names }}"
+    path: /api/v1/overview.json
+    status: 200
+    node: node4-laptop
+    direct: {port: "{{ pulse_web_port }}"}
+    containers:
+      - {name: Web, container: pulse-web}
+      - {name: Receiver, container: pulse-receiver}
+  - alias: cunning-bears
+    name: The Cunning Bears
+    about: Street-food shop, a test copy
+    icon: food
+    access: public
+    detail: full
+    fqdn: "cunningbears.{{ homelab_names }}"
+    path: /
+    status: 200
+    node: node4-laptop
+    direct: {port: 8096}
+    containers:
+      - {name: Web, container: thecunningbears-test-web-1}
+      - {name: API, container: thecunningbears-test-api-1}
+      - {name: Database, container: thecunningbears-test-postgres-1}
+      - {name: Proxy, container: thecunningbears-test-caddy-1}
+  - alias: company-admin
+    name: Company admin
+    about: Administration
+    icon: sliders
+    access: private
+    detail: full
+    fqdn: "admin.{{ homelab_names }}"
+    path: /
+    status: 302          # to its sign-in page
+    node: node4-laptop
+    direct: {port: 443, own_authority: true}
+    containers:
+      - {name: Admin, container: wbss-production-admin-1}
+      - {name: Proxy, container: wbss-production-proxy-1}
+      - {name: Database, container: wbss-production-postgres-1}
+  - alias: community-archive
+    name: TheBulgariaWeLost
+    about: The community archive
+    icon: archive
+    access: private
+    detail: full
+    fqdn: "bulgaria.{{ homelab_names }}"
+    path: /
+    status: 200
+    node: node4-laptop
+    direct: {port: 8095}
+    containers:
+      - {name: Web, container: the-bulgaria-we-lost-staging-web-1}
+      - {name: API, container: the-bulgaria-we-lost-staging-api-1}
+      - {name: Media, container: the-bulgaria-we-lost-staging-media-1}
+      - {name: Search, container: the-bulgaria-we-lost-staging-opensearch-1}
+      - {name: Database, container: the-bulgaria-we-lost-staging-mongo-1}
+      - {name: SFTP, container: the-bulgaria-we-lost-staging-sftp-1}
+      - {name: Proxy, container: the-bulgaria-we-lost-staging-edge-1}
+  - alias: gitea
+    name: Gitea
+    about: Code and builds
+    icon: code
+    access: private
+    detail: full
+    fqdn: "git.{{ homelab_names }}"
+    path: /api/healthz
+    status: 200
+    node: node3-data
+    direct: {port: 3000}
+    containers:
+      - {name: Gitea, container: gitea}
+      - {name: Runner, container: act_runner}
+  - alias: seq
+    name: Seq
+    about: Logs of the lab
+    icon: logs
+    access: private
+    detail: full
+    fqdn: "seq.{{ homelab_names }}"
+    path: /health
+    status: 200
+    node: node4-laptop
+    direct: {port: "{{ seq_ui_port }}"}
+    containers:
+      - {name: Seq, container: seq}
+  - alias: cunning-bears-seq
+    name: The Cunning Bears' Seq
+    about: Logs of the test shop
+    icon: logs
+    access: private
+    detail: full
+    fqdn: "cunningbears-seq.{{ homelab_names }}"
+    path: /health
+    status: 200
+    node: node4-laptop
+    direct: {port: 8096}
+    containers:
+      - {name: Seq, container: thecunningbears-test-seq-1}
+  - alias: vault
+    name: Vault
+    about: Passwords and keys
+    icon: key
+    access: private
+    detail: full
+    fqdn: "vault.{{ homelab_names }}"
+    path: /v1/sys/health
+    status: 200          # 503 while it is sealed: then nothing can be read from it, so it is down
+    node: node1-gateway
+    containers:
+      - {name: Vault, container: vault}
+  - alias: rabbitmq
+    name: RabbitMQ
+    about: Message queue
+    icon: queue
+    access: private
+    detail: full
+    fqdn: "rabbitmq.{{ homelab_names }}"
+    path: /
+    status: 200
+    node: node1-gateway
+    direct: {port: 15672}
+    containers:
+      - {name: RabbitMQ, container: rabbitmq}
