@@ -41,7 +41,20 @@ jobs:
           global-json-file: apps/homelab-pulse/backend/global.json
       - run: dotnet restore --locked-mode
       - run: dotnet build --configuration Release --no-restore
-      - run: dotnet test --configuration Release --no-build --no-restore
+      - run: dotnet test --configuration Release --no-build --no-restore --logger trx --results-directory "$RUNNER_TEMP/tests"
+      # GitHub shows a log only to those signed in, and node4 is not. An annotation is public.
+      - name: Name the tests that failed
+        if: failure()
+        run: |
+          python3 - "$RUNNER_TEMP/tests" <<'END'
+          import pathlib, sys, xml.etree.ElementTree as xml
+          trx = {"t": "http://microsoft.com/schemas/VisualStudio/TeamTest/2010"}
+          for file in pathlib.Path(sys.argv[1]).glob("**/*.trx"):
+              for test in xml.parse(file).iterfind(".//t:UnitTestResult[@outcome='Failed']", trx):
+                  said = "".join(test.findtext(f".//t:{part}", "", trx) + "\n" for part in ("Message", "StackTrace"))
+                  text = f"{test.get('testName')}\n{said.strip()[:1500]}"
+                  print("::error::" + text.replace("%", "%25").replace("\r", "").replace("\n", "%0A"))
+          END
 
   dashboard:
     runs-on: ubuntu-24.04

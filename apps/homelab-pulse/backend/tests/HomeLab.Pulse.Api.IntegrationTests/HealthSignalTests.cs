@@ -45,6 +45,8 @@ public sealed class HealthSignalTests : IDisposable
                 ObservedAt = at, User = 10 + (minute * 10), Idle = 10, AvailableBytes = 50, TemperatureCelsius = 90,
             }));
             clock.Advance(TimeSpan.FromSeconds(2));
+            // Each has to be seen: two minutes without one begin the five again.
+            await WaitAsync(client, node => node.GetProperty("observedAt").GetDateTimeOffset() == at);
         }
 
         var sustained = await WaitAsync(client, node => Keys(node).Contains("cpu.doing_overtime", StringComparer.Ordinal));

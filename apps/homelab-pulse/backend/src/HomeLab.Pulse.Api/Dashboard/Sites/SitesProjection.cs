@@ -67,7 +67,8 @@ internal sealed class SitesProjection(SiteCatalog catalog, SiteReadings readings
                 "down" => SiteTime.At(outage!.StartedAt),
                 _ => null,
             },
-            Cause = state == "down" ? CauseOf(outage!) : null,
+            // What stands in the way now. The list of outages says what broke first: the edge may be back, and the app not.
+            Cause = state == "down" ? CauseOf(last!.Failure) : null,
             LastCheck = last is null ? null : LastCheck(last, readings.Check(site.Alias)),
             Recent = Recent(hour),
             LastHour = new SiteHour(hour.Count, hour.Count(check => !check.Failed)),
@@ -82,7 +83,7 @@ internal sealed class SitesProjection(SiteCatalog catalog, SiteReadings readings
         };
     }
 
-    internal static string? CauseOf(SiteBreak item) => item.Cause switch
+    internal static string? CauseOf(SiteFailure failure) => failure switch
     {
         SiteFailure.Edge => "edge",
         SiteFailure.Path => "path",

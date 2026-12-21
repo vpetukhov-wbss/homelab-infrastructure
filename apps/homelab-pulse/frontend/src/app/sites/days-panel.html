@@ -52,6 +52,7 @@
 </div>
 @if (outages().length) {
   <h3>Outages</h3>
+  <p class="as-began">Each as it began, and how long it lasted.</p>
   <ul class="outages">
     @for (outage of outages(); track outage.startedAt) {
       <li>

@@ -395,6 +395,30 @@ public sealed class SitesTests : IDisposable
         Assert.Equal(cause, full.GetProperty("outages")[0].GetProperty("cause").GetString());
     }
 
+    [Fact]
+    public async Task AnOutageTellsWhatStandsInTheWayNowAndRemembersWhatBrokeFirst()
+    {
+        var clock = new FakeTimeProvider(Now);
+        await using var app = new PulseApiFactory(DatabasePath, clock: clock, dashboard: Catalog());
+        await using var peered = TestPeer.In(app);
+        using var client = peered.CreateClient();
+        await CheckAsync(client, clock, Failed(Now, "unreachable"));
+        await CheckAsync(client, clock, Failed(clock.GetUtcNow(), "unreachable"));
+        await WaitAsync(client, Owner, root => Cause(root) == "edge");
+
+        // The edge is back, and the app behind it is not: it is still the same outage.
+        await CheckAsync(client, clock, Failed(clock.GetUtcNow(), "status"));
+        var snapshot = await WaitAsync(client, Owner, root => Cause(root) == "app");
+        Assert.Equal("down", State(snapshot, "shop"));
+        Assert.Equal(Now, Site(snapshot, "shop").GetProperty("since").GetDateTimeOffset());
+        var (_, detail) = await GetAsync(client, "/api/v1/sites/shop.json", Owner);
+        var outage = Assert.Single(detail.GetProperty("outages").EnumerateArray());
+        Assert.Equal(Now, outage.GetProperty("startedAt").GetDateTimeOffset());
+        Assert.Equal("edge", outage.GetProperty("cause").GetString());
+
+        static string? Cause(JsonElement root) => Site(root, "shop").GetProperty("cause").GetString();
+    }
+
     // The agent keeps what it could not send, sends the newest first and the rest after it, and repeats each check.
     // However they come, the days and the breaks must be those of the same checks in order.
     [Theory]

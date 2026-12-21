@@ -211,22 +211,22 @@ deployer's.
 ## Sites
 
 **State:** live since 2026-12-21 (merged as `9bc562e`). node4 deployed the receiver and the dashboard by
-itself; the agents went to node2, node3 and node4 by hand. **node1 was off that day** (its last sample is
-from 07:45 UTC), so its agent is still the earlier one, and every site has read "down, edge" since the first
-check at 15:48 UTC. Checked live:
+itself; the agents were rolled out by hand, node1's at 16:27 UTC. node1 had been without its network since 07:45,
+so the first outage on the page is a real one: every site was "down, edge" from the first check at 15:48 UTC and
+up again at 16:05:15, 11 s after Caddy started. Vault stayed down: node1's restart had sealed it, and only the
+owner can unseal it. Checked live:
 - as a stranger, the list, the routes and the live connection give the four public sites and nothing
   that is the owner's; Vault and Gitea answer the same 404 as a name that does not exist;
+- the same through the public name, the router's port forward and node1's Caddy (asked from node4), also with a
+  forged `X-Forwarded-For` or `Origin`;
 - over WireGuard all 11 are there, asked from node2, from node3 and from an address of the owner's devices;
 - in a browser, as both, at 360, 720, 1000 and 1440 px: no error and nothing wider than the screen;
-- straight from the application, nine of the 11 answer. RabbitMQ is on node1, and Vault is not asked directly;
+- every site but Vault has its speed through the edge, all 11 their certificate, and ten answer straight from the
+  application (Vault is not asked directly); all 11 have their memory and version;
 - after a restart of the receiver the list is back in 3.2 s, with the checks, the days and the same outage;
 - from inside the producer's live unit, the Internet, the router, loopback and node2 give no answer; the agent's
   settings and state, the other producers' output, the Docker socket, `/srv`, `/opt/homelab` and the
   deployer's token are refused.
-
-**Left, once node1 is back:** its agent (`playbooks/pulse.yml`), the speed and the certificates through the edge,
-the size of Caddy's access log there, and a look from outside the home. An outage from start to end was seen in the
-rehearsal only: the same producer, against a page stopped on purpose.
 
 This is step 1 of the page: the checks and the containers. Visits, the map and the requests by result are
 not built, and the page does not mention them.
@@ -269,27 +269,31 @@ from the application. The first gives the state and the speed. The second says w
 | path | the application answers when asked directly, and not through Caddy |
 | app | the application does not answer either way (Vault has no direct question: its failure behind Caddy reads "app") |
 
-Two failed checks in a row are an outage, so one appears on the page within about 45 s (measured: 37 and 40 s)
-and its end within about 30 s (21 and 24 s). Only the first check of all, or the first after a silence, shows a site as
+The state says what the last check found, and the list of outages what broke first. The two can differ: Vault's
+outage began at the edge and went on because Vault was sealed.
+
+Two failed checks in a row are an outage, so one appears on the page within about 45 s (measured in the rehearsal,
+with a page stopped on purpose: 37 and 40 s) and its end within about 30 s (21 and 24 s). Only the first check of all, or the first after a silence, shows a site as
 down at once when it fails: there is no good one before it. A silence of more than two minutes, when node4 or the producer is
 off, is "no data": not an outage, and not working time. Uptime counts from the first check.
 **The checks start inside the home.** They pass through Caddy but not through the Internet and the
 router's port forward, so an outage of the home's line does not show here.
 
-**Cost** (2026-12-21; the producer and the receiver measured live, while the edge did not answer; the disk and the
-answers in the rehearsal, with 35 days of made-up checks in a throwaway database):
+**Cost** (2026-12-21, measured live with every site answering but Vault; the disk and the answers in the rehearsal,
+with 35 days of made-up checks in a throwaway database):
 
 | | |
 |---|---|
 | requests | 11 sites × 5,760 checks a day through the edge, and 10 × 5,760 straight to the apps |
-| producer | 0.4 s of CPU and 16 MB at the peak, every 15 s |
-| receiver | 3.0% of one core (before: 1.8 to 2.6%) and 63 MB of memory of its own (before: 37 MB) |
+| producer | 1.7 s long, 0.4 to 0.6 s of CPU and 16 MB at the peak, every 15 s |
+| receiver | 2.6 to 3.2% of one core (before: 1.8 to 2.6%) and 71 MB of memory of its own (before: 37 MB). One minute in five takes 23%: that is the history of the other screens, which was there before |
+| Caddy on node1 | 0.3% of one core in all |
 | disk | about 70 MB once 35 days of checks are kept, then steady. The checks do not go into the raw samples |
 | answers | the list 25 ms; the 30-day history 0.4 s, made at most once in 15 minutes for each site |
 
-Caddy on node1 logs each request for Pulse and The Cunning Bears, the checks included, by estimate about
-16 MB a day against its limit of 30 MB. That leaves about two days of access log there. To be measured on node1, and to be
-changed with the restart of Caddy that step 2 needs.
+Caddy on node1 logs each request for Pulse and The Cunning Bears, the checks included: 8 lines and 13 kB a
+minute, so 18 MB a day (measured) against its limit of 30 MB. Its access log now reaches back about a day and a
+half. To be changed with the restart of Caddy that step 2 needs.
 
 **The producer** (`pulse-sites.service`) holds no secret. It runs as an account of its own, with no
 capabilities, a read-only system and an IP filter that lets out only the resolver, the edge's two
@@ -574,7 +578,8 @@ every 15 s that covers about two hours. They deliver the backlog when it returns
 | A pipeline reads "unavailable" or "no reading" | `journalctl -u pulse-pipelines -n 20` on node4: one line per failed look, such as `p-pulse: ValueError: GitHub answered 401` (the token expired or was revoked: `scripts/set-github-token.sh`, as for the deployer; 403 is a permission or the rate limit) or a timeout (the network). "No reading" means no agent has reported it yet: the rollout above, in order |
 | A pipeline shows no deploys or deploy times | the deployer on node4 is older than the Pipelines screen: `playbooks/deploy-after-merge.yml` |
 | Every site reads "No data" | `systemctl status pulse-sites.timer` and `journalctl -u pulse-sites -n 20` on node4 |
-| Every site is down with the cause "edge" | node1 or its Caddy is off. The applications may be fine: the outage's cause is read from the direct question |
+| Every site is down with the cause "edge" | node1 or its Caddy is off. The applications may be fine: the direct question tells. After a boot of node1 without a link Caddy does not come back by itself ([what works](../PROJECT-CONTEXT.md#2026-12-21-node1-without-its-network-for-eight-hours)) |
+| Only Vault is down, with the cause "app" | it is sealed, as after every restart of node1. The owner unseals it: [`vault-init.md`](vault-init.md#unseal) |
 | A site is down, and opens in a browser | the check expects one exact status on one path (`path`, `status` in `pulse_sites`): did the site change its first page? |
 | A site has no memory or version | its container was renamed: `containers` in `pulse_sites` against `docker ps` on that node |
 | Over WireGuard only the public sites show | the dashboard was opened by its public name: open `http://10.44.0.4:8088/sites` |

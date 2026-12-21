@@ -2,7 +2,9 @@ using System.Text.Json;
 using System.Threading.Channels;
 using HomeLab.Pulse.Api.Dashboard.Realtime;
 using Microsoft.AspNetCore.Http.Connections;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.AspNetCore.SignalR.Client;
+using Xunit;
 
 namespace HomeLab.Pulse.Api.IntegrationTests;
 
@@ -41,7 +43,13 @@ internal sealed class PulseEvents : IAsyncDisposable
         });
     }
 
-    public Task ConnectAsync(CancellationToken cancellationToken) => _connection.StartAsync(cancellationToken);
+    // A client counts itself connected before the server has put it among those it sends to, and what is sent in
+    // between never reaches it. The server answers a call only after that, even a call that it does not know.
+    public async Task ConnectAsync(CancellationToken cancellationToken)
+    {
+        await _connection.StartAsync(cancellationToken);
+        await Assert.ThrowsAsync<HubException>(() => _connection.InvokeAsync("AreYouReady", cancellationToken));
+    }
 
     public Task DisconnectAsync(CancellationToken cancellationToken) => _connection.StopAsync(cancellationToken);
 

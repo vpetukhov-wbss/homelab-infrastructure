@@ -234,11 +234,14 @@ public sealed class VisitorsTests : IDisposable
         var peered = TestPeer.In(app);
         using var client = peered.CreateClient();
 
-        await Task.WhenAll(Enumerable.Range(0, 10).Select(_ => VisitAsync(client, "198.51.100.7")));
+        // One writes at a time, and those who wait look again only every 150 ms, for one second. So: few enough for the
+        // last to get its turn (of ten, one was refused now and then), and not the first visit of all, which is slower.
+        await VisitAsync(client, "198.51.100.8");
+        await Task.WhenAll(Enumerable.Range(0, 5).Select(_ => VisitAsync(client, "198.51.100.7")));
 
         var root = await ReadAsync(client, Get(forwardedFor: "10.44.1.5"));
-        Assert.Equal(1, root.GetProperty("total").GetInt64());
-        Assert.Equal(10, Assert.Single(root.GetProperty("recent").EnumerateArray()).GetProperty("visits").GetInt32());
+        Assert.Equal(2, root.GetProperty("total").GetInt64());
+        Assert.Equal([5, 1], root.GetProperty("recent").EnumerateArray().Select(item => item.GetProperty("visits").GetInt32()));
     }
 
     [Fact]

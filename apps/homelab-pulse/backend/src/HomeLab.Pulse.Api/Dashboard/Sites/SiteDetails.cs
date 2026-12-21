@@ -35,7 +35,7 @@ internal sealed class SiteDetails(SiteReadings readings, TelemetryDbContext data
                 byDay.GetValueOrDefault(day)?.Checks ?? 0, byDay.GetValueOrDefault(day)?.Answered ?? 0)).ToArray(),
             Outages = breaks.Where(item => item.IsOutage).Reverse().Take(ListedOutages).Select(item => new SiteOutage(
                 SiteTime.At(item.StartedAt), item.EndAsOf(now.ToUnixTimeSeconds()) is { } end ? SiteTime.At(end) : null,
-                SitesProjection.CauseOf(item))).ToArray(),
+                SitesProjection.CauseOf(item.Cause))).ToArray(),
             Records = new SiteRecords(
                 days.Count > 0 ? SiteTime.At(days[0].FirstAt) : null,
                 Record(days.Where(day => day.FastestAt is not null).MinBy(day => day.FastestMicroseconds), day => (day.FastestMicroseconds, day.FastestAt)),
