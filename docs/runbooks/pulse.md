@@ -210,8 +210,25 @@ deployer's.
 
 ## Sites
 
-**State:** built and rehearsed on 2026-12-21; the rollout is in the [roadmap](../roadmap.md). This is
-step 1 of the page: the checks and the containers. Visits, the map and the requests by result are
+**State:** live since 2026-12-21 (merged as `9bc562e`). node4 deployed the receiver and the dashboard by
+itself; the agents went to node2, node3 and node4 by hand. **node1 was off that day** (its last sample is
+from 07:45 UTC), so its agent is still the earlier one, and every site has read "down, edge" since the first
+check at 15:48 UTC. Checked live:
+- as a stranger, the list, the routes and the live connection give the four public sites and nothing
+  that is the owner's; Vault and Gitea answer the same 404 as a name that does not exist;
+- over WireGuard all 11 are there, asked from node2, from node3 and from an address of the owner's devices;
+- in a browser, as both, at 360, 720, 1000 and 1440 px: no error and nothing wider than the screen;
+- straight from the application, nine of the 11 answer. RabbitMQ is on node1, and Vault is not asked directly;
+- after a restart of the receiver the list is back in 3.2 s, with the checks, the days and the same outage;
+- from inside the producer's live unit, the Internet, the router, loopback and node2 give no answer; the agent's
+  settings and state, the other producers' output, the Docker socket, `/srv`, `/opt/homelab` and the
+  deployer's token are refused.
+
+**Left, once node1 is back:** its agent (`playbooks/pulse.yml`), the speed and the certificates through the edge,
+the size of Caddy's access log there, and a look from outside the home. An outage from start to end was seen in the
+rehearsal only: the same producer, against a page stopped on purpose.
+
+This is step 1 of the page: the checks and the containers. Visits, the map and the requests by result are
 not built, and the page does not mention them.
 
 The Sites screen (`/sites`) has a section for every portal and site, and `/sites/<alias>` a screen
@@ -252,20 +269,21 @@ from the application. The first gives the state and the speed. The second says w
 | path | the application answers when asked directly, and not through Caddy |
 | app | the application does not answer either way (Vault has no direct question: its failure behind Caddy reads "app") |
 
-Two failed checks in a row are an outage, so one appears on the page within about 45 s (measured: 40 s)
-and its end within about 30 s (24 s). Only the first check of all, or the first after a silence, shows a site as
+Two failed checks in a row are an outage, so one appears on the page within about 45 s (measured: 37 and 40 s)
+and its end within about 30 s (21 and 24 s). Only the first check of all, or the first after a silence, shows a site as
 down at once when it fails: there is no good one before it. A silence of more than two minutes, when node4 or the producer is
 off, is "no data": not an outage, and not working time. Uptime counts from the first check.
 **The checks start inside the home.** They pass through Caddy but not through the Internet and the
 router's port forward, so an outage of the home's line does not show here.
 
-**Cost** (measured in the rehearsal on node4, 2026-12-21, with 35 days of made-up checks in a throwaway database):
+**Cost** (2026-12-21; the producer and the receiver measured live, while the edge did not answer; the disk and the
+answers in the rehearsal, with 35 days of made-up checks in a throwaway database):
 
 | | |
 |---|---|
 | requests | 11 sites × 5,760 checks a day through the edge, and 10 × 5,760 straight to the apps |
-| producer | 0.2 s of CPU and 28 MB at the peak, every 15 s |
-| receiver | about 3% of one core more |
+| producer | 0.4 s of CPU and 16 MB at the peak, every 15 s |
+| receiver | 3.0% of one core (before: 1.8 to 2.6%) and 63 MB of memory of its own (before: 37 MB) |
 | disk | about 70 MB once 35 days of checks are kept, then steady. The checks do not go into the raw samples |
 | answers | the list 25 ms; the 30-day history 0.4 s, made at most once in 15 minutes for each site |
 
@@ -352,6 +370,15 @@ curl -s http://10.44.0.4:8088/api/v1/visitors.json | jq '.total, .masked, .recen
 # Expect: masked false (you are on the overlay) and full addresses
 curl -s -H 'X-Forwarded-For: 192.0.2.1' http://10.44.0.4:8088/api/v1/visitors.json | jq '.masked, [.recent[].address]'
 # Expect: masked true, only a.b.x.x (as a visitor through the edge sees it)
+~~~
+
+**A test browser is a visitor too.** The dashboard's service worker sends the requests itself, so blocking the
+report in the page is not enough: start the browser with service workers blocked (Playwright:
+`serviceWorkers: 'block'`) and then block `POST /api/v1/visits`. An address that got into the list anyway
+is taken out by a visit marked as the owner's, which also ignores it for 7 days (done for four test addresses on 2026-12-21):
+~~~bash
+curl -X POST -H 'X-Forwarded-For: <address>' -H 'Content-Type: application/json' -d '{"owner":true}' \
+  http://10.44.0.4:8088/api/v1/visits
 ~~~
 
 ## Deploy
