@@ -917,6 +917,32 @@ sealed as after every restart. It holds no secrets, and its "sealed" alert is ex
   every public name, not a blip. Whether the edge should stay on this machine is open
   ([roadmap, decisions](roadmap.md#decisions-pending-owner)).
 
+### 2026-12-21: node1 without its network for eight hours
+
+node1's NIC lost its link at 07:45:58 UTC and got it back at 16:01:50, after the
+owner was asked to look at the machine. From outside it looked like the stops above (no ARP answer, no handshake),
+but it was running: its journal goes on, and it also restarted at 11:19, still without a
+link.
+
+**Cost.** Every public and private name was down from 07:45, and stayed down after the
+network was back, until 16:05: Caddy did not return by itself.
+
+**The trap.** Caddy publishes its public ports on `192.168.0.101`. At the 11:19 boot the NIC
+had no link, so the address did not exist, Docker could not bind it (`cannot assign requested
+address`) and gave up. `unless-stopped` does not retry a container that failed to start. A
+plain `docker start caddy` then made it worse to read: the container ran, `docker ps` said
+`Up`, and it had no network and no published port (`docker inspect`: `nets={}`). What works is
+to recreate it alone; the certificates are in the `edge_caddy_data` volume:
+
+```sh
+cd ~/stacks/edge && docker compose up -d --no-deps --no-build --pull never --force-recreate caddy
+ss -ltn | grep -E ':(443|80) '          # four listeners: the LAN and the overlay address
+```
+
+Not fixed: the next boot without a link ends the same way. Vault, SFTP, RabbitMQ and the
+Sentinel came back, because they publish on the overlay address, which `wg1` creates without
+a link.
+
 ---
 
 ## 9. Current state

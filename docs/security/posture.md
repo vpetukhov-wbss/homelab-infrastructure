@@ -335,12 +335,13 @@ raw priority, ahead of conntrack, ufw and Docker's DNAT (so it also covers the p
 Docker publishes, which ufw does not decide). Role `geoblock`, unit `homelab-geoblock`,
 lists in `ansible/roles/geoblock/files/`, runbook [`geoblock.md`](../runbooks/geoblock.md).
 
-- **Deployed:** node2, node3, node4. **Not yet on node1**, the one machine facing the
-  Internet: it was down (no answer on the LAN or the overlay) when this was applied, and
-  the role runs there with `security.yml` or `geoblock.yml` once it is back.
+- **Deployed:** all four nodes. node1, the one machine facing the Internet, got it on
+  2026-12-21 at 16:03 UTC, hours after the others: its network cable was out
+  ([what happened](../PROJECT-CONTEXT.md#2026-12-21-node1-without-its-network-for-eight-hours)).
 - **Verified:** the table and its hook are read back from the kernel; on node4 a packet
   with an Israeli source and one with a Cato source, sent from a network namespace, were
-  dropped (the counters rose by 3 and 3) and a neutral source got its replies. The role
+  dropped (the counters rose by 3 and 3) and a neutral source got its replies; on node1
+  the same two sources were dropped the same way (3 and 3). The role
   refuses to load while a WireGuard peer's public address is on a list.
 - **Not verified:** that it survives a reboot (the unit is enabled and ordered before
   Docker; a reboot needs the owner's go-ahead).
