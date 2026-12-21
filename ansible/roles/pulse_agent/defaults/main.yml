@@ -14,6 +14,14 @@ pulse_agent_docker_applications: {}
 pulse_agent_releases: {}
 # snapshot alias (p-<public alias>) -> the deployer app whose GitHub Actions runs are read
 pulse_agent_pipelines: {}
+# The Sites screens (inventory/group_vars/all/pulse.yml, pulse_sites).
+# snapshot alias (k<12 hex>) -> container: whose memory and processor time this node reports
+pulse_agent_site_containers: {}
+# The sites this node checks every 15 seconds; empty on every node but one.
+pulse_agent_sites: []
+pulse_agent_sites_public_edge: ""        # where the edge answers the public names
+pulse_agent_sites_private_edge: ""       # and the private ones
+pulse_agent_sites_authority_container: ""
 pulse_agent_docker_volumes: {}
 pulse_agent_docker_volume_paths: {}
 pulse_agent_nginx_status_url: ""

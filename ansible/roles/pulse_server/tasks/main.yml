@@ -224,6 +224,37 @@
         | reject('match', '^([0-9]+[.][0-9]+[.]x[.]x|[0-9a-f]+:[0-9a-f]+:x:x::)$') | list | length) > 0
   when: not ansible_check_mode
 
+# The same for the sites: what a stranger is told is asked for as a stranger, and looked through
+# for the names of the private ones and for what is only the owner's of the others.
+- name: Check that a stranger sees only the public sites, and no more of them than agreed
+  ansible.builtin.uri:
+    url: "http://{{ wg_overlay_ip }}:{{ pulse_web_port }}/api/v1/sites.json"
+    headers:
+      X-Forwarded-For: 192.0.2.1
+    return_content: true
+    status_code: [200, 503]
+  register: pulse_public_sites
+  vars:
+    told: "{{ pulse_public_sites.json.sites | default([]) }}"
+    private_words: >-
+      {{ pulse_sites | selectattr('access', 'equalto', 'private')
+         | map('dict2items') | sum(start=[]) | selectattr('key', 'in', ['alias', 'name', 'fqdn'])
+         | map(attribute='value') | map('to_json') | map('regex_replace', '^"|"$', '') | list }}
+    status_only: "{{ told | selectattr('detail', 'equalto', 'status') }}"
+  until: pulse_public_sites.status == 200
+  retries: 10
+  delay: 2
+  failed_when: >-
+    pulse_public_sites.status != 200
+    or pulse_public_sites.json.owner
+    or (told | map(attribute='alias') | list)
+       != (pulse_sites | selectattr('access', 'equalto', 'public') | map(attribute='alias') | list)
+    or (private_words | select('in', pulse_public_sites.content) | list | length) > 0
+    or (status_only | map('dict2items') | sum(start=[])
+        | selectattr('key', 'in', ['url', 'node', 'cause', 'memory', 'runningSince', 'version'])
+        | rejectattr('value', 'none') | list | length) > 0
+  when: not ansible_check_mode
+
 # The agents queue their samples while the receiver starts; within a minute every node
 # should be reporting.
 #
@@ -253,15 +284,15 @@
     return_content: true
     status_code: [200, 503]
   register: pulse_overview
-  until: >-
-    pulse_overview.status == 200
-    and (pulse_aliases_on | difference(pulse_aliases_reporting) | length) == 0
-  retries: 30
-  delay: 5
-  when: not ansible_check_mode
   vars:
     pulse_nodes_on: >-
       {{ [inventory_hostname] + (pulse_node_answers.results | selectattr('state', 'defined') | map(attribute='item') | list) }}
     pulse_aliases_on: "{{ pulse_nodes_on | map('extract', pulse_nodes, 'alias') | list }}"
     pulse_aliases_reporting: >-
       {{ pulse_overview.json.nodes | default([]) | selectattr('status', 'equalto', 'available') | map(attribute='alias') | list }}
+  until: >-
+    pulse_overview.status == 200
+    and (pulse_aliases_on | difference(pulse_aliases_reporting) | length) == 0
+  retries: 30
+  delay: 5
+  when: not ansible_check_mode

@@ -1,0 +1,115 @@
+.back {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  margin-bottom: 10px;
+  color: var(--mint);
+  font-weight: 600;
+}
+.chip code {
+  color: var(--text);
+  font: 500 12px var(--mono);
+}
+.chip app-site-glyph {
+  font-size: 13px;
+}
+.button app-site-glyph {
+  font-size: 15px;
+}
+.tiles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+.stat {
+  flex: 1 1 160px;
+  min-height: 0;
+  padding: 15px 18px;
+}
+.stat strong {
+  white-space: nowrap;
+}
+.stat p {
+  font-size: 12.5px;
+}
+strong.failed {
+  color: #ff9c96;
+}
+strong.soon {
+  color: var(--amber);
+}
+strong.silent {
+  color: var(--sub);
+}
+.grid {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 16px;
+}
+.grid > * {
+  grid-column: span 7;
+}
+.grid > .records {
+  grid-column: span 5;
+}
+.grid > .wide {
+  grid-column: 1 / -1;
+}
+.wide.empty {
+  padding: 20px;
+}
+.records ul {
+  margin-top: 8px;
+  padding: 0;
+  list-style: none;
+}
+.records li {
+  display: flex;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+  color: var(--sub);
+}
+.records li:first-child {
+  border-top: 0;
+}
+.records b {
+  color: var(--text);
+  font-weight: 600;
+  text-align: right;
+}
+.records small {
+  display: block;
+  color: var(--mute);
+  font-size: 12.5px;
+  font-weight: 400;
+  white-space: nowrap;
+}
+@media (max-width: 1180px) {
+  .grid > *,
+  .grid > .records {
+    grid-column: 1 / -1;
+  }
+}
+/* Where they do not fit in one row, an odd number leaves a gap: the first takes a row alone. */
+@media (max-width: 980px) {
+  .tiles:has(> :last-child:nth-child(odd)) > :first-child {
+    flex-basis: 100%;
+  }
+}
+@media (max-width: 760px) {
+  .tiles {
+    gap: 10px;
+    margin-bottom: 10px;
+  }
+  .stat {
+    flex-basis: 140px;
+    padding: 13px 14px;
+  }
+  .grid {
+    gap: 10px;
+  }
+}

@@ -567,8 +567,8 @@ booted without a watchdog. The role now asks which driver owns `watchdog0`.
   connected database also measured the idle `postgres`, not the applications'.
 - **A sample the receiver refuses is deleted.** The agent drops what is answered 400, 413 or
   422, so agents updated before the receiver would have thrown away every reading of the
-  whole node. It now sends such a sample once more without the newer sections; update the
-  receiver first anyway.
+  whole node. It now sends such a sample again without the newer sections, the newest left out
+  first; update the receiver first anyway.
 - **A clean deploy checkout needs every git-ignored input.** The deployer's Pulse checkout
   had the inventory and the vault files but not node4's own `host_vars` (its sudo
   password), so the first automatic deploy failed at sudo. Its rollback failed too: the
@@ -742,6 +742,10 @@ booted without a watchdog. The role now asks which driver owns `watchdog0`.
   before the other `handle` blocks would make the lock real. Open, see the gap in
   [posture.md](security/posture.md#known-gaps).
 
+- **`IPAddressDeny=` sees the container's address, not the published one.** A unit that may reach only
+  `10.44.0.4` could not open that machine's own published ports: Docker's DNAT runs before the unit's
+  filter, so the packet already carries `172.x` or `192.168.x`. From another machine the same rule works.
+  Pulse's sites producer therefore allows Docker's ranges too, without the /20 the LAN is in (2026-12-21).
 - **One machine that is off would have failed every Pulse deploy, and then its rollback.** The role waited for
   all four nodes to report. Found in the code while node1 was off (2026-12-21), before a release met it. It
   now waits only for the machines that answer on SSH, names the rest, and `pulse.yml` uses the hardware
@@ -1093,7 +1097,7 @@ sealed as after every restart. It holds no secrets, and its "sealed" alert is ex
 | **Backup key offline (`age`), off-site copy** | Design decision on where the key and the off-site copy live. |
 | **Gitea has no user** | Registration is off and no admin was ever created, so nobody can sign in (found 2026-11-24). The owner creates the first one in their own terminal. |
 | **Alerts** | Deployed on 2026-12-04 ([runbook](runbooks/alerts.md)). The owner's iPhone is subscribed (test message received 2026-12-05). Left: an outside heartbeat (decision) for a whole-house outage. |
-| **Monitoring and metrics** | HomeLab Pulse deployed on 2026-12-07 ([runbook](runbooks/pulse.md)); the same day PostgreSQL and Redis on both data nodes (account `pulse-monitor`, role `pulse_monitoring`) and the company site's containers: 28 of 28 cards available. Since then node4 deploys its receiver and dashboard by itself after a signed merge whose CI passed ([deploy after merge](runbooks/deploy-after-merge.md)). Left: RabbitMQ (no queue yet), Gitea Actions, the app host's nginx and LocalStack; the public name, public since 2026-12-07, is not yet checked from outside the home. Pulse sends no alerts; the `alerts` role does. Since 2026-12-09: each machine's page lists the services it hosts (live), and a Pipelines screen with the CI runs of the deployer's apps, the deploy, and a live view of a run in progress is live (rolled out 2026-12-09, [runbook](runbooks/pulse.md#pipelines)); it adds the first Internet egress of Pulse, a sandboxed producer on node4. A real push was seen going and finishing on the page on 2026-12-09 (about 30 s behind GitHub). A visitor counter, deployed 2026-12-13 ([runbook](runbooks/pulse.md#visitors)), adds the first public write: each page load stores the visitor's IP address for 30 days. The public sees only the network part of each address, and the owner's networks see full addresses. |
+| **Monitoring and metrics** | HomeLab Pulse deployed on 2026-12-07 ([runbook](runbooks/pulse.md)); the same day PostgreSQL and Redis on both data nodes (account `pulse-monitor`, role `pulse_monitoring`) and the company site's containers: 28 of 28 cards available. Since then node4 deploys its receiver and dashboard by itself after a signed merge whose CI passed ([deploy after merge](runbooks/deploy-after-merge.md)). Left: RabbitMQ (no queue yet), Gitea Actions, the app host's nginx and LocalStack; the public name, public since 2026-12-07, is not yet checked from outside the home. Pulse sends no alerts; the `alerts` role does. Since 2026-12-09: each machine's page lists the services it hosts (live), and a Pipelines screen with the CI runs of the deployer's apps, the deploy, and a live view of a run in progress is live (rolled out 2026-12-09, [runbook](runbooks/pulse.md#pipelines)); it adds the first Internet egress of Pulse, a sandboxed producer on node4. A real push was seen going and finishing on the page on 2026-12-09 (about 30 s behind GitHub). A visitor counter, deployed 2026-12-13 ([runbook](runbooks/pulse.md#visitors)), adds the first public write: each page load stores the visitor's IP address for 30 days. The public sees only the network part of each address, and the owner's networks see full addresses. A Sites page (built 2026-12-21, [runbook](runbooks/pulse.md#sites)) checks 11 portals and sites every 15 s from node4: speed, outages, certificate, memory, processor and version. A stranger sees the four public ones only; the owner sees all over WireGuard. Its steps 2 and 3 (visits, map, requests by result) are not built. |
 
 ### The single largest risk
 

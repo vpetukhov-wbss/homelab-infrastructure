@@ -93,7 +93,7 @@ sequenceDiagram
             A->>O: delete the file
         else 400, 413 or 422, an invalid sample
             R-->>A: rejected
-            Note over A,R: a sample with applications or<br/>releases is first sent without them
+            Note over A,R: a sample with newer sections is first<br/>sent without them, the newest first
             A->>O: log the sample ID, delete the file
         else any other answer, or none
             R-->>A: error or timeout
@@ -121,7 +121,7 @@ flowchart TD
     size -- no --> send["POST it to the receiver"]
     send --> answer{"answer"}
     answer -- "204" --> ack["delete it"] --> next
-    answer -- "400 · 413 · 422" --> rejected["log the sample ID, delete it<br/>(after one try without the newer sections)"] --> next
+    answer -- "400 · 413 · 422" --> rejected["log the sample ID, delete it<br/>(after a try without each newer group of sections)"] --> next
     answer -- "anything else, or a timeout" --> keep(["exit 1: the samples stay queued"])
 ~~~
 

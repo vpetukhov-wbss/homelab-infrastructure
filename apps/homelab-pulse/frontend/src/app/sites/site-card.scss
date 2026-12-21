@@ -1,0 +1,167 @@
+:host {
+  position: relative;
+  display: grid;
+  align-content: start;
+  gap: 18px;
+  container-type: inline-size;
+}
+:host(:hover) {
+  border-color: #4a617c;
+}
+:host(.down) {
+  border-color: #7a3038;
+}
+.who {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.name {
+  flex: 1;
+  min-width: 0;
+}
+.name p {
+  font-size: 13px;
+}
+/* The link covers the card; what else can be pressed lies above it. */
+h3 a::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 16px;
+}
+h3 a:focus-visible {
+  outline: none;
+}
+h3 a:focus-visible::after {
+  outline: 2px solid var(--mint);
+  outline-offset: 3px;
+}
+.tile {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: var(--mint-bg);
+  color: var(--mint);
+  font-size: 20px;
+}
+:host(.private) .tile {
+  background: #1c2948;
+  color: var(--lavender);
+}
+.tile .state-dot {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  width: 10px;
+  height: 10px;
+  box-shadow: 0 0 0 2.5px var(--card);
+}
+.tile .state-dot.unknown {
+  background: var(--card);
+}
+.open {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 38px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--elevate);
+  color: var(--sub);
+  font-size: 13px;
+  font-weight: 600;
+}
+.open:hover {
+  border-color: var(--sub);
+  color: var(--mint);
+}
+.open app-site-glyph {
+  font-size: 15px;
+}
+.answer {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 18px;
+  align-items: end;
+}
+.answer.told {
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+}
+.answer p {
+  margin-top: 5px;
+  color: var(--mute);
+  font-size: 12.5px;
+}
+.answer strong {
+  display: block;
+  font-size: 18px;
+  line-height: 1.2;
+}
+/* A number stays with its unit. */
+.answer .failed span,
+.answer p span {
+  white-space: nowrap;
+}
+.answer .ms {
+  font: 500 32px/1 var(--mono);
+  letter-spacing: -0.04em;
+  white-space: nowrap;
+}
+.ms small {
+  color: var(--mute);
+  font-size: 15px;
+  letter-spacing: 0;
+}
+.failed {
+  color: #ff9c96;
+}
+.silent {
+  color: var(--sub);
+}
+:host(.private) app-spark-line {
+  color: var(--lavender);
+}
+dl {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+dt {
+  color: var(--mute);
+  font-size: 12.5px;
+}
+dd {
+  margin-top: 2px;
+  font: 500 14px var(--mono);
+}
+.month p {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 6px;
+  color: var(--mute);
+  font-size: 12.5px;
+}
+/* A narrow card keeps the picture of the button, and its words for a reader. */
+@container (max-width: 400px) {
+  .open {
+    padding: 0 11px;
+  }
+  .open span {
+    display: none;
+  }
+}
+@media (max-width: 760px) {
+  .open {
+    min-height: 44px;
+    padding: 0 14px;
+  }
+}

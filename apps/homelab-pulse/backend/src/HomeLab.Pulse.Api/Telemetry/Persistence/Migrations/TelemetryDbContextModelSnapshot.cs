@@ -17,6 +17,87 @@ namespace HomeLab.Pulse.Api.Telemetry.Persistence.Migrations
 #pragma warning disable 612, 618
             modelBuilder.HasAnnotation("ProductVersion", "10.0.15");
 
+            modelBuilder.Entity("HomeLab.Pulse.Api.Dashboard.Sites.SiteBreak", b =>
+                {
+                    b.Property<string>("Site")
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("StartedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Cause")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("EndedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("LastFailedAt")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Site", "StartedAt");
+
+                    b.ToTable("SiteBreaks", (string)null);
+                });
+
+            modelBuilder.Entity("HomeLab.Pulse.Api.Dashboard.Sites.SiteCheck", b =>
+                {
+                    b.Property<string>("Site")
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("At")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("DirectMicroseconds")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Failure")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("Microseconds")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Site", "At");
+
+                    b.ToTable("SiteChecks", (string)null);
+                });
+
+            modelBuilder.Entity("HomeLab.Pulse.Api.Dashboard.Sites.SiteDay", b =>
+                {
+                    b.Property<string>("Site")
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Day")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Answered")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Checks")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("FastestAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("FastestMicroseconds")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("FirstAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("SlowestAt")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("SlowestMicroseconds")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Site", "Day");
+
+                    b.ToTable("SiteDays", (string)null);
+                });
+
             modelBuilder.Entity("HomeLab.Pulse.Api.Telemetry.Persistence.DashboardRevision", b =>
                 {
                     b.Property<int>("Id")

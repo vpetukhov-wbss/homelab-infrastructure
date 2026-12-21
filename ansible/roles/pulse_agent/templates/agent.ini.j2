@@ -14,6 +14,12 @@ nginx_access_log = {{ pulse_agent_nginx_access_log }}
 {% if pulse_agent_gitea_actions_db %}
 gitea_actions_snapshot = /run/pulse-actions/actions.json
 {% endif %}
+{% if pulse_agent_sites %}
+sites_snapshot = /run/pulse-sites/sites.json
+{% endif %}
+{% if pulse_agent_site_containers %}
+site_containers_snapshot = /run/pulse-docker/site-containers.json
+{% endif %}
 {% if pulse_agent_gitea_health_url %}
 gitea_health_url = {{ pulse_agent_gitea_health_url }}
 {% endif %}

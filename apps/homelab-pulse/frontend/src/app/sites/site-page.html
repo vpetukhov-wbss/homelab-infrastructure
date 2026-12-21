@@ -1,0 +1,140 @@
+@if (site(); as now) {
+  <header class="site-head">
+    <div>
+      <a class="back" routerLink="/sites"><app-site-glyph name="back" />All sites</a>
+      <h1>{{ now.name }}</h1>
+      <p>{{ now.about }}</p>
+    </div>
+    <div class="site-chips">
+      @let state = stateText(now);
+      <span class="chip" [class]="state.tone" role="status"
+        ><span class="state-dot" [class]="now.state" aria-hidden="true"></span
+        >{{ state.text }}</span
+      >
+      @if (now.access === 'private') {
+        <span class="chip"><app-site-glyph name="lock" />Only over WireGuard</span>
+      } @else {
+        <span class="chip"><app-site-glyph name="globe" />Public</span>
+      }
+      @if (now.version; as version) {
+        <span class="chip"
+          >Version <code>{{ version.name }}</code>
+          @if (version.installedAt) {
+            since {{ installed(version.installedAt) }}
+          }
+        </span>
+      }
+      @if (now.url; as url) {
+        <a class="button primary" [href]="url" target="_blank" rel="noopener"
+          >Open the site<app-site-glyph name="out"
+        /></a>
+      }
+    </div>
+  </header>
+
+  <div class="tiles">
+    @if (now.lastCheck; as last) {
+      <article class="panel stat">
+        <h2>Answers in</h2>
+        <strong [appFresh]="last.at" [class.failed]="last.milliseconds === null">{{
+          last.milliseconds === null ? 'Failed' : ms(last.milliseconds)
+        }}</strong>
+        <p>the last check, {{ ago(last.at) }}</p>
+      </article>
+      @if (last.directMilliseconds !== null) {
+        <article class="panel stat">
+          <h2>Straight to the app</h2>
+          <strong>{{ ms(last.directMilliseconds) }}</strong>
+          <p>the same page without the edge</p>
+        </article>
+      }
+    }
+    <article class="panel stat">
+      <h2>In the last hour</h2>
+      @if (now.lastHour.checks) {
+        <strong>{{ now.lastHour.answered }}/{{ now.lastHour.checks }}</strong>
+        <p>checks answered, one every {{ everySeconds() }} seconds</p>
+      } @else {
+        <strong class="silent">No checks</strong>
+        <p>one is due every {{ everySeconds() }} seconds</p>
+      }
+    </article>
+    <article class="panel stat">
+      <h2>Uptime</h2>
+      @if (uptime(); as text) {
+        <strong>{{ text }}</strong>
+        <p>{{ counted() }}</p>
+      } @else {
+        <strong class="silent">No data</strong>
+        <p>no checks counted yet</p>
+      }
+    </article>
+    @if (certificate(); as left) {
+      <article class="panel stat">
+        <h2>Certificate</h2>
+        <strong [class.failed]="left.days < 0" [class.soon]="left.days >= 0 && left.days < 14">{{
+          left.text
+        }}</strong>
+        <p>{{ left.days < 0 ? 'ended' : 'left, until' }} {{ installed(left.at) }}</p>
+      </article>
+    }
+  </div>
+
+  <div class="grid">
+    <app-path-panel class="wide" [site]="now" />
+    <app-response-panel
+      class="wide"
+      [history]="history.value()"
+      [failed]="history.failed()"
+      [(window)]="window"
+    />
+    @if (detail.value(); as more) {
+      @if (more.containers; as containers) {
+        <app-containers-panel [containers]="containers" />
+      } @else {
+        <app-days-panel
+          [days]="more.days"
+          [outages]="more.outages"
+          [countingSince]="more.records.countingSince"
+        />
+      }
+      <section class="panel records" aria-labelledby="records-title">
+        <h2 id="records-title">Records</h2>
+        @if (records().length) {
+          <ul>
+            @for (record of records(); track record.name) {
+              <li>
+                {{ record.name }}
+                <b
+                  >{{ record.value }}
+                  @if (record.when) {
+                    <small>{{ record.when }}</small>
+                  }
+                </b>
+              </li>
+            }
+          </ul>
+        } @else {
+          <p>Nothing has been measured yet.</p>
+        }
+      </section>
+      @if (more.containers) {
+        <app-days-panel
+          class="wide"
+          [days]="more.days"
+          [outages]="more.outages"
+          [countingSince]="more.records.countingSince"
+        />
+      }
+    } @else if (detail.failed()) {
+      <p class="panel empty wide" role="status">
+        The rest of this page is temporarily unavailable.
+        <button class="button compact" type="button" (click)="detail.retry()">Retry</button>
+      </p>
+    }
+  </div>
+} @else if (store.snapshot()) {
+  <a class="back" routerLink="/sites"><app-site-glyph name="back" />All sites</a>
+  <h1>No such site</h1>
+  <p class="empty" role="status">There is no site at this address.</p>
+}

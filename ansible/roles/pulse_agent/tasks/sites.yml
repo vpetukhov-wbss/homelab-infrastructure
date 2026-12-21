@@ -1,0 +1,153 @@
+---
+# The Sites screens' producer: one node checks every site of the lab every 15 seconds, the way a
+# visitor's browser asks for it, and straight from the app.
+- name: Check the approved sites
+  ansible.builtin.assert:
+    that:
+      - pulse_agent_sites | length <= 16
+      - pulse_agent_sites | map(attribute='alias') | unique | length == pulse_agent_sites | length
+      - item.alias is match('^[a-z][a-z0-9_-]{0,31}\Z')
+      - item.access in ['public', 'private']
+      - item.detail in ['full', 'status']
+      - item.path is match('^/[A-Za-z0-9._/-]*\Z')
+      - pulse_agent_sites_public_edge is match('^[0-9.]+\Z')
+      - pulse_agent_sites_private_edge is match('^[0-9.]+\Z')
+    quiet: true
+  loop: "{{ pulse_agent_sites }}"
+  loop_control:
+    label: "{{ item.alias }}"
+
+- name: Install the site checks
+  when: pulse_agent_sites | length > 0
+  block:
+    # A public certificate, never its key. Not an error: on a controller built from scratch that
+    # app comes after this playbook. Its sites are then checked through the edge only, and that is
+    # said. While the app is only away for a moment, the root of an earlier run still holds.
+    - name: Read the root some apps sign their own certificates with
+      ansible.builtin.command:
+        argv: [docker, exec, "{{ pulse_agent_sites_authority_container }}", cat, /data/caddy/pki/authorities/local/root.crt]
+      register: pulse_agent_sites_authority
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      when: pulse_agent_sites_authority_container | length > 0
+
+    - name: Look for the root of an earlier run
+      ansible.builtin.stat:
+        path: /etc/pulse-agent/sites-authority.crt
+      register: pulse_agent_sites_authority_kept
+
+    - name: Remember whether there is one
+      ansible.builtin.set_fact:
+        pulse_agent_sites_authority_read: "{{ 'BEGIN CERTIFICATE' in pulse_agent_sites_authority.stdout | default('') }}"
+        pulse_agent_sites_authority_known: >-
+          {{ pulse_agent_sites_authority_container | length > 0
+             and ('BEGIN CERTIFICATE' in pulse_agent_sites_authority.stdout | default('')
+                  or pulse_agent_sites_authority_kept.stat.exists) }}
+
+    - name: Say that some sites are not asked directly
+      ansible.builtin.debug:
+        msg: >-
+          {{ pulse_agent_sites_authority_container }} gave no root certificate, so its sites are checked
+          through the edge only. Run this playbook again once it is up.
+      when: pulse_agent_sites_authority_container | length > 0 and not pulse_agent_sites_authority_known
+
+    - name: Install that root
+      ansible.builtin.copy:
+        content: "{{ pulse_agent_sites_authority.stdout }}\n"
+        dest: /etc/pulse-agent/sites-authority.crt
+        owner: root
+        group: root
+        mode: "0644"
+      when: pulse_agent_sites_authority_read
+
+    - name: Create the account that checks (it has nothing else)
+      ansible.builtin.user:
+        name: pulse-sites
+        group: pulse-agent
+        system: true
+        create_home: false
+        shell: /usr/sbin/nologin
+
+    # It holds the names of the private sites, so only root reads it; the unit gets a copy.
+    - name: Write the approved sites
+      ansible.builtin.template:
+        src: sites.json.j2
+        dest: /etc/pulse-agent/sites.json
+        owner: root
+        group: root
+        mode: "0600"
+        validate: python3 -m json.tool %s
+
+    - name: Install the units
+      ansible.builtin.template:
+        src: "{{ item }}.j2"
+        dest: "/etc/systemd/system/{{ item }}"
+        owner: root
+        group: root
+        mode: "0644"
+      loop:
+        - pulse-sites.service
+        - pulse-sites.timer
+
+    - name: Enable the checks
+      ansible.builtin.systemd_service:
+        name: pulse-sites.timer
+        daemon_reload: true
+        enabled: true
+        state: started
+      # A check run has not installed the unit yet, so the first one cannot find it.
+      ignore_errors: "{{ ansible_check_mode }}"
+
+    # The effect: every site was asked. Whether it answered is what the dashboard shows, so a
+    # site that is down does not stop the playbook; it is named.
+    - name: Require a check of every site
+      when: not ansible_check_mode
+      block:
+        - name: Look once now
+          ansible.builtin.command:
+            argv: [systemctl, start, pulse-sites.service]
+          changed_when: false
+
+        - name: Read what was found
+          ansible.builtin.slurp:
+            src: /run/pulse-sites/sites.json
+          register: pulse_agent_sites_reading
+
+        - name: Assert that every site was checked
+          ansible.builtin.assert:
+            that: pulse_agent_sites | map(attribute='alias') | difference(found | list) | length == 0
+            fail_msg: "Not checked: {{ pulse_agent_sites | map(attribute='alias') | difference(found | list) | join(', ') }}"
+            quiet: true
+          vars:
+            found: "{{ (pulse_agent_sites_reading.content | b64decode | from_json).sites | default({}) }}"
+
+        - name: Name the sites that did not answer
+          ansible.builtin.debug:
+            msg: "{{ item.key }}: through the edge {{ last.edge.result }}, straight from the app {{ last.direct.result | default('not asked') }}"
+          loop: "{{ (pulse_agent_sites_reading.content | b64decode | from_json).sites | dict2items }}"
+          loop_control:
+            label: "{{ item.key }}"
+          vars:
+            last: "{{ item.value.checks | last }}"
+          when: last.edge.result != 'ok' or last.direct.result | default('ok') != 'ok'
+
+- name: Remove the checks from a node that no longer makes them
+  when: pulse_agent_sites | length == 0
+  block:
+    - name: Look for the timer
+      ansible.builtin.stat:
+        path: /etc/systemd/system/pulse-sites.timer
+      register: pulse_agent_sites_timer
+
+    - name: Stop and disable it
+      ansible.builtin.systemd_service:
+        name: pulse-sites.timer
+        enabled: false
+        state: stopped
+      when: pulse_agent_sites_timer.stat.exists
+
+    - name: Remove the list of sites
+      ansible.builtin.file:
+        path: /etc/pulse-agent/sites.json
+        state: absent

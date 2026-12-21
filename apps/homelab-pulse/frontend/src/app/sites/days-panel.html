@@ -1,0 +1,68 @@
+<div class="panel-heading">
+  <div>
+    <h2>Last {{ days().length }} days</h2>
+    <p>One bar is one day.</p>
+  </div>
+  <ul class="site-legend">
+    @for (kind of kinds; track kind.state) {
+      <li><span class="day-bar" [class]="kind.state" aria-hidden="true"></span>{{ kind.name }}</li>
+    }
+  </ul>
+</div>
+<div
+  #plot
+  class="plot"
+  tabindex="0"
+  role="img"
+  [attr.aria-label]="words()"
+  (pointerdown)="point($event)"
+  (pointermove)="point($event)"
+  (pointerleave)="leave($event)"
+  (pointercancel)="hovered.set(null)"
+  (blur)="hovered.set(null)"
+  (keydown.arrowleft)="step(-1, $event)"
+  (keydown.arrowright)="step(1, $event)"
+>
+  <div class="day-strip" aria-hidden="true">
+    @for (bar of bars(); track bar.day) {
+      <span class="day-bar" [class]="bar.state" [class.picked]="$index === hovered()"></span>
+    }
+  </div>
+  @if (picked(); as at) {
+    <div class="chart-tooltip" [class.flip]="at.left > 55" [style.--at]="at.left + '%'">
+      <strong>{{ day(at.bar.day) }}</strong>
+      <ul>
+        @if (at.bar.uptime; as uptime) {
+          <li>
+            Up<b>{{ uptime }}</b>
+          </li>
+          <li>
+            Checks answered<b>{{ at.bar.answered }} of {{ at.bar.checks }}</b>
+          </li>
+        } @else {
+          <li>No checks</li>
+        }
+      </ul>
+    </div>
+  }
+</div>
+<p class="sr-only" role="status">{{ said() }}</p>
+<div class="chart-axis" aria-hidden="true">
+  <span>{{ day(days()[0]?.day ?? '') }}</span><span>today</span>
+</div>
+@if (outages().length) {
+  <h3>Outages</h3>
+  <ul class="outages">
+    @for (outage of outages(); track outage.startedAt) {
+      <li>
+        <b>{{ moment(outage.startedAt) }}</b>
+        <span>{{ cause(outage.cause) }}</span>
+        <b [class.open]="!outage.endedAt">{{
+          outage.endedAt ? lasted(outage) : lasted(outage) + ' so far'
+        }}</b>
+      </li>
+    }
+  </ul>
+} @else if (countingSince()) {
+  <p class="none-seen">No outage seen since {{ moment(countingSince()) }}.</p>
+}

@@ -1,3 +1,5 @@
+using HomeLab.Pulse.Api.Dashboard.Sites;
+
 namespace HomeLab.Pulse.Api.Telemetry.Retention;
 
 internal sealed class RetentionWorker(IServiceScopeFactory scopes, TimeProvider clock) : BackgroundService
@@ -9,6 +11,7 @@ internal sealed class RetentionWorker(IServiceScopeFactory scopes, TimeProvider 
         {
             await using var scope = scopes.CreateAsyncScope();
             await scope.ServiceProvider.GetRequiredService<RetentionSweep>().RunAsync(stoppingToken);
+            await scope.ServiceProvider.GetRequiredService<SiteRetention>().RunAsync(stoppingToken);
         }
         while (await timer.WaitForNextTickAsync(stoppingToken));
     }

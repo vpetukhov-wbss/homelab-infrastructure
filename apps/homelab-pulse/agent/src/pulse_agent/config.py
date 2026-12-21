@@ -72,6 +72,8 @@ class Config:
     docker_application_snapshots: dict[str, str] = field(default_factory=dict)
     releases: dict[str, str] = field(default_factory=dict)
     pipeline_snapshots: dict[str, str] = field(default_factory=dict)
+    sites_snapshot: str | None = None
+    site_containers_snapshot: str | None = None
 
     @classmethod
     def load(cls, path: Path) -> "Config":
@@ -113,6 +115,10 @@ class Config:
         actions_snapshot = agent.get("gitea_actions_snapshot") or None
         if actions_snapshot and not Path(actions_snapshot).is_absolute():
             raise ValueError("Gitea Actions snapshot path must be absolute")
+        sites_snapshot = agent.get("sites_snapshot") or None
+        site_containers_snapshot = agent.get("site_containers_snapshot") or None
+        if not all(Path(value).is_absolute() for value in (sites_snapshot, site_containers_snapshot) if value):
+            raise ValueError("Site snapshot paths must be absolute")
         sqlite_databases = _aliases(parser, "sqlite_databases")
         local_paths = (*filesystems.values(), *temperatures.values(), *fans.values(), *smart_snapshots.values())
         if not all(Path(value).is_absolute() for value in local_paths):
@@ -138,7 +144,7 @@ class Config:
             _redis_settings(parser), _postgresql_settings(parser), _rabbitmq_settings(parser),
             _private_probe_url(agent.get("gitea_health_url", ""), "Gitea health", suffix="/api/healthz"),
             docker_snapshots, docker_volume_snapshots, actions_snapshot, _tls_settings(parser), nginx_access_log,
-            docker_application_snapshots, releases, pipeline_snapshots,
+            docker_application_snapshots, releases, pipeline_snapshots, sites_snapshot, site_containers_snapshot,
         )
 
 

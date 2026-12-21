@@ -39,6 +39,10 @@ internal static class VisitorAddress
         return OwnNetworks.Any(network => network.Contains(normal));
     }
 
+    // All of the network, not only the address it is written with: 10.0.0.0/7 holds public addresses.
+    public static bool IsOwn(IPNetwork network) =>
+        OwnNetworks.Any(own => own.Contains(network.BaseAddress) && own.PrefixLength <= network.PrefixLength);
+
     // The visitor as the dashboard's nginx forwards it. nginx learns it from Caddy on the edge, which
     // replaces whatever X-Forwarded-For the visitor sent with the address it saw; both proxies are on
     // private ranges. A peer from anywhere else is taken as it is, and its header is ignored.

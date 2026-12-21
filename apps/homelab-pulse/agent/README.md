@@ -159,11 +159,21 @@ An unsuccessful inspect records `unavailable`. A snapshot over three minutes old
 
 `pulse_agent_pipelines` maps up to eight `p-<alias>` names to apps of the deployer. A separate `pulse-pipelines.timer` (every 15 seconds) runs `python -m pulse_agent.pipelines_probe`, the one part of the agent that reaches the Internet. It reads the repository, the live branch and the required workflows from `/etc/homelab-deploy/<app>.conf` (so they cannot drift from what the deployer gates a release on), asks GitHub for the push runs of the last seven days and for the jobs of those still going, and writes `/run/pulse-pipelines/p-<alias>.json`. A pipeline run is a push: all the required workflows of one commit, with the worst result and the longest time. A conditional request answered 304 costs nothing against GitHub's rate limit, so the list is asked on every look. The unit runs as the account `pulse-pipelines`, receives the deployer's read-only token and its own settings through `LoadCredential=`, may open only IPv4 and IPv6 sockets and, by `IPAddressDeny`, reach nothing but the resolver and the Internet (no loopback, LAN or overlay), has no capabilities, and gets 128 MiB, 16 tasks and 20 seconds. The agent collector then validates each snapshot again (16 KiB, 90 seconds, fixed words, numbers, times and 7-character commits) and any deviation is `unavailable`. `[pipeline_snapshots]` reads the files for local runs; the role installs the unit only when the token and the deployer settings exist.
 
+## Sites
+
+Two parts feed the dashboard's Sites page. Both read private settings that the role renders, and the samples carry only public aliases.
+
+**The checks.** On one node a separate `pulse-sites.timer` (every 15 seconds) runs `python -m pulse_agent.sites_probe`. It asks for one page of every site in `/etc/pulse-agent/sites.json` twice: through the edge, with the site's name and full certificate validation, and straight from the application. The first answer gives the state, the time to the end of the page and the certificate's expiry. The second tells whether a failure is the edge's or the application's. The checks start inside the home, so they do not measure the visitor's own path over the Internet. A check fails on a connection error, more than 5 seconds (3 for the second question), an invalid certificate, a page cut short or a status other than the expected one. Redirects are not followed, no body is kept, and the request names itself `HomeLab-Pulse-check/1`. The unit runs as the account `pulse-sites`, holds no secret, has no capabilities, and by `IPAddressDeny` reaches only the resolver, the edge, the applications' addresses and Docker's own ranges. The last are needed because the filter sees the container's address when a port is published on the same machine.
+
+**The containers.** `pulse_agent_site_containers` maps aliases to the containers behind the sites. The Docker producer writes their cgroup path, start, state, version and memory limit to `/run/pulse-docker/site-containers.json` each minute. The host cycle then reads memory and processor from the cgroup files every 15 seconds, without access to the Docker socket. The version is the first seven characters of the image's revision, or the number in its tag. The processor share needs two readings, so it is absent after a container's first one.
+
+The collector validates both files again. A stale or malformed file is `unavailable`, never an outage. `sites_snapshot` and `site_containers_snapshot` in `[agent]` read the files for local runs.
+
 ## Delivery
 
 The versioned request format lives in [the shared contract](../contracts/telemetry-sample.v1.schema.json). A `tick` persists a sample in the local outbox and sends it to `POST /internal/v1/telemetry` over the private network. The API associates the bearer credential with the node and returns `204` for a stored or already accepted sample.
 
-The sender tries the newest sample first, then replays a bounded batch of older samples. A transient failure leaves the original payload and sample ID in the queue. The API should deduplicate by authenticated agent and sample ID and order current readings by observation time. Invalid payload responses (400, 413, 422) are logged by sample ID and dropped; a sample carrying `dockerApplications` or `releases` is first sent once more without them, so a receiver older than the agent still gets the rest. Authentication errors retain samples for the next run. Age and count limits bound the outbox during prolonged outages.
+The sender tries the newest sample first, then replays a bounded batch of older samples. A transient failure leaves the original payload and sample ID in the queue. The API should deduplicate by authenticated agent and sample ID and order current readings by observation time. Invalid payload responses (400, 413, 422) are logged by sample ID and dropped; a sample with newer sections is first sent again without `sites` and `siteContainers`, then without `dockerApplications`, `releases` and `pipelines` too, so a receiver older than the agent still gets the rest. Authentication errors retain samples for the next run. Age and count limits bound the outbox during prolonged outages.
 
 A direct test of `tick` needs a private config and a local credential file.
 
@@ -184,6 +194,8 @@ PYTHONPATH=src python3 -m pulse_agent --config private/agent.ini --token-file pr
 - `pulse_agent_docker_applications` adds Compose applications to that producer.
 - `pulse_agent_releases` maps aliases to deployer state directories.
 - `pulse_agent_pipelines` maps `p-` aliases to deployer apps and enables the GitHub Actions producer.
+- `pulse_agent_sites` lists the sites to check and enables the sites producer on the node that runs the checks.
+- `pulse_agent_site_containers` maps aliases to the containers behind the sites on each node.
 - `pulse_agent_tls_host` enables the TLS expiry probe. `pulse_agent_tls_port`, `pulse_agent_tls_server_name` and `pulse_agent_tls_ca_file` are optional.
 - `pulse_agent_nginx_access_log` enables aggregate request and error metrics from a local log file.
 - `pulse_agent_nginx_status_url` enables probes against an existing private NGINX status endpoint.
@@ -198,4 +210,4 @@ The role uses the host Python interpreter, stores samples in a systemd-managed s
 
 ## Scope
 
-The agent covers the fast host cycle, managed SMART polling, Docker workloads, applications and volume storage, releases, NGINX status and access-log aggregates, TLS expiry, SQLite storage, Redis INFO, PostgreSQL statistics, RabbitMQ queue depth, Gitea health and Actions, the pipelines' GitHub runs, the local outbox, HTTP transport and deployment templates. The .NET receiver owns history, retention, public projection and SignalR.
+The agent covers the fast host cycle, managed SMART polling, Docker workloads, applications and volume storage, releases, NGINX status and access-log aggregates, TLS expiry, SQLite storage, Redis INFO, PostgreSQL statistics, RabbitMQ queue depth, Gitea health and Actions, the pipelines' GitHub runs, the sites' checks and containers, the local outbox, HTTP transport and deployment templates. The .NET receiver owns history, retention, public projection and SignalR.

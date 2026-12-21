@@ -1,0 +1,10 @@
+[Unit]
+Description=Check the lab's sites for HomeLab Pulse every 15 seconds
+
+[Timer]
+# By the clock, not from the last look: a look that takes longer does not move the next one.
+OnCalendar=*-*-* *:*:00/15
+AccuracySec=100ms
+
+[Install]
+WantedBy=timers.target

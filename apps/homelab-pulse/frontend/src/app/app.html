@@ -45,7 +45,7 @@
   </div>
 </header>
 
-<div class="page-frame">
+<div class="page-frame" [class.whole-width]="wholeWidth()">
   <main id="main-content" class="page">
     @if (overview.unavailable()) {
       <div class="notice" role="status">
@@ -61,9 +61,11 @@
     }
     <router-outlet />
   </main>
-  <aside class="visitors-aside" aria-label="Visitors">
-    <app-visitors-panel />
-  </aside>
+  @if (!wholeWidth()) {
+    <aside class="visitors-aside" aria-label="Visitors">
+      <app-visitors-panel />
+    </aside>
+  }
 </div>
 
 <footer class="site-footer">

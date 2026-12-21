@@ -1,0 +1,57 @@
+[Unit]
+Description=Check the lab's sites for HomeLab Pulse
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=pulse-sites
+Group=pulse-agent
+WorkingDirectory=/opt/pulse-agent
+# ${CREDENTIALS_DIRECTORY}, not %d: the specifier needs systemd 250, and 22.04 has 249.
+ExecStart={{ pulse_agent_python_path }} -B -m pulse_agent.sites_probe ${CREDENTIALS_DIRECTORY}/sites /run/pulse-sites{{ ' --authority ${CREDENTIALS_DIRECTORY}/authority' if pulse_agent_sites_authority_known else '' }}
+LoadCredential=sites:/etc/pulse-agent/sites.json
+{% if pulse_agent_sites_authority_known %}
+LoadCredential=authority:/etc/pulse-agent/sites-authority.crt
+{% endif %}
+RuntimeDirectory=pulse-sites
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
+UMask=0027
+# The probe is over after 13 s whatever the sites do; this is the hard cap, so that one look
+# every 15 s cannot pile up on the next.
+TimeoutStartSec=14s
+MemoryMax=96M
+TasksMax=64
+CapabilityBoundingSet=
+NoNewPrivileges=true
+# It reaches the edge, the apps' overlay addresses and the resolver's stub (systemd-resolved),
+# and nothing else: not the Internet, not the LAN. On the way to an app on this machine Docker has
+# already replaced the published address with the container's when this filter sees the packet, so
+# Docker's own ranges are open too: 172.16.0.0/12, and 192.168.0.0/16 without the /20 that the
+# LAN is in. IPAddressAllow wins over IPAddressDeny.
+RestrictAddressFamilies=AF_INET
+IPAddressDeny=any
+IPAddressAllow=127.0.0.53 172.16.0.0/12 192.168.16.0/20 192.168.32.0/19 192.168.64.0/18 192.168.128.0/17 {{ ([pulse_agent_sites_public_edge, pulse_agent_sites_private_edge]
+  + (pulse_agent_sites | map(attribute='node') | unique | map('extract', hostvars, 'wg_overlay_ip') | list)) | unique | join(' ') }}
+PrivateDevices=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectProc=invisible
+ProcSubset=pid
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+LockPersonality=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+InaccessiblePaths=-/etc/pulse-agent -/var/lib/pulse-agent -/run/docker.sock -/run/pulse-smart -/run/pulse-docker -/run/pulse-actions -/run/pulse-volume -/run/pulse-pipelines -/srv -/opt/homelab -/var/lib/homelab-deploy

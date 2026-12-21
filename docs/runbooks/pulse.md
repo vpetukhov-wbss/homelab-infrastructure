@@ -23,6 +23,7 @@ Pulse sends no alerts. Alerts to the phone stay with the `alerts` role
 | `pulse-smart.timer`: SMART of the system disk | every node, every 60 s | root, no network, only the listed disk | nothing |
 | `pulse-docker.timer`: the listed containers and Compose projects | every node, every 60 s | `pulse-docker`, with the `docker` group while it runs; no network | nothing |
 | `pulse-pipelines.timer`: the GitHub Actions runs of the apps the deployer gates on ([Pipelines](#pipelines)) | node4 only, every 15 s | `pulse-pipelines`, which holds the deployer's read-only token as a credential; **the only Pulse unit with Internet egress**, to GitHub, with every private address cut off | nothing |
+| `pulse-sites.timer`: asks every portal and site for one page, through the edge and straight from the application ([Sites](#sites)) | node4 only, every 15 s | `pulse-sites`, no secret; its IP filter reaches only the edge, the applications and Docker's ranges | nothing |
 | receiver, container `pulse-receiver` (.NET, SQLite) | node4, Compose project `pulse` in `/opt/homelab/pulse` | uid 1654 | `10.44.0.4:5080`: agents' ingest `/internal/v1/telemetry`, the API, `/health/*` |
 | dashboard, container `pulse-web` (Angular, served by nginx) | node4, same project | uid 101 | `10.44.0.4:8088`: `/`, `/api/`, `/hubs/` (SignalR); `/internal/*` and `/health/*` answer 404 |
 | public name `pulse.homelab.<domain>` | Caddy on node1, public listener (`edge_public_sites`) | — | proxies to `http://10.44.0.4:8088`, with HSTS |
@@ -90,8 +91,9 @@ history starts when the agents start sending applications.
 the pipelines, 2026-12-09): the deployer first if it records something new
 (`playbooks/deploy-after-merge.yml`), then the receiver and dashboard (the deployer ships them
 from `main`), then the agents with `playbooks/pulse.yml`. A receiver that does not know the new
-sections (older, or rolled back) refuses the whole sample; the agent then sends it once
-more without them, so a rollback costs only the new readings.
+sections (older, or rolled back) refuses the whole sample; the agent then sends it again
+without the newest sections, and without the older ones only if that is refused too. So a
+rollback costs only the new readings (since 2026-12-21; before that it cost all five sections).
 
 ## Services on each machine's page
 
@@ -206,6 +208,91 @@ sample without it, so a wrong order costs only the new readings):
 and run the steps above. At most 8 per node and 16 in the receiver. The app must be one of the
 deployer's.
 
+## Sites
+
+**State:** built and rehearsed on 2026-12-21; the rollout is in the [roadmap](../roadmap.md). This is
+step 1 of the page: the checks and the containers. Visits, the map and the requests by result are
+not built, and the page does not mention them.
+
+The Sites screen (`/sites`) has a section for every portal and site, and `/sites/<alias>` a screen
+for one: whether it works and since when, how fast it answered (now, and over an hour, a day, a week
+and 30 days), the days with and without outages, the outages and where each one broke, the
+certificate's expiry, and the memory, processor, start and version of its containers. The list
+is `pulse_sites` in [`pulse.yml`](../../inventory/group_vars/all/pulse.yml).
+
+**Who sees what:**
+
+| | A stranger | The owner |
+|---|---|---|
+| Pulse, The Cunning Bears (`access: public`) | everything but the versions of other people's programs | everything |
+| The company's site and portal (`access: public`, `detail: status`) | state, speed, uptime, outages without the cause, certificate | everything |
+| Administration, archive, Gitea, both Seq, Vault, RabbitMQ (`access: private`) | nothing: the same 404 as for a name that does not exist | everything |
+
+This is what the Sites pages tell. The Services and Machines pages still show everyone the containers and
+applications listed for them, Vault, RabbitMQ, Gitea and the company's among them ([posture](../security/posture.md#exposure-map)).
+
+**The full view is at `http://10.44.0.4:8088/sites`, with WireGuard on.** The public name shows the
+stranger's view even then: it is served only on the edge's public listener, so the request does not
+arrive from the tunnel.
+
+The owner is a request from the WireGuard overlays (`10.44.0.0/24`, `10.44.1.0/24`). **The home's LAN
+is a stranger here**, unlike on the visitor counter. The request must also carry one of our own names or an
+IP address in `Host`, and come from the same page when the browser says which one. Without that, a
+stranger's page open in the owner's browser could read the private answer. The dashboard's code is
+public, so it holds no private site's name; it draws whatever the receiver tells it.
+
+**How a check works.** On node4 `pulse-sites.timer` runs a producer every 15 s. It asks for one page of
+each site twice: through node1's Caddy by the site's name, with the certificate validated, and straight
+from the application. The first gives the state and the speed. The second says where a failure is:
+
+| On the page | Means |
+|---|---|
+| edge | node1's Caddy did not take the connection |
+| certificate | the certificate is expired, untrusted or for another name |
+| path | the application answers when asked directly, and not through Caddy |
+| app | the application does not answer either way (Vault has no direct question: its failure behind Caddy reads "app") |
+
+Two failed checks in a row are an outage, so one appears on the page within about 45 s (measured: 40 s)
+and its end within about 30 s (24 s). Only the first check of all, or the first after a silence, shows a site as
+down at once when it fails: there is no good one before it. A silence of more than two minutes, when node4 or the producer is
+off, is "no data": not an outage, and not working time. Uptime counts from the first check.
+**The checks start inside the home.** They pass through Caddy but not through the Internet and the
+router's port forward, so an outage of the home's line does not show here.
+
+**Cost** (measured in the rehearsal on node4, 2026-12-21, with 35 days of made-up checks in a throwaway database):
+
+| | |
+|---|---|
+| requests | 11 sites × 5,760 checks a day through the edge, and 10 × 5,760 straight to the apps |
+| producer | 0.2 s of CPU and 28 MB at the peak, every 15 s |
+| receiver | about 3% of one core more |
+| disk | about 70 MB once 35 days of checks are kept, then steady. The checks do not go into the raw samples |
+| answers | the list 25 ms; the 30-day history 0.4 s, made at most once in 15 minutes for each site |
+
+Caddy on node1 logs each request for Pulse and The Cunning Bears, the checks included, by estimate about
+16 MB a day against its limit of 30 MB. That leaves about two days of access log there. To be measured on node1, and to be
+changed with the restart of Caddy that step 2 needs.
+
+**The producer** (`pulse-sites.service`) holds no secret. It runs as an account of its own, with no
+capabilities, a read-only system and an IP filter that lets out only the resolver, the edge's two
+addresses, the applications' overlay addresses and Docker's own ranges
+([posture](../security/posture.md#homelab-pulse-agents)). The containers' readings need no new
+rights: the Docker producer writes which containers stand behind the sites once a minute, and the unprivileged agent
+reads their memory and processor from the cgroup files, which are world-readable.
+
+**Add or change a site:** edit `pulse_sites`, commit, let the deployer ship the receiver, then run
+`playbooks/pulse.yml` as in [Deploy](#deploy). `access` decides who sees it: leave it `private` unless the
+site itself is open to the Internet. The first container in the list is the main one: its version and
+start are the site's. The page's own code does not change.
+
+**Check** (the role checks the second on every run):
+~~~bash
+curl -s http://10.44.0.4:8088/api/v1/sites.json | jq '.owner, [.sites[] | {alias, state, cause}]'
+# Expect: true and 11 sites
+curl -s -H 'X-Forwarded-For: 192.0.2.1' http://10.44.0.4:8088/api/v1/sites.json | jq '.owner, [.sites[].alias]'
+# Expect: false and company-site, recipients-portal, pulse, cunning-bears
+~~~
+
 ## Visitors
 
 **State:** deployed 2026-12-13 (`e8006f1`). Checked live that day:
@@ -317,6 +404,8 @@ Every run asserts:
   `/internal/v1/telemetry` and `/health/ready` answer 404;
 - `/api/v1/visitors.json` on 8088, asked as a public address (`X-Forwarded-For: 192.0.2.1`),
   answers 200 with `masked` true and only `a.b.x.x` addresses;
+- `/api/v1/sites.json` on 8088, asked as a public address, names the public sites only, and of those with
+  `detail: status` nothing that is the owner's;
 - every machine that answers on SSH reads `available` in `/api/v1/overview.json`, within 150 s. One that is
   switched off is named and not waited for: it must not turn a good deploy into a rollback;
 - every listed application reads `available` with at least one container, and every release
@@ -324,6 +413,8 @@ Every run asserts:
   only). It names the releases without a record: run `deploy-after-merge.yml` for them;
 - on node4, the producer ran and every pipeline reads `available`, and
   `/api/v1/pipelines.json` reports each one whose app the deployer has recorded, within three
+  minutes (`playbooks/pulse.yml` only);
+- every site has been checked, and those on node4 have their containers' memory, within three
   minutes (`playbooks/pulse.yml` only).
 
 ## Manual checks
@@ -385,8 +476,8 @@ cd ansible && ~/homelab/.venv/bin/ansible-playbook playbooks/pulse.yml
 The older commit also brings back its agents and its catalog. If the newer commit added
 a database migration, the older receiver may not work with the database. The data is only
 telemetry, so then remove it (see Data, below). The visitor counter's migration
-(`AddVisitors`, 2026-12-12) only adds tables. An older receiver ignores them, so a rollback
-past it keeps the database and the count. Once the fix is committed,
+(`AddVisitors`, 2026-12-12) and the sites' (`AddSites`, 2026-12-21) only add tables. An older
+receiver ignores them, so a rollback past them keeps the database and the count. Once the fix is committed,
 `git checkout main` and run the playbook again.
 
 To stop Pulse: `cd /opt/homelab/pulse && sudo docker compose down`. Every agent then fails
@@ -434,8 +525,8 @@ and group `pulse-agent`, mode 0750, so the agent can measure the file. Raw sampl
 kept 7 days (`pulse_server_retention_days`; the receiver allows 7 to 30).
 
 **Not backed up, on purpose.** It is telemetry that rebuilds itself. Every setting is in
-Git and in ansible-vault. The visitor count and the visitors' addresses (kept 30 days) are
-in this file too. They do not rebuild: removing the file starts the count at zero. Restore
+Git and in ansible-vault. The visitor count, the visitors' addresses (kept 30 days) and
+the sites' checks (35 days), days and outages (400 days) are in this file too. They do not rebuild: removing the file starts the count, the uptime and the outages again. Restore
 means redeploy, and history starts again:
 
 ~~~bash
@@ -455,6 +546,11 @@ every 15 s that covers about two hours. They deliver the backlog when it returns
 | A release reads "unavailable", or "has not looked for releases lately" | `journalctl -u homelab-deploy@<app>` and `ls /var/lib/homelab-deploy/<app>` on node4 |
 | A pipeline reads "unavailable" or "no reading" | `journalctl -u pulse-pipelines -n 20` on node4: one line per failed look, such as `p-pulse: ValueError: GitHub answered 401` (the token expired or was revoked: `scripts/set-github-token.sh`, as for the deployer; 403 is a permission or the rate limit) or a timeout (the network). "No reading" means no agent has reported it yet: the rollout above, in order |
 | A pipeline shows no deploys or deploy times | the deployer on node4 is older than the Pipelines screen: `playbooks/deploy-after-merge.yml` |
+| Every site reads "No data" | `systemctl status pulse-sites.timer` and `journalctl -u pulse-sites -n 20` on node4 |
+| Every site is down with the cause "edge" | node1 or its Caddy is off. The applications may be fine: the outage's cause is read from the direct question |
+| A site is down, and opens in a browser | the check expects one exact status on one path (`path`, `status` in `pulse_sites`): did the site change its first page? |
+| A site has no memory or version | its container was renamed: `containers` in `pulse_sites` against `docker ps` on that node |
+| Over WireGuard only the public sites show | the dashboard was opened by its public name: open `http://10.44.0.4:8088/sites` |
 | The receiver does not start | `sudo docker logs pulse-receiver` on node4. It validates the catalog and the hardware profiles at startup, and stops on a bad entry. Fix `pulse.yml` and run the playbook |
 | A temperature is missing after a reboot | hwmon numbers follow probe order. Run the playbook, which finds the sensor again. The same after a kernel or hardware change |
 | "Commit these first" | The role refuses uncommitted changes to the receiver or the dashboard |

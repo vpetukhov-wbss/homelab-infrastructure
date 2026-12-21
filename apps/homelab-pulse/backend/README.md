@@ -361,6 +361,55 @@ by it, so an answer made from the state before a push never replaces the push.
 Samples older than 90 seconds, or that break a limit (16 KiB, the field sets), give
 `unavailable`. The route answers `503` until the first projection is ready.
 
+### Sites
+
+`GET /api/v1/sites.json` and the hub event `SitesUpdated` carry every site the caller may
+see: state, last check, speed, uptime, certificate, memory and version.
+`/api/v1/sites/{alias}.json` adds the days, the outages and the containers, and
+`/api/v1/sites/{alias}/{1h|24h|7d|30d}.json` the course of the response time. The catalog
+is private configuration, a list of at most 16 entries with at most 12 containers each:
+
+```sh
+export Dashboard__SiteChecker=demo-edge             # the node whose agent asks the sites
+export Dashboard__OwnerNetworks__0=10.0.0.0/24      # who is the owner; private networks only
+export Dashboard__Sites__0__Alias=shop
+export Dashboard__Sites__0__Name=Shop
+export Dashboard__Sites__0__About="The demo shop"
+export Dashboard__Sites__0__Icon=globe
+export Dashboard__Sites__0__Access=public           # or private: a stranger gets 404, as for an unknown name
+export Dashboard__Sites__0__Detail=full             # or status: a stranger sees only state, speed, uptime, certificate
+export Dashboard__Sites__0__Url=https://shop.example.invalid/
+export Dashboard__Sites__0__Node=demo-edge
+export Dashboard__Sites__0__Containers__0__Name=web
+export Dashboard__Sites__0__Containers__0__Node=demo-edge
+export Dashboard__Sites__0__Containers__0__Source=k0123456789ab   # the agent's alias of the container
+export Dashboard__Sites__0__Containers__0__Main=true              # its version is the site's version
+```
+
+**Who sees what.** The answer differs by caller, so every one is `no-store`. The owner is a
+request whose address (after the trusted proxies) is inside `OwnerNetworks`, whose `Host` is
+an IP address or the name of a site in the catalog, and whose `Origin`, when sent, is the
+same host. The last two stop a stranger's page in the owner's own browser. Anyone else is
+a stranger, the home's LAN included. `SitePublicView` alone decides what a stranger is told,
+for the routes and the hub: a connection joins the group `owner` or `public` when it opens.
+On a public site with full detail, a version is published only when it is a commit of ours.
+
+**What the numbers mean.** Two failed checks in a row are an outage, which starts at the
+first of them; one is only a failed check, unless it is the first of all or the first
+after a silence: then nothing says that the site works, and it is shown as down. Over 90 seconds without a check the state is
+`unknown`, and more than two minutes without one is a silence: neither working time nor an outage.
+Days before the first check hold no checks and are shown as "no data". The speed is the
+median, with the 90th percentile beside it. A check that arrives late, or twice, is put in
+its place and the day and outages are made again.
+
+**Storage.** The two sections leave the stored sample. The checks (35 days, and always the
+newest), the days and the outages (400 days) go to three tables of their own. The last
+readings of the containers, the last check's parts and the certificates stay in memory and
+fill again within a sample after a restart.
+Answers that go through many checks are made one at a time, to the end even when the reader
+has left, and held for 5 seconds to 15 minutes, so the number of readers does not reach the
+database.
+
 ## Health signals
 
 Overview nodes, machine details and individual service readings expose a typed

@@ -1,0 +1,94 @@
+<div class="who">
+  <span class="tile">
+    <app-site-glyph [name]="site().icon" />
+    <span class="state-dot" [class]="site().state" aria-hidden="true"></span>
+  </span>
+  <div class="name">
+    <h3>
+      <a [routerLink]="['/sites', site().alias]">{{ site().name }}</a>
+    </h3>
+    <p>{{ site().about }}</p>
+  </div>
+  @if (site().url; as url) {
+    <a
+      class="open"
+      [href]="url"
+      target="_blank"
+      rel="noopener"
+      [attr.aria-label]="'Open ' + site().name + ' in a new tab'"
+      ><span>Open</span><app-site-glyph name="out"
+    /></a>
+  }
+</div>
+
+<div class="answer" [class.told]="told()">
+  <div>
+    @switch (site().state) {
+      @case ('down') {
+        <strong class="failed">
+          Down
+          @if (site().since; as since) {
+            for <span>{{ span(since) }}</span>
+          }
+        </strong>
+        <p>
+          {{ cause(site().cause) }}
+          @if (site().lastCheck?.directMilliseconds; as direct) {
+            <br />Asked directly, the app answers in <span>{{ ms(direct) }}</span>
+          }
+        </p>
+      }
+      @case ('unknown') {
+        <strong class="silent">{{
+          site().lastCheck ? 'Not checked lately' : 'Not checked yet'
+        }}</strong>
+        @if (site().lastCheck; as last) {
+          <p>last check {{ ago(last.at) }}</p>
+        }
+      }
+      @default {
+        @if (site().lastCheck; as last) {
+          @if (last.milliseconds !== null) {
+            <strong class="ms" [appFresh]="last.at">
+              <span class="sr-only">Up, </span>{{ number(last.milliseconds)
+              }}<small>&ngsp;{{ unit(last.milliseconds) }}</small>
+            </strong>
+            <p>to answer</p>
+          } @else {
+            <strong class="failed">One check failed</strong>
+            <p>one more in a row and it counts as down</p>
+          }
+        }
+      }
+    }
+  </div>
+  @if (points().length > 1) {
+    <app-spark-line [points]="points()" [pause]="0.07" />
+  }
+</div>
+
+@if (facts().length) {
+  <dl>
+    @for (fact of facts(); track fact.label) {
+      <div>
+        <dt>{{ fact.label }}</dt>
+        <dd>{{ fact.value }}</dd>
+      </div>
+    }
+  </dl>
+}
+
+<div class="month">
+  <div class="day-strip" aria-hidden="true">
+    @for (day of days(); track $index) {
+      <span class="day-bar" [class]="day"></span>
+    }
+  </div>
+  <p>
+    @if (uptime(); as text) {
+      <span>{{ counted() }}</span><span>{{ text }} up</span>
+    } @else {
+      <span>No checks counted yet</span>
+    }
+  </p>
+</div>

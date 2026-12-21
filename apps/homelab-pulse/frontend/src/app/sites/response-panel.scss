@@ -1,0 +1,130 @@
+.panel-heading {
+  flex-wrap: wrap;
+}
+.heat {
+  display: grid;
+  grid-template-columns: 50px minmax(0, 1fr);
+  margin-top: 16px;
+}
+.axis {
+  position: relative;
+  height: 190px;
+  color: var(--mute);
+  font: 400 11px var(--mono);
+}
+.axis span {
+  position: absolute;
+  right: 9px;
+  transform: translateY(-50%);
+  white-space: nowrap;
+}
+.plot {
+  grid-area: 1 / 2 / 3;
+}
+.cells {
+  position: relative;
+  height: 190px;
+}
+.cells svg {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+}
+.cells p {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+}
+.layer {
+  --share: calc(8% + var(--bright) * 92%);
+  fill: color-mix(in oklab, var(--mint) var(--share), var(--card));
+  background: color-mix(in oklab, var(--mint) var(--share), var(--card));
+}
+.median {
+  fill: none;
+  stroke: var(--text);
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+.median.rim {
+  stroke: var(--bg);
+  stroke-width: 4.5;
+  opacity: 0.6;
+}
+/* Nobody asked: neither fast nor slow, and not a failure. */
+.unchecked {
+  background: repeating-linear-gradient(135deg, #22324a 0 1px, transparent 1px 6px);
+}
+.cells .unchecked {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+}
+/* A line of its own for what was not answered: its place says so, not only its colour. */
+.failures {
+  position: relative;
+  height: 10px;
+  margin-top: 5px;
+  border-radius: 2px;
+  background: #17232f;
+}
+.failures span {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  min-width: 2px;
+  border-radius: 2px;
+  background: #dc3c3d;
+}
+.failures-name {
+  grid-area: 2 / 1;
+  height: 15px;
+  padding: 5px 9px 0 0;
+  color: var(--mute);
+  font: 400 11px/10px var(--mono);
+  text-align: right;
+}
+.chart-axis {
+  grid-column: 2;
+  font-size: 11px;
+}
+.column {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: 3px;
+  outline: 1.5px solid var(--text);
+  background: rgb(242 246 251 / 0.07);
+  pointer-events: none;
+}
+.site-legend {
+  margin-top: 12px;
+}
+.site-legend span {
+  width: 14px;
+  height: 10px;
+  border-radius: 2px;
+}
+.site-legend .ramp {
+  display: inline-flex;
+  gap: 2px;
+  width: auto;
+}
+.ramp i {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+}
+.site-legend .middle {
+  height: 2px;
+  background: var(--text);
+}
+.site-legend .failed {
+  background: #dc3c3d;
+}
+.site-legend .unchecked {
+  outline: 1px solid #22324a;
+}

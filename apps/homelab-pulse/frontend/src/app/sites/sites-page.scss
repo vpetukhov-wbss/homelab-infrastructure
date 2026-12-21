@@ -1,0 +1,59 @@
+.edge-down {
+  margin-bottom: 26px;
+  padding: 12px 16px;
+  border: 1px solid #7a3038;
+  border-radius: 12px;
+  background: #2b181f;
+  color: #ffc4c0;
+}
+.edge-down strong {
+  color: #ff9c96;
+}
+.checked {
+  color: var(--mute);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.site-group {
+  margin-top: 34px;
+}
+h2 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+h2 app-site-glyph {
+  color: var(--mute);
+}
+.site-cards {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+app-site-card {
+  flex: 1 1 440px;
+  min-width: 0;
+}
+.private app-site-card {
+  flex-basis: 290px;
+}
+@media (min-width: 1500px) {
+  app-site-card {
+    flex-basis: 600px;
+  }
+  .private app-site-card {
+    flex-basis: 360px;
+  }
+}
+@media (max-width: 1310px) {
+  .private app-site-card {
+    flex-basis: 400px;
+  }
+}
+@media (max-width: 860px) {
+  app-site-card,
+  .private app-site-card {
+    flex-basis: 100%;
+  }
+}

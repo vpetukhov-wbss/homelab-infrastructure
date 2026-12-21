@@ -1,0 +1,187 @@
+.path {
+  position: relative;
+  margin: 10px 0 24px;
+}
+ol {
+  display: flex;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.stop {
+  position: relative;
+  flex: 1;
+  display: grid;
+  justify-items: center;
+  align-content: start;
+  gap: 2px;
+  min-width: 0;
+  text-align: center;
+}
+/* The wire to the next stop. Past the broken one it is dashed: the check did not go there. */
+.stop:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  top: 25px;
+  left: 50%;
+  width: 100%;
+  border: 0 solid var(--line);
+  border-top-width: 2px;
+}
+.stop.broken::after,
+.stop.beyond::after {
+  border-style: dashed;
+}
+.square {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  margin-bottom: 7px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--elevate);
+  color: var(--sub);
+  font-size: 24px;
+}
+.broken .square {
+  border-color: #dc3c3d;
+  background: #2b181f;
+  color: #ff9c96;
+}
+.beyond .square {
+  border-style: dashed;
+  color: var(--mute);
+}
+.cross {
+  position: absolute;
+  top: -8px;
+  right: -8px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #dc3c3d;
+  box-shadow: 0 0 0 2px var(--card);
+  fill: none;
+  stroke: #fff;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+strong {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+small {
+  color: var(--mute);
+  font-size: 12.5px;
+}
+.broken small {
+  color: #ff9c96;
+}
+.bead {
+  position: absolute;
+  z-index: 2;
+  top: 0;
+  left: 0;
+  width: 12px;
+  height: 12px;
+  margin: -6px 0 0 -6px;
+  border-radius: 50%;
+  background: var(--mint);
+  box-shadow: 0 0 0 4px var(--card);
+  opacity: 0;
+  pointer-events: none;
+}
+.bead.failed {
+  background: #ff6b67;
+}
+.connect {
+  background: #3d5471;
+}
+.encrypt {
+  background: #486283;
+}
+.wait {
+  background: #547194;
+}
+.download {
+  background: #6180a6;
+}
+.split {
+  display: flex;
+  gap: 2px;
+}
+.split span {
+  flex: 0 1 0;
+  min-width: 3px;
+  height: 28px;
+  border-radius: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: #061e18;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 28px;
+  white-space: nowrap;
+}
+.split .largest {
+  padding-left: 10px;
+}
+.split .largest,
+.key.largest {
+  background: var(--mint);
+}
+.site-legend {
+  margin-top: 11px;
+}
+.key {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+}
+.site-legend .uncounted {
+  display: block;
+  color: var(--mute);
+}
+.uncounted b {
+  margin: 0 6px;
+}
+.outcome.failed {
+  color: #ff9c96;
+}
+@media (max-width: 600px) {
+  .path {
+    margin-bottom: 20px;
+  }
+  ol {
+    flex-direction: column;
+    gap: 16px;
+  }
+  .stop {
+    grid-template-columns: 44px minmax(0, 1fr);
+    justify-items: start;
+    align-content: center;
+    gap: 0 14px;
+    text-align: left;
+  }
+  .square {
+    grid-row: span 2;
+    width: 44px;
+    height: 44px;
+    margin: 0;
+    border-radius: 13px;
+    font-size: 21px;
+  }
+  strong {
+    align-self: end;
+  }
+  .stop:not(:last-child)::after {
+    top: 44px;
+    left: 21px;
+    width: 0;
+    height: 16px;
+    border-width: 0 0 0 2px;
+  }
+}

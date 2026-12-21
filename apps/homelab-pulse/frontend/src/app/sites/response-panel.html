@@ -1,0 +1,155 @@
+<div class="panel-heading">
+  <div>
+    <h2>Response time</h2>
+    <p>Brighter means that more checks took that long. The line is the middle answer.</p>
+  </div>
+  <div class="segments" role="group" aria-label="Response time window">
+    @for (item of windows; track item) {
+      <button type="button" [attr.aria-pressed]="window() === item" (click)="choose(item)">
+        {{ item }}
+      </button>
+    }
+  </div>
+</div>
+@let now = history();
+@let drawn = map();
+@if (now && drawn) {
+  <div class="heat">
+    <div class="axis" aria-hidden="true">
+      @for (mark of drawn.axis; track mark.top) {
+        <span [style.top.%]="mark.top">{{ mark.text }}</span>
+      }
+    </div>
+    <div
+      #plot
+      class="plot"
+      tabindex="0"
+      role="img"
+      [attr.aria-label]="words()"
+      (pointerdown)="point($event)"
+      (pointermove)="point($event)"
+      (pointerleave)="leave($event)"
+      (pointercancel)="hovered.set(null)"
+      (blur)="hovered.set(null)"
+      (keydown.arrowleft)="step(-1, $event)"
+      (keydown.arrowright)="step(1, $event)"
+    >
+      <div class="cells">
+        @for (gap of drawn.unchecked; track $index) {
+          <span class="unchecked" [style.left.%]="gap.left" [style.width.%]="gap.width"></span>
+        }
+        <svg
+          [attr.viewBox]="'0 0 ' + drawn.columns * cell + ' ' + drawn.rows * cell"
+          preserveAspectRatio="none"
+          aria-hidden="true"
+        >
+          @for (layer of drawn.layers; track $index) {
+            @if (layer) {
+              <path [style.--bright]="($index + 1) / levels" class="layer" [attr.d]="layer" />
+            }
+          }
+          <path class="median rim" [attr.d]="drawn.median" />
+          <path class="median" [attr.d]="drawn.median" />
+        </svg>
+        @if (!drawn.answered) {
+          <p>All of these checks failed.</p>
+        }
+      </div>
+      <div class="failures">
+        @for (part of drawn.failures; track $index) {
+          <span [style.left.%]="part.left" [style.width.%]="part.width"></span>
+        }
+      </div>
+      @if (picked(); as at) {
+        <span class="column" [style.left.%]="at.left" [style.width.%]="at.width"></span>
+        <div
+          class="chart-tooltip"
+          [class.flip]="at.left > 55"
+          [style.--at]="at.left + at.width / 2 + '%'"
+        >
+          <strong>{{ time(at.bucket.startedAt) }}</strong>
+          <ul>
+            @if (at.bucket.median !== null) {
+              <li>
+                Middle answer<b>{{ ms(at.bucket.median) }}</b>
+              </li>
+              <li>
+                9 of 10 under<b>{{ ms(at.bucket.p90) }}</b>
+              </li>
+            }
+            @if (at.bucket.checks) {
+              <li>
+                Checks<b>{{ at.bucket.checks }}</b>
+              </li>
+              @if (at.bucket.failed) {
+                <li>
+                  Failed<b>{{ at.bucket.failed }}</b>
+                </li>
+              }
+            } @else {
+              <li>No checks</li>
+            }
+          </ul>
+        </div>
+      }
+    </div>
+    <span class="failures-name" aria-hidden="true">failed</span>
+    <div class="chart-axis" aria-hidden="true">
+      <span>{{ time(now.buckets[0].startedAt) }}</span><span>now</span>
+    </div>
+  </div>
+  <p class="sr-only" role="status">{{ said() }}</p>
+  <ul class="site-legend">
+    <li>
+      <span class="ramp" aria-hidden="true">
+        @for (bright of [0.25, 0.5, 0.75, 1]; track bright) {
+          <i class="layer" [style.--bright]="bright"></i>
+        }</span
+      >few to many checks
+    </li>
+    <li><span class="middle" aria-hidden="true"></span>Middle answer</li>
+    <li><span class="failed" aria-hidden="true"></span>Failed</li>
+    @if (drawn.unchecked.length) {
+      <li><span class="unchecked" aria-hidden="true"></span>No checks</li>
+    }
+  </ul>
+  <details class="chart-table" (toggle)="table.set($any($event.target).open)">
+    <summary>Show as a table</summary>
+    @if (table()) {
+      <div>
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">From</th>
+              <th scope="col">Middle answer</th>
+              <th scope="col">9 of 10 under</th>
+              <th scope="col">Checks</th>
+              <th scope="col">Failed</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (row of rows(); track row.startedAt) {
+              <tr>
+                <th scope="row">{{ time(row.startedAt) }}</th>
+                <td>{{ ms(row.median) }}</td>
+                <td>{{ ms(row.p90) }}</td>
+                <td>{{ row.checks }}</td>
+                <td>{{ row.failed }}</td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    }
+  </details>
+} @else {
+  <p class="empty-chart" role="status">
+    {{
+      now
+        ? 'No checks in this window yet.'
+        : failed()
+          ? 'This history is temporarily unavailable.'
+          : 'Loading history…'
+    }}
+  </p>
+}

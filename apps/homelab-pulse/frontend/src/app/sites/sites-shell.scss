@@ -1,0 +1,187 @@
+/* The row with every site. It stays in sight while the page under it scrolls. */
+html:has(.site-rail) {
+  scroll-padding-top: 64px;
+}
+app-sites-shell {
+  display: block;
+}
+.site-rail {
+  position: sticky;
+  z-index: 3;
+  top: 0;
+  background: var(--header);
+  border-bottom: 1px solid var(--line);
+}
+.site-rail-row {
+  --left: 0px;
+  --right: 0px;
+  /* What is only read out is placed inside the row, and so cut off with it. */
+  position: relative;
+  display: flex;
+  overflow-x: auto;
+  padding: 0 clamp(8px, 3.2vw, 46px);
+  /* What the keys bring into sight stops short of the faded end. */
+  scroll-padding: 0 56px;
+  scrollbar-width: none;
+  mask-image: linear-gradient(
+    90deg,
+    transparent,
+    #000 var(--left),
+    #000 calc(100% - var(--right)),
+    transparent
+  );
+}
+.site-rail-row.more-left {
+  --left: 52px;
+}
+.site-rail-row.more-right {
+  --right: 52px;
+}
+.site-rail-row::-webkit-scrollbar {
+  display: none;
+}
+.site-rail a {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 2px 11px 0;
+  border-bottom: 2px solid transparent;
+  color: var(--sub);
+  font-size: 13px;
+  font-weight: 500;
+}
+.site-rail a:hover {
+  color: var(--text);
+}
+.site-rail a[aria-current] {
+  border-color: var(--mint);
+  color: var(--text);
+}
+.site-rail a:focus-visible {
+  outline-offset: -3px;
+}
+.site-rail-lock {
+  flex: none;
+  display: flex;
+  align-items: center;
+  padding: 0 5px 0 12px;
+  color: var(--mute);
+  font-size: 15px;
+}
+
+/* The state has a shape of its own besides its colour: full, a diamond, hollow. */
+.state-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--mint);
+}
+.state-dot.down {
+  border-radius: 1px;
+  background: #ff6b67;
+  transform: rotate(45deg);
+}
+.state-dot.unknown {
+  border: 2px solid var(--mute);
+  background: transparent;
+}
+
+.site-content {
+  width: min(1440px, 100%);
+  margin: 0 auto;
+  padding: 36px clamp(24px, 3.89vw, 56px) 40px;
+}
+.site-content:focus {
+  outline: none;
+}
+.site-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: space-between;
+  gap: 16px 24px;
+  margin-bottom: 26px;
+}
+.site-head p {
+  margin-top: 10px;
+  font-size: 16px;
+}
+.site-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.site-content .chip {
+  font-size: 12px;
+}
+.chip.bad {
+  background: #3a1c22;
+  color: #ff9c96;
+}
+.site-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  padding: 0;
+  list-style: none;
+  color: var(--sub);
+  font-size: 12px;
+}
+.site-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.site-legend b {
+  color: var(--text);
+  font: 500 12px var(--mono);
+}
+
+/* A day: all answered, some, none, and nobody asked. The height tells them apart as well. */
+.day-strip {
+  display: flex;
+  align-items: end;
+  gap: 2px;
+  height: 20px;
+}
+.day-bar {
+  flex: 1;
+  min-width: 1px;
+  height: 100%;
+  border-radius: 2px;
+  background: #3e9a89;
+}
+.day-bar.part {
+  height: 72%;
+  background: var(--amber);
+}
+.day-bar.down {
+  height: 44%;
+  background: #dc3c3d;
+}
+.day-bar.none {
+  height: 3px;
+  border-radius: 1px;
+  background: #3a4c63;
+}
+
+@media (min-width: 1360px) {
+  .site-content {
+    width: min(1720px, 100%);
+  }
+}
+@media (max-width: 760px) {
+  .site-content {
+    padding: 18px 18px 32px;
+  }
+  .site-head {
+    margin-bottom: 20px;
+  }
+  .site-head p {
+    font-size: 14px;
+  }
+}

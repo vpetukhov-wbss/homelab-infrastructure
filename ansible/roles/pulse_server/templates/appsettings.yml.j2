@@ -67,3 +67,27 @@ Dashboard:
 {% endif %}
 {% endfor %}
 {% endfor %}
+  # Who sees the private sites: a request from these networks, WireGuard only. The home's LAN is
+  # not among them on purpose.
+  OwnerNetworks:
+    - {{ wg_overlay_cidr }}
+    - {{ wg_remote_cidr | default('10.44.1.0/24') }}
+  SiteChecker: {{ pulse_server_host }}
+  Sites:
+{% for site in pulse_sites %}
+    - Alias: {{ site.alias | to_json }}
+      Name: {{ site.name | to_json }}
+      About: {{ site.about | to_json }}
+      Icon: {{ site.icon | to_json }}
+      Access: {{ site.access | to_json }}
+      Detail: {{ site.detail | to_json }}
+      Url: {{ ('https://' ~ site.fqdn ~ '/') | to_json }}
+      Node: {{ pulse_nodes[site.node].alias | to_json }}
+      Containers:
+{% for item in site.containers %}
+        - Name: {{ item.name | to_json }}
+          Node: {{ pulse_nodes[site.node].alias | to_json }}
+          Source: k{{ (item.container | hash('sha1'))[:12] }}
+          Main: {{ loop.first | to_json }}
+{% endfor %}
+{% endfor %}

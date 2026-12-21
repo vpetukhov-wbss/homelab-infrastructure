@@ -213,14 +213,10 @@ internal sealed class HistoryProjection(TelemetryDbContext database, MachineCata
         return values.Sum(item => item.Point.CpuUsagePercent!.Value * weights[item.Key]!.Value) / totalWeight;
     }
 
-    // No machine here has a petabyte: a bad or hostile agent's value is left out of the fleet
-    // sum, which would otherwise overflow and stop the receiver.
-    private const long ImplausibleMemoryBytes = 1L << 50;
-
     private static (long? Used, long? Total) Memory(IReadOnlyList<(string Key, MachineHistoryPoint Point)> points)
     {
-        var values = points.Where(item => item.Point.MemoryUsedBytes <= ImplausibleMemoryBytes
-            && item.Point.MemoryTotalBytes <= ImplausibleMemoryBytes).ToArray();
+        var values = points.Where(item => item.Point.MemoryUsedBytes <= HostTelemetry.ImplausibleMemoryBytes
+            && item.Point.MemoryTotalBytes <= HostTelemetry.ImplausibleMemoryBytes).ToArray();
         return values.Length == 0 ? (null, null) : (values.Sum(item => item.Point.MemoryUsedBytes!.Value), values.Sum(item => item.Point.MemoryTotalBytes!.Value));
     }
 

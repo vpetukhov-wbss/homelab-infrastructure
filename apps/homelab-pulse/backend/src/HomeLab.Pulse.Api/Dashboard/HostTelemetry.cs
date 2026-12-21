@@ -92,6 +92,10 @@ internal static class HostTelemetry
         Bytes(source, totalKey) is { } total && Bytes(source, availableKey) is { } available && available <= total
             ? (total, total - available) : (null, null);
 
+    // No machine here has a petabyte: a bad or hostile agent's value is left out of every sum, which would
+    // otherwise overflow and stop the receiver.
+    internal const long ImplausibleMemoryBytes = 1L << 50;
+
     internal static long? Bytes(JsonElement source, string key)
     {
         var element = Property(source, key);
