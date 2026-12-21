@@ -58,6 +58,7 @@ export interface Site {
   state: SiteState;
   /** Since when: the start of the outage, or the start of the checks without an outage or a gap. */
   since: string | null;
+  /** What stands in the way now; null for a site that does not publish it. */
   cause: SiteCause | null;
   lastCheck: SiteCheck | null;
   recent: SiteRecent | null;
@@ -101,6 +102,7 @@ export interface SiteContainer {
 export interface SiteOutage {
   startedAt: string;
   endedAt: string | null;
+  /** What broke first: the site's own `cause` may be another by now. */
   cause: SiteCause | null;
 }
 
