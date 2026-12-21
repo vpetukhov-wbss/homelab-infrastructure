@@ -750,6 +750,15 @@ booted without a watchdog. The role now asks which driver owns `watchdog0`.
   all four nodes to report. Found in the code while node1 was off (2026-12-21), before a release met it. It
   now waits only for the machines that answer on SSH, names the rest, and `pulse.yml` uses the hardware
   profile the receiver already has of a machine it cannot read.
+- **A test that fails by chance stops node4's deploys.** node4 takes a commit only when its CI is green, and about
+  one run in ten failed on good code (seen on 2026-12-15 and 2026-12-21). GitHub shows a log only to those signed
+  in, and 15 runs on node4, some with the processor squeezed, found nothing. A temporary branch whose workflow ran
+  the suite six times on each of 16 of GitHub's machines named the three tests in five minutes. A failed test's
+  name is now in a public annotation:
+  `curl -s https://api.github.com/repos/<owner>/<repository>/check-runs/<job id>/annotations`.
+- **SQLite's .NET driver looks at a locked database again only every 150 ms.** Pulse's receiver gives a writer one
+  second, so of ten at the same moment the last could get a 503 (measured 2026-12-21; of five, none waited longer
+  than 0.62 s). An agent keeps such a sample and sends it again; a visit is not counted.
 
 ### Toolchain mechanics
 

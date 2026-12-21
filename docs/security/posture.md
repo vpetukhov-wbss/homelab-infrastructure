@@ -170,8 +170,9 @@ different answers, so what decides between them is a security control:
 - **What is checked.** The `pulse_server` role asks as a stranger on every deploy and fails if a private name, or
   anything of the owner's about the company's two sites, is in the list of sites. The page's own code holds no
   list of sites: it draws what the receiver tells it. On 2026-12-21 the list, the routes and the live connection
-  were asked live as a stranger, as the owner, and as the owner's browser with another page's `Origin`. The path
-  through node1's Caddy is not checked yet, because node1 was off.
+  were asked live as a stranger, as the owner, and as the owner's browser with another page's `Origin`; then the
+  same through the public name, the router's port forward and node1's Caddy, where a forged `X-Forwarded-For` or
+  `Origin` changed nothing.
 
 Both containers run with a read-only root, no capabilities, `no-new-privileges`, memory and
 pids limits, as unprivileged users. The nginx base image is pinned by digest.
