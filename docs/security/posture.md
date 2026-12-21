@@ -302,6 +302,30 @@ the public listener on the LAN address, which the router forwards to since 2026-
 private one on the overlay address. The legacy `wg0` port and its SSH rule were removed on
 2026-12-04.
 
+### Geoblock (Israel and Cato Networks)
+
+Added 2026-12-21 on the owner's order. Every packet whose **source** is an Israeli address
+(the RIPE NCC registry) or one of Cato Networks' published PoP ranges is dropped before
+anything else sees it: a separate nftables table, `inet homelab_geoblock`, hooked at the
+raw priority, ahead of conntrack, ufw and Docker's DNAT (so it also covers the ports
+Docker publishes, which ufw does not decide). Role `geoblock`, unit `homelab-geoblock`,
+lists in `ansible/roles/geoblock/files/`, runbook [`geoblock.md`](../runbooks/geoblock.md).
+
+- **Deployed:** node2, node3, node4. **Not yet on node1**, the one machine facing the
+  Internet: it was down (no answer on the LAN or the overlay) when this was applied, and
+  the role runs there with `security.yml` or `geoblock.yml` once it is back.
+- **Verified:** the table and its hook are read back from the kernel; on node4 a packet
+  with an Israeli source and one with a Cato source, sent from a network namespace, were
+  dropped (the counters rose by 3 and 3) and a neutral source got its replies. The role
+  refuses to load while a WireGuard peer's public address is on a list.
+- **Not verified:** that it survives a reboot (the unit is enabled and ordered before
+  Docker; a reboot needs the owner's go-ahead).
+- **Limits:** it is a source filter, not a country detector. A Cato customer's dedicated
+  egress addresses are not published, so a Cato client on one gets through. An Israeli
+  user behind a VPN or a non-Israeli address does too. Replies from a listed address to
+  an outgoing connection of ours are dropped as well. Lists age: rebuild with
+  `scripts/refresh-geoblock-lists.py` (nothing does it on a schedule yet).
+
 ### netconsole (node3)
 
 node1 and node2 send their kernel console messages to node3 (UDP 6666 and 6667), so a

@@ -1,0 +1,43 @@
+# Managed by Ansible (homelab), role geoblock. Loaded atomically by homelab-geoblock.service.
+# Declare, then delete, then declare again: one transaction, idempotent, nothing is
+# unprotected in between.
+table inet {{ geoblock_table }}
+delete table inet {{ geoblock_table }}
+table inet {{ geoblock_table }} {
+  set il_v4 {
+    type ipv4_addr
+    flags interval
+    auto-merge
+    elements = {
+{% for n in geoblock_il_v4 %}
+      {{ n }}{{ ',' if not loop.last }}
+{% endfor %}
+    }
+  }
+  set il_v6 {
+    type ipv6_addr
+    flags interval
+    auto-merge
+    elements = {
+{% for n in geoblock_il_v6 %}
+      {{ n }}{{ ',' if not loop.last }}
+{% endfor %}
+    }
+  }
+  set cato_v4 {
+    type ipv4_addr
+    flags interval
+    auto-merge
+    elements = {
+{% for n in geoblock_cato_v4 %}
+      {{ n }}{{ ',' if not loop.last }}
+{% endfor %}
+    }
+  }
+  chain prerouting {
+    type filter hook prerouting priority {{ geoblock_priority }}; policy accept;
+    ip saddr @il_v4 counter drop comment "Israel"
+    ip6 saddr @il_v6 counter drop comment "Israel"
+    ip saddr @cato_v4 counter drop comment "Cato Networks"
+  }
+}

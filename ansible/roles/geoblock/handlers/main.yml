@@ -1,0 +1,8 @@
+---
+- name: Reload geoblock
+  ansible.builtin.systemd:
+    name: homelab-geoblock
+    state: restarted
+    daemon_reload: true
+  become: true
+  when: not ansible_check_mode
