@@ -149,7 +149,7 @@ nginx in front:
   request's full address and `User-Agent`, as they did before the counter. Docker's
   json-file logs limit them by size only (3 × 10 MB per container).
 
-**Sites page** (built 2026-12-21, [runbook](../runbooks/pulse.md#sites)). The same public origin gives two
+**Sites page** (live since 2026-12-21, [runbook](../runbooks/pulse.md#sites)). The same public origin gives two
 different answers, so what decides between them is a security control:
 - **What a stranger gets.** The four sites that are open to the Internet anyway. Of the company's site and
   portal: whether they work, how fast, the uptime, the outages without their cause and the certificate's
@@ -169,7 +169,9 @@ different answers, so what decides between them is a security control:
   includes the containers on node4, as for the visitor counter.
 - **What is checked.** The `pulse_server` role asks as a stranger on every deploy and fails if a private name, or
   anything of the owner's about the company's two sites, is in the list of sites. The page's own code holds no
-  list of sites: it draws what the receiver tells it.
+  list of sites: it draws what the receiver tells it. On 2026-12-21 the list, the routes and the live connection
+  were asked live as a stranger, as the owner, and as the owner's browser with another page's `Origin`. The path
+  through node1's Caddy is not checked yet, because node1 was off.
 
 Both containers run with a read-only root, no capabilities, `no-new-privileges`, memory and
 pids limits, as unprivileged users. The nginx base image is pinned by digest.
@@ -433,7 +435,7 @@ parses GitHub's answers. A flaw there yields a read-only Actions token for two r
 no network beyond the Internet, and no private file on this machine: the unit sees neither the
 company's checkout nor the agent's state.
 
-**Sites producer** (built 2026-12-21, [runbook](../runbooks/pulse.md#sites)). `pulse-sites.service` on node4 asks every portal
+**Sites producer** (live since 2026-12-21, [runbook](../runbooks/pulse.md#sites)). `pulse-sites.service` on node4 asks every portal
 and site for one page every 15 s. It holds no secret: its settings are names and addresses, and it presents no login.
 - an account of its own (`pulse-sites`), no capabilities, no new privileges, a system-call filter, a read-only
   system but `/run/pulse-sites`, `MemoryMax=96M`; the other producers' output, the agent's settings and state, the
@@ -443,7 +445,9 @@ and site for one page every 15 s. It holds no secret: its settings are names and
   already translated to the container's address when the filter sees the packet. So it can reach any container
   on node4: more than it needs, and it cannot be narrowed while Docker picks the addresses. Not reachable: the Internet, the LAN and loopback;
 - it validates certificates in full (the company proxy's own authority is trusted for the direct question
-  only), follows no redirect and keeps no body; the agent checks its output again, field by field.
+  only), follows no redirect and keeps no body; the agent checks its output again, field by field;
+- checked from inside the live unit on 2026-12-21: the Internet, the router, loopback and node2 give no answer, the
+  hidden paths and the deployer's GitHub token give `EACCES`, `/usr` is read-only, no IPv6 and no capabilities.
 
 The containers' memory and processor need no new right: the Docker producer names the cgroup of an allowlisted container,
 and the unprivileged agent reads its world-readable files.

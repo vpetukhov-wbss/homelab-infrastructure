@@ -8,7 +8,10 @@ export function isStill(): boolean {
   );
 }
 
-/** Lights a number up for a moment when it comes from another check than the one before. */
+/**
+ * Lights a number up for a moment when it comes from another check than the one before: in mint,
+ * or in what the element's own `--fresh` says, because a failure must not flash green.
+ */
 @Directive({ selector: '[appFresh]' })
 export class Fresh {
   /** What tells one check from the next. */
@@ -20,7 +23,7 @@ export class Fresh {
     afterRenderEffect(() => {
       const check = this.appFresh();
       if (before !== undefined && check !== before && !isStill()) {
-        element.animate([{ color: 'var(--mint)' }, {}], 900);
+        element.animate([{ color: 'var(--fresh, var(--mint))' }, {}], 900);
       }
       before = check;
     });
