@@ -26,15 +26,19 @@
 			idle 2m
 		}
 	}
-	# Caddy's own messages, a failed request among them, carry no address: the company's
-	# invitation and document addresses hold their tokens. The access logs below are
-	# separate loggers. The company's sites have none but the count of the visits, whose
-	# line has no address either.
+	# Caddy's own messages, a failed request among them, carry no link: the company's
+	# invitation and document links hold their tokens, and a Referer header can hold one too,
+	# so the headers go as well. The visitor's address is cut to its network part.
+	# No site has an access log of its own (the owner's decision, 2026-12-22): the only
+	# access logger is the count of the visits below, whose line is cut the same way.
 	log {
 		format filter {
 			wrap console
 			fields {
 				request>uri delete
+				request>headers delete
+				request>remote_ip ip_mask 24 48
+				request>client_ip ip_mask 24 48
 			}
 		}
 	}
@@ -200,10 +204,6 @@ http://:8080 {
 	respond "{{ site.name }}: not deployed yet" 503
 {% endif %}
 	encode gzip
-	log {
-		output stdout
-		format console
-	}
 {% if edge_visits and site.fqdn in edge_visits_names %}
 	import visits
 {% endif %}

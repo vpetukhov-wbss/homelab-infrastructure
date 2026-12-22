@@ -42,9 +42,10 @@ part of this repository; this runbook covers only how the homelab carries it.
 - The kit sends its own security headers and compresses. node1 adds nothing to the public
   names but removes `Server`. On the private listener it sets `X-Frame-Options` only when
   the upstream sent none, so the administration's `DENY` stays.
-- No URI is logged on node1: the portal's addresses carry invitation tokens. The company
-  names have no access log, and the global log filter deletes `request>uri` from Caddy's
-  own messages.
+- No URI is logged on node1: the portal's addresses carry invitation tokens. No name there
+  has an access log of its own (the count of the visits gets a line without the link, and the
+  portal sends it none), and the global log filter deletes `request>uri` and the headers (a
+  `Referer` can hold a link) from Caddy's own messages and cuts the address to its /24.
 - The administration is under the homelab wildcard, so its name is not in Certificate
   Transparency logs and it has no route on the public listener at all.
 
