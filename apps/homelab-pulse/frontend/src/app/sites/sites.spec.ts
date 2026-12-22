@@ -1,5 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Site, SiteRequest, SiteTraffic, Sites } from './sites-contracts';
+import {
+  SecurityBan,
+  SecuritySnapshot,
+  Site,
+  SiteRequest,
+  SiteTraffic,
+  Sites,
+} from './sites-contracts';
 import {
   certificateDays,
   certificateText,
@@ -15,6 +22,7 @@ import {
   uptimeSpan,
   uptimeText,
   utcDay,
+  validSecurity,
   validSites,
 } from './sites';
 
@@ -155,6 +163,30 @@ describe('A snapshot of the sites', () => {
     delete older.countedAt;
     delete older.sites[0].traffic;
     expect(validSites(older)).toBe(true);
+  });
+});
+
+describe('A snapshot of security', () => {
+  const ban: SecurityBan = { jail: 'sshd', country: 'US', at: now };
+  const current: SecuritySnapshot = { recent: [ban], home: 'BG' };
+
+  it('refuses what it cannot read', () => {
+    const broken: unknown[] = [
+      null,
+      'security',
+      { ...current, recent: null },
+      { ...current, recent: [null] },
+      { ...current, recent: [{ ...ban, jail: undefined }] },
+      { ...current, recent: [{ ...ban, country: undefined }] },
+      { ...current, recent: [{ ...ban, at: 'whenever' }] },
+      { ...current, home: 1 },
+    ];
+    for (const next of broken) {
+      expect(validSecurity(next)).toBe(false);
+    }
+    expect(validSecurity(current)).toBe(true);
+    expect(validSecurity({ ...current, recent: [] })).toBe(true);
+    expect(validSecurity({ ...current, home: null })).toBe(true);
   });
 });
 

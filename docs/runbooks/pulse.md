@@ -26,6 +26,7 @@ Pulse sends no alerts. Alerts to the phone stay with the `alerts` role
 | `pulse-sites.timer`: asks every portal and site for one page, through the edge and straight from the application ([Sites](#sites)) | node4 only, every 15 s | `pulse-sites`, no secret; its IP filter reaches only the edge, the applications and Docker's ranges | nothing |
 | `pulse-visits.service`: counts the visits to the sites from Caddy's shortened lines ([visits](#sites-visits-and-the-map)) | node1 only, always running, started before Docker | `pulse-visits`, no secret, no network at all | a Unix socket, `/run/pulse-visits/in/caddy.sock`, for Caddy only |
 | `pulse-countries.timer`: rebuilds the counter's table of countries from the five registries' public lists | node1 only, once a month | `pulse-visits`; **the other Pulse unit with Internet egress**, to the registries, with every private address cut off | nothing |
+| `pulse-fail2ban.timer`: reads fail2ban's own recent bans, by jail and country ([Security map](#security-map)) | every node, every 60 s | `pulse-fail2ban`, with the `adm` group while it runs; no network | nothing |
 | receiver, container `pulse-receiver` (.NET, SQLite) | node4, Compose project `pulse` in `/opt/homelab/pulse` | uid 1654 | `10.44.0.4:5080`: agents' ingest `/internal/v1/telemetry`, the API, `/health/*` |
 | dashboard, container `pulse-web` (Angular, served by nginx) | node4, same project | uid 101 | `10.44.0.4:8088`: `/`, `/api/`, `/hubs/` (SignalR); `/internal/*` and `/health/*` answer 404 |
 | public name `pulse.homelab.<domain>` | Caddy on node1, public listener (`edge_public_sites`) | — | proxies to `http://10.44.0.4:8088`, with HSTS |
@@ -443,6 +444,72 @@ unavailable, and the page says so. To stop it too, also set `visits: none` on ev
 counted". The receiver's migration `AddSiteTraffic` only adds tables, so an older receiver runs on the same
 database.
 
+## Security map
+
+**State:** the producer and the agent change are live on all four nodes since 2026-12-22
+(`PENDING-COMMIT`); the receiver and dashboard change go live with the same commit's merge. Checked live on
+the agent side that day:
+- a safe, reversible test ban (`fail2ban-client set sshd banip 1.1.1.1`, unbanned at once) came through on
+  node1 as `{"jail": "sshd", "country": "AU", "at": "..."}`, with no address anywhere in the snapshot or the
+  journal;
+- `pulse-fail2ban.timer` active and its first reading `available` on all four nodes;
+- the agent's graceful fallback for an older receiver: with the receiver not yet updated, every sample with a
+  `security` section was rejected once and resent without it (`WARNING Receiver rejected a sample; sending it
+  without security`), so nothing else in the sample was lost meanwhile.
+
+A public map on the Sites page (not nested in a site's own page, since it is not about any one site): fail2ban's
+own recent bans, as a comet arc from the banned address's country to the lab, like a SOC wall display. The
+owner asked for this after a voice call about showing an attack on the page, and after asking whether the AI
+could counter-attack — declined outright, as unauthorised and illegal action against a third party, regardless
+of the address being usually forged or itself a victim. What was built instead only shows what fail2ban and
+`ufw` already decided on their own; nothing here acts back toward an address. The owner then chose it **public**:
+the same content for the owner and a stranger, on the same footing as the machines' CPU and memory.
+
+Only the sshd jail feeds the map. Two things are deliberately left out, both on the owner's go-ahead of
+2026-12-21/22:
+- **geoblock's Israel/Cato-Networks drop.** That is a standing policy decision, not a response to anything the
+  address did; showing it as "attacked" would be false and needlessly provocative.
+- **Any other intrusion signal.** Caddy and the sites behind it have no request-rate or pattern detection of
+  their own today, so the map can only ever be as busy as real SSH scanning makes it.
+
+**How a ban is read.** A new account, `pulse-fail2ban`, runs a oneshot unit once a minute
+(`pulse-fail2ban.service`/`.timer`) that tails `/var/log/fail2ban.log` (group `adm`, granted to the unit by
+`SupplementaryGroups=`, the same mechanism `pulse-docker` uses for the Docker socket; no change to
+`/etc/group`), matches fail2ban's own `NOTICE ... [sshd] Ban <address>` line, looks the address up in the same
+table of countries the visits map uses (built by `pulse-countries`, now provisioned on all four nodes rather
+than only where visits are counted), and writes a jail name, a country and a time to
+`/run/pulse-fail2ban/security.json` — the address stops there. The main agent sends this snapshot like any
+other, capped at 50 recent bans; the receiver (`SecurityPublication`) keeps up to 200 of them for 6 hours, in
+memory only, deduplicated so the same ban reported again on a later tick is kept once. Nothing is written to a
+database, and a restart of the receiver loses the backlog, by design: this is a live, approximate picture, not
+a record of attacks. The frontend never animates what was already on the map when the page opened, only a ban
+that arrives afterward.
+
+**Cost** (2026-12-22, measured live on node1; the others are the same size of log and so cheaper still):
+
+| | |
+|---|---|
+| producer, once a minute | about 0.5 s of CPU each run (roughly 0.9% of one core on average), one short-lived process, no network |
+| its reading | well under 1 kB; the agent takes at most 2 kB of it |
+| table of countries | shared with the visits map; no added cost since it is now built on all four nodes regardless |
+| receiver | a list of at most 200 small records, kept 6 hours; not measured separately from the receiver's existing baseline, as it is well under what the visits feature already added |
+
+**Check:**
+~~~bash
+# On any node: the producer runs and its last reading is available
+systemctl is-active pulse-fail2ban.timer
+cat /run/pulse-fail2ban/security.json
+# From any node over WireGuard: the map's current bans, the same for a stranger
+curl -s http://10.44.0.4:8088/api/v1/security.json | jq
+curl -s -H 'X-Forwarded-For: 192.0.2.1' http://10.44.0.4:8088/api/v1/security.json | jq
+# Expect: identical
+~~~
+
+**Stop it.** `pulse_agent_security_map: false` for a node (its host_vars) and
+[Deploy](#deploy) remove the producer's units from that node; `/var/lib/pulse-visits` and the `pulse-visits`
+account are left in place if the visits map still needs them there. The map then simply shows no new bans from
+that node; the receiver's own map keeps showing whatever the other nodes still report.
+
 ## Visitors
 
 **State:** deployed 2026-12-13 (`e8006f1`). Checked live that day:
@@ -714,6 +781,10 @@ cd ~/Projects/homelab-infrastructure/ansible && ~/homelab/.venv/bin/ansible-play
 The agents keep up to 512 samples, or 24 hours, while the receiver is away. At one sample
 every 15 s that covers about two hours. They deliver the backlog when it returns.
 
+The [security map](#security-map)'s bans are not in this file, on purpose: they live only in the receiver's
+memory, 6 hours, and are gone on its restart or on a redeploy. Nothing is lost by that restore procedure that
+was not already going to age out within the hour.
+
 ## Troubleshooting
 
 | Symptom | First step |
@@ -731,6 +802,7 @@ every 15 s that covers about two hours. They deliver the backlog when it returns
 | "The count of the visits has not come for a while" | the counter is down, or Caddy has not been connected to it for 30 s. On node1: `journalctl -u pulse-visits -n 20` (it says when Caddy connects and when it has gone) and the [check](#sites-visits-and-the-map) of the connection; `docker logs caddy 2>&1 \| grep -c http.log.access.visits` counts the lines that went to Caddy's own log meanwhile. Run `playbooks/edge.yml` (it gives Caddy the log and waits for the connection), then node1's agent (first row) |
 | A site's visits stay at zero while it is used | Caddy sends nothing for that name: is it counted (`visits: counted` in `pulse_sites`, or one of its `other_names`)? Run `playbooks/edge.yml` after a change |
 | Every country is "Not known" | no table yet: `ls -l /var/lib/pulse-visits/countries-v4.txt` on node1, then `sudo systemctl start pulse-countries` and `journalctl -u pulse-countries` |
+| The security map never shows a ban | check `fail2ban-client status sshd` actually bans on that node first; then `systemctl is-active pulse-fail2ban.timer` and `journalctl -u pulse-fail2ban -n 20` on it, and `cat /run/pulse-fail2ban/security.json` |
 | Over WireGuard only the public sites show | the dashboard was opened by its public name: open `http://10.44.0.4:8088/sites` |
 | The receiver does not start | `sudo docker logs pulse-receiver` on node4. It validates the catalog and the hardware profiles at startup, and stops on a bad entry. Fix `pulse.yml` and run the playbook |
 | A temperature is missing after a reboot | hwmon numbers follow probe order. Run the playbook, which finds the sensor again. The same after a kernel or hardware change |

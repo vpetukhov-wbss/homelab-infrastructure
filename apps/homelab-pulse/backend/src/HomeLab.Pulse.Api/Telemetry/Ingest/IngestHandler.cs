@@ -1,12 +1,14 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using HomeLab.Pulse.Api.Dashboard.Security;
 using HomeLab.Pulse.Api.Dashboard.Sites;
 using HomeLab.Pulse.Api.Telemetry.Persistence;
 
 namespace HomeLab.Pulse.Api.Telemetry.Ingest;
 
 internal sealed class IngestHandler(
-    TelemetryValidator validator, ITelemetryStore store, SiteRecorder sites, SiteTrafficRecorder visits, TimeProvider clock)
+    TelemetryValidator validator, ITelemetryStore store, SiteRecorder sites, SiteTrafficRecorder visits,
+    SecurityRecorder security, TimeProvider clock)
 {
     private static readonly JsonDocumentOptions JsonOptions = new()
     {
@@ -44,6 +46,7 @@ internal sealed class IngestHandler(
             var accepted = new SiteSample(agentId, observedAt, receivedAt, document.RootElement.GetProperty("values"));
             await sites.RecordAsync(accepted, cancellationToken);
             await visits.RecordAsync(accepted, cancellationToken);
+            await security.RecordAsync(accepted, cancellationToken);
             return IngestResult.Accepted;
         }
     }

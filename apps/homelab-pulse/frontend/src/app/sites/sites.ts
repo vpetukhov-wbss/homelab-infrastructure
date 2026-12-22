@@ -1,5 +1,7 @@
 import { formatDate } from '@angular/common';
 import {
+  SecurityBan,
+  SecuritySnapshot,
   Site,
   SiteCause,
   SiteRequest,
@@ -126,6 +128,29 @@ export function newerSites(current: Sites | undefined, next: Sites): Sites | und
   const made = Date.parse(next.publishedAt) - Date.parse(current.publishedAt);
   if (made !== 0) return made > 0 ? next : current;
   return Date.parse(next.generatedAt) >= Date.parse(current.generatedAt) ? next : current;
+}
+
+function validBan(value: unknown): value is SecurityBan {
+  const ban = value as SecurityBan | null;
+  return (
+    typeof ban === 'object' &&
+    ban !== null &&
+    typeof ban.jail === 'string' &&
+    typeof ban.country === 'string' &&
+    time(ban.at)
+  );
+}
+
+/** A security snapshot this page knows how to read. */
+export function validSecurity(value: unknown): value is SecuritySnapshot {
+  const snapshot = value as SecuritySnapshot | null;
+  return (
+    typeof snapshot === 'object' &&
+    snapshot !== null &&
+    Array.isArray(snapshot.recent) &&
+    snapshot.recent.every(validBan) &&
+    (snapshot.home === null || typeof snapshot.home === 'string')
+  );
 }
 
 /**

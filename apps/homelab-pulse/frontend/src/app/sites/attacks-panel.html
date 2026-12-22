@@ -1,0 +1,35 @@
+<div class="panel-heading">
+  <div>
+    <h2>Recent attacks</h2>
+    <p>
+      fail2ban's own bans of the last 6 hours, by the country the banned address is registered to.
+      @if (bans().length) {
+        An arc is a ban just made.
+      }
+    </p>
+  </div>
+</div>
+<div class="world">
+  <div class="map" role="img" [attr.aria-label]="words()">
+    <svg [attr.viewBox]="'0 0 ' + width + ' ' + height" aria-hidden="true">
+      <path class="land" [attr.d]="land" />
+      @for (arc of arcs(); track arc.id) {
+        <path class="arc" pathLength="1" [attr.d]="arc.path" />
+      }
+      @if (homeMark(); as at) {
+        <circle class="home" [attr.cx]="at.x" [attr.cy]="at.y" r="1.7" />
+      }
+    </svg>
+  </div>
+  @if (listed().length) {
+    <ol class="rank">
+      @for (ban of listed(); track ban.jail + ban.country + ban.at) {
+        <li>
+          {{ ban.name }}<b>{{ ban.time }}</b>
+        </li>
+      }
+    </ol>
+  } @else {
+    <p class="rank" role="status">No bans in the last 6 hours.</p>
+  }
+</div>

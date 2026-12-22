@@ -75,6 +75,7 @@ class Config:
     sites_snapshot: str | None = None
     site_containers_snapshot: str | None = None
     visits_snapshot: str | None = None
+    security_snapshot: str | None = None
 
     @classmethod
     def load(cls, path: Path) -> "Config":
@@ -121,6 +122,9 @@ class Config:
         visits_snapshot = agent.get("visits_snapshot") or None
         if not all(Path(value).is_absolute() for value in (sites_snapshot, site_containers_snapshot, visits_snapshot) if value):
             raise ValueError("Site snapshot paths must be absolute")
+        security_snapshot = agent.get("security_snapshot") or None
+        if security_snapshot and not Path(security_snapshot).is_absolute():
+            raise ValueError("Security snapshot path must be absolute")
         sqlite_databases = _aliases(parser, "sqlite_databases")
         local_paths = (*filesystems.values(), *temperatures.values(), *fans.values(), *smart_snapshots.values())
         if not all(Path(value).is_absolute() for value in local_paths):
@@ -147,7 +151,7 @@ class Config:
             _private_probe_url(agent.get("gitea_health_url", ""), "Gitea health", suffix="/api/healthz"),
             docker_snapshots, docker_volume_snapshots, actions_snapshot, _tls_settings(parser), nginx_access_log,
             docker_application_snapshots, releases, pipeline_snapshots, sites_snapshot, site_containers_snapshot,
-            visits_snapshot,
+            visits_snapshot, security_snapshot,
         )
 
 

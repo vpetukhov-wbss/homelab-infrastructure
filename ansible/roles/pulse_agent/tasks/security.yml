@@ -1,0 +1,96 @@
+---
+# The public map of fail2ban's own bans (jail sshd today; geoblock is a standing policy, not a
+# response to anything, and is never read here). The producer reads /var/log/fail2ban.log by its
+# own account's group membership, granted by the unit, not by this account's own; it writes only a
+# jail name, a country and a time, never an address (role fail2ban; the table of countries,
+# provided above regardless of this setting).
+- name: Provide the fail2ban bans producer
+  when: pulse_agent_security_map | default(true)
+  block:
+    - name: Create the restricted producer account
+      ansible.builtin.user:
+        name: pulse-fail2ban
+        group: pulse-agent
+        system: true
+        create_home: false
+        shell: /usr/sbin/nologin
+
+    - name: Install the bans producer units
+      ansible.builtin.template:
+        src: "{{ item }}.j2"
+        dest: "/etc/systemd/system/{{ item }}"
+        owner: root
+        group: root
+        mode: "0644"
+      loop:
+        - pulse-fail2ban.service
+        - pulse-fail2ban.timer
+
+    - name: Enable the bans producer timer
+      ansible.builtin.systemd_service:
+        name: pulse-fail2ban.timer
+        daemon_reload: true
+        enabled: true
+        state: started
+      ignore_errors: "{{ ansible_check_mode }}"
+
+    - name: Run the producer once now
+      ansible.builtin.command:
+        argv: [systemctl, start, pulse-fail2ban.service]
+      changed_when: true
+      when: not ansible_check_mode
+
+    - name: Wait for a first available reading
+      ansible.builtin.shell: |
+        for _ in $(seq 15); do
+          grep -q '"status": "available"' /run/pulse-fail2ban/security.json 2>/dev/null && exit 0
+          sleep 2
+        done
+        exit 1
+      register: pulse_agent_security_available
+      changed_when: false
+      failed_when: false
+      when: not ansible_check_mode
+
+    - name: Assert that the producer can read fail2ban's own log
+      ansible.builtin.assert:
+        that:
+          - pulse_agent_security_available.rc == 0
+        fail_msg: >-
+          pulse-fail2ban could not read /var/log/fail2ban.log; see `journalctl -u pulse-fail2ban`
+          on {{ inventory_hostname }}.
+        quiet: true
+      when: not ansible_check_mode
+
+- name: Remove the fail2ban bans producer from a node that no longer wants it
+  when: not (pulse_agent_security_map | default(true))
+  block:
+    - name: Look for its timer
+      ansible.builtin.stat:
+        path: /etc/systemd/system/pulse-fail2ban.timer
+      register: pulse_agent_security_unit
+
+    - name: Stop and disable it
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        enabled: false
+        state: stopped
+      loop:
+        - pulse-fail2ban.timer
+        - pulse-fail2ban.service
+      when: pulse_agent_security_unit.stat.exists
+
+    - name: Remove its units
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/systemd/system/pulse-fail2ban.service
+        - /etc/systemd/system/pulse-fail2ban.timer
+      register: pulse_agent_security_removed
+
+    # Not a handler: the removal is over when this block is, not at the end of the play.
+    - name: Forget the removed units  # noqa: no-handler
+      ansible.builtin.systemd_service:
+        daemon_reload: true
+      when: pulse_agent_security_removed.changed

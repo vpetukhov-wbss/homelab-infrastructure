@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { routes } from '../app.routes';
 import { OverviewStore } from '../pulse/overview-store';
 import {
+  SecuritySnapshot,
   Site,
   SiteDetail,
   SiteHistory,
@@ -23,11 +24,18 @@ class FakeOverview {
   readonly live = signal(false);
   readonly status = computed(() => (this.live() ? 'Live' : 'Polling'));
   push: ((snapshot: Sites) => void) | undefined;
+  pushSecurity: ((snapshot: SecuritySnapshot) => void) | undefined;
 
-  listen(event: string, handler: (snapshot: Sites) => void): () => void {
-    expect(event).toBe('SitesUpdated');
-    this.push = handler;
-    return () => (this.push = undefined);
+  listen<T>(event: string, handler: (payload: T) => void): () => void {
+    if (event === 'SitesUpdated') {
+      this.push = handler as unknown as (snapshot: Sites) => void;
+      return () => (this.push = undefined);
+    }
+    if (event === 'SecurityUpdated') {
+      this.pushSecurity = handler as unknown as (snapshot: SecuritySnapshot) => void;
+      return () => (this.pushSecurity = undefined);
+    }
+    throw new Error(`Unexpected event: ${event}`);
   }
 }
 
@@ -207,6 +215,8 @@ function history(
 }
 
 const list = '/api/v1/sites.json';
+const securityList = '/api/v1/security.json';
+const noSecurity: SecuritySnapshot = { recent: [], home: null };
 let overview: FakeOverview;
 let http: HttpTestingController;
 let harness: RouterTestingHarness;
@@ -241,8 +251,9 @@ async function open(address: string): Promise<void> {
   await settle();
 }
 
-async function answer(snapshot: Sites): Promise<void> {
+async function answer(snapshot: Sites, security: SecuritySnapshot = noSecurity): Promise<void> {
   http.expectOne(list).flush(snapshot);
+  http.expectOne(securityList).flush(security);
   await settle();
 }
 
@@ -440,6 +451,38 @@ describe('The page with every site', () => {
     await settle();
     await answer(owner(4, { inner: { state: 'down', since: at(0) } }));
     expect(all('.site-head .chip')).toEqual(['2 of 3 up, 1 down']);
+  });
+
+  it('draws an arc for a ban fail2ban just made, by the country of the address banned', async () => {
+    const animate = vi.fn(() => ({ cancel: () => undefined }));
+    Object.defineProperty(Element.prototype, 'animate', { value: animate, configurable: true });
+    try {
+      await answer(owner(), { recent: [{ jail: 'sshd', country: 'US', at: at(-60) }], home: 'BG' });
+      const map = () => root().querySelector('app-attacks-panel')!;
+      // What was there when the bans were first seen has not just been made.
+      expect(map().querySelectorAll('.arc')).toHaveLength(0);
+      expect(read(map())).toContain('United States');
+
+      overview.pushSecurity?.({
+        recent: [
+          { jail: 'sshd', country: 'US', at: at(-60) },
+          { jail: 'sshd', country: 'US', at: at(0) },
+        ],
+        home: 'BG',
+      });
+      await settle();
+      expect(map().querySelectorAll('.arc')).toHaveLength(1);
+    } finally {
+      delete (Element.prototype as Partial<Element>).animate;
+    }
+  });
+
+  it('shows a stranger the same map of fail2ban’s own bans as the owner', async () => {
+    await answer(stranger(), {
+      recent: [{ jail: 'sshd', country: 'US', at: at(-60) }],
+      home: 'BG',
+    });
+    expect(read(root().querySelector('app-attacks-panel'))).toContain('United States');
   });
 });
 

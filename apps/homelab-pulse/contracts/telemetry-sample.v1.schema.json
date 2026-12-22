@@ -100,6 +100,7 @@
         "sites": { "$ref": "#/$defs/sitesReading" },
         "siteContainers": { "$ref": "#/$defs/siteContainersReading" },
         "visits": { "$ref": "#/$defs/visitsReading" },
+        "security": { "$ref": "#/$defs/securityReading" },
         "tls": {
           "$ref": "#/$defs/tlsReading"
         },
@@ -472,6 +473,33 @@
       },
       "if": { "required": ["country"] },
       "then": { "properties": { "visit": { "const": true }, "from": { "const": "person" } } }
+    },
+    "securityReading": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status"],
+      "properties": {
+        "status": { "enum": ["available", "unavailable", "stale"] },
+        "observedAt": { "$ref": "#/$defs/utcTime" },
+        "bans": { "type": "array", "maxItems": 50, "items": { "$ref": "#/$defs/securityBan" } }
+      },
+      "if": { "properties": { "status": { "const": "available" } } },
+      "then": { "required": ["observedAt", "bans"] },
+      "else": {
+        "propertyNames": { "enum": ["status", "observedAt"] },
+        "if": { "properties": { "status": { "const": "stale" } } },
+        "then": { "required": ["observedAt"] }
+      }
+    },
+    "securityBan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["jail", "country", "at"],
+      "properties": {
+        "jail": { "$ref": "#/$defs/alias" },
+        "country": { "type": "string", "pattern": "^[A-Z]{2}$" },
+        "at": { "$ref": "#/$defs/utcTime" }
+      }
     },
     "siteContainer": {
       "type": "object",

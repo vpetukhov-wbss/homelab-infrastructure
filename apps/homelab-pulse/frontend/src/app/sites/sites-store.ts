@@ -4,8 +4,8 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { finalize } from 'rxjs';
 import { OverviewStore } from '../pulse/overview-store';
 import { elapsedSeconds } from '../pulse/pipelines';
-import { Sites } from './sites-contracts';
-import { HOLD_LIMIT_MS, newerSites, sitesNow, validSites } from './sites';
+import { SecuritySnapshot, Sites } from './sites-contracts';
+import { HOLD_LIMIT_MS, newerSites, sitesNow, validSecurity, validSites } from './sites';
 
 interface Held {
   snapshot: Sites;
@@ -26,6 +26,7 @@ export class SitesStore {
   private readonly held = signal<Held | undefined>(undefined);
   private readonly failure = signal(false);
   private readonly clock = signal(performance.now());
+  private readonly security = signal<SecuritySnapshot | undefined>(undefined);
   private fetching = false;
   private refreshQueued = false;
 
@@ -38,6 +39,9 @@ export class SitesStore {
     return !!held && this.clock() - held.receivedAt > HOLD_LIMIT_MS;
   });
   readonly sites = computed(() => sitesNow(this.snapshot()?.sites ?? [], this.stale()));
+  /** fail2ban's own bans of the last 6 hours, by jail and country, never the address. */
+  readonly bans = computed(() => this.security()?.recent ?? []);
+  readonly securityHome = computed(() => this.security()?.home ?? null);
 
   constructor() {
     const stop = this.overview.listen<Sites>('SitesUpdated', (snapshot) => {
@@ -46,17 +50,39 @@ export class SitesStore {
       const owner = this.snapshot()?.owner;
       if (owner === undefined || owner === snapshot?.owner) this.apply(snapshot);
     });
-    const polling = setInterval(() => this.refresh(), 15_000);
+    const stopSecurity = this.overview.listen<SecuritySnapshot>('SecurityUpdated', (snapshot) => {
+      if (validSecurity(snapshot)) this.security.set(snapshot);
+    });
+    const polling = setInterval(() => {
+      this.refresh();
+      this.refreshSecurity();
+    }, 15_000);
     const ticking = setInterval(() => this.clock.set(performance.now()), 1000);
     this.lifetime.onDestroy(() => {
       stop();
+      stopSecurity();
       clearInterval(polling);
       clearInterval(ticking);
     });
     // The first look, and one more whenever the connection comes back: what was pushed meanwhile is lost.
     effect(() => {
-      if (this.live() || !this.held()) untracked(() => this.refresh());
+      if (this.live() || !this.held()) {
+        untracked(() => {
+          this.refresh();
+          this.refreshSecurity();
+        });
+      }
     });
+  }
+
+  private refreshSecurity(): void {
+    if (this.lifetime.destroyed) return;
+    this.http
+      .get<SecuritySnapshot>('/api/v1/security.json', { cache: 'no-store' })
+      .pipe(takeUntilDestroyed(this.lifetime))
+      .subscribe((snapshot) => {
+        if (validSecurity(snapshot)) this.security.set(snapshot);
+      });
   }
 
   refresh(): void {

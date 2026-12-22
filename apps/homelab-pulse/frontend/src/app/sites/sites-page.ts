@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
+import { AttacksPanel } from './attacks-panel';
 import { LanesPanel } from './lanes-panel';
 import { SiteCard } from './site-card';
 import { SiteGlyph } from './site-glyph';
@@ -7,7 +8,7 @@ import { SitesStore } from './sites-store';
 
 @Component({
   selector: 'app-sites-page',
-  imports: [LanesPanel, SiteCard, SiteGlyph],
+  imports: [AttacksPanel, LanesPanel, SiteCard, SiteGlyph],
   templateUrl: './sites-page.html',
   styleUrl: './sites-page.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

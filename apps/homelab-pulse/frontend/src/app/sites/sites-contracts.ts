@@ -207,3 +207,18 @@ export interface SiteBucket {
   /** What visitors asked for in that time, by how it was answered; null: not counted or not published. */
   requests: SiteRequestCounts | null;
 }
+
+/** One of fail2ban's own bans: the jail it is from and the country the address is registered to. */
+export interface SecurityBan {
+  jail: string;
+  country: string;
+  at: string;
+}
+
+/** `/api/v1/security.json`, and the `SecurityUpdated` push: the same for the owner and a stranger. */
+export interface SecuritySnapshot {
+  /** The bans of the last 6 hours, each one only once, in no particular order. */
+  recent: SecurityBan[];
+  /** The country the lab is in, as the arcs' shared destination; null where it is not configured. */
+  home: string | null;
+}

@@ -646,6 +646,32 @@ failed authentication attempts, not scanners that disconnect before trying. `ign
 loopback, the overlay and the controller's own address — **not** the whole LAN, which is
 hostile and must be bannable. The role fails the play if that policy does not hold.
 
+### Public map of fail2ban's own bans (Pulse)
+
+Since 2026-12-22 the Sites page shows a world map of the sshd jail's own recent bans, as an
+arc from the banned address's country to the lab, like a SOC wall display. It is **public**:
+the same page content for the owner and a stranger, by the owner's own choice (the homelab is
+there to be shown, on the same footing as the machines' CPU and memory). What it is built from,
+and what it deliberately leaves out:
+
+- **Source: fail2ban's `sshd` jail log only.** A new account, `pulse-fail2ban`, reads
+  `/var/log/fail2ban.log` (group `adm`, granted through `SupplementaryGroups=`, the same
+  mechanism `pulse-docker` uses for the Docker socket — no change to `/etc/group`) and keeps,
+  in `/run/pulse-fail2ban/security.json`, only each recent ban's jail name, the country the
+  banned address is registered to, and the time: never the address.
+- **Geoblock is not on this map, and must not be.** Role `geoblock` drops Israel and Cato
+  Networks addresses by a standing policy decision, not because they attacked anything;
+  labelling that traffic "attacked" on a public page would be false and needlessly
+  provocative. Only genuine jail bans are shown.
+- **No other intrusion detection exists today.** Caddy and the sites behind it have no
+  request-rate or pattern detection of their own, so the map can only ever be as busy as real
+  SSH scanning makes it — it is meant to be sparse and honest, not a constant show.
+- **Kept 6 hours, in memory only**, at the receiver (`SecurityPublication`); nothing is
+  written to the database, and a restart of the receiver loses the backlog. The frontend never
+  animates what was already on the map when it was opened, only what arrives afterward.
+- No counter-attack, no active response: this map only shows what fail2ban and `ufw` already
+  decided on their own; nothing here acts back toward an address.
+
 ### LXD
 
 Ubuntu's installer puts the first account in the `lxd` group. Where
