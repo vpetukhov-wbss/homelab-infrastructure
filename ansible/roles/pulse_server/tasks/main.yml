@@ -276,6 +276,23 @@
         | reject('none') | list | length) > 0
   when: not ansible_check_mode
 
+# The dashboard's nginx keeps no log of the visitors (the owner's decision, 2026-12-22). The checks
+# above came as 192.0.2.1, the way a visitor comes through the edge: nginx must have written that
+# address nowhere.
+- name: Read what the dashboard's nginx wrote during these checks
+  ansible.builtin.command:
+    argv: [docker, logs, --since, 10m, pulse-web]
+  register: pulse_web_log
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Assert that the dashboard's nginx kept no visitor's address
+  ansible.builtin.assert:
+    that: "'192.0.2.1' not in (pulse_web_log.stdout ~ pulse_web_log.stderr)"
+    fail_msg: The dashboard's nginx logged a visitor's address; its nginx.conf must keep no access log.
+    quiet: true
+  when: not ansible_check_mode
+
 # The agents queue their samples while the receiver starts; within a minute every node
 # should be reporting.
 #
