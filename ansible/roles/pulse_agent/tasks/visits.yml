@@ -137,9 +137,31 @@
             fail_msg: See `journalctl -u pulse-visits` on {{ inventory_hostname }}.
             quiet: true
 
+        # Caddy connects by itself, at its start and, after a restart of the counter, with its next
+        # line: the lab's checks send one every few seconds. Until role edge has given Caddy the
+        # count's log (the first deploy), the counter says the count is unavailable, not zero.
+        - name: Wait until Caddy sends to it
+          ansible.builtin.shell: |
+            for _ in $(seq 15); do
+              grep -q '"status": "available"' /run/pulse-visits/visits.json && exit 0
+              sleep 2
+            done
+            exit 1
+          register: pulse_agent_visits_sending
+          changed_when: false
+          failed_when: false
+
         - name: Say that this node counts the visits
           ansible.builtin.set_fact:
             pulse_agent_visits_counting: true
+          when: pulse_agent_visits_sending.rc == 0
+
+        - name: Say that Caddy does not send to the counter yet
+          ansible.builtin.debug:
+            msg: >-
+              The counter runs, but Caddy has not connected to it, so the count says it is unavailable.
+              Run playbooks/edge.yml: it gives Caddy the count's log and waits for the connection.
+          when: pulse_agent_visits_sending.rc != 0
 
 - name: Remove the count of the visits from a node that no longer makes it
   when: pulse_agent_visits | length == 0

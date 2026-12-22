@@ -58,11 +58,12 @@
 
 # The count of the visits (HomeLab Pulse): a short line for each request to the counter on this
 # node, cut down here. No link, no header but the browser's name, the address cut to its network
-# part. One logger for every site that imports this. The lab's own site checks are left out of
-# every access log of such a site.
+# part. One logger for every site that imports this. The lab's own site checks go to this logger
+# only, never to a site's own access log: the counter does not count them, but they keep Caddy
+# connected to it, so that the counter can tell "nobody came" from "Caddy sends nothing".
 (visits) {
 	@pulse_check header User-Agent "{{ edge_visits_check_agent }}"
-	log_skip @pulse_check
+	log_name @pulse_check visits
 	log_append ua {http.request.header.User-Agent}
 	log visits {
 		output net unix//run/pulse-visits/caddy.sock {

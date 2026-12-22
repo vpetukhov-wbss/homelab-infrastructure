@@ -14,6 +14,10 @@ whose a digest was, this program included.
 Every five seconds it writes what it counted to <output>/visits.json for the agent, and once a
 minute the counts of today to <state>/state.json, so that a restart loses none. Neither file holds
 an address, a link or a browser's name.
+
+Caddy keeps its connection open, and the lab's site checks pass through it every few seconds (they
+are not counted). While no connection has been open for half a minute, the count does not know
+whether nobody came or Caddy sends nothing, and visits.json says that it is unavailable instead.
 """
 
 import argparse
@@ -40,9 +44,12 @@ from .snapshots import write_snapshot
 SOCKET = "caddy.sock"
 SNAPSHOT = "visits.json"
 STATE = "state.json"
-# The site checks have their own place on the screens; the edge leaves them out already (log_skip).
+# The site checks have their own place on the screens. The edge sends them only here (log_name), where
+# they keep its connection: they are not counted.
 CHECK_AGENT = "HomeLab-Pulse-check/1"
 WRITE_SECONDS = 5
+# Caddy is back within about ten seconds of a restart of either side: it dials again with a line.
+CONNECTED_SECONDS = 30
 SAVE_SECONDS = 60
 TABLE_SECONDS = 300
 VISIT_SECONDS = 30 * 60
@@ -293,8 +300,15 @@ def serve(settings: dict, socket_dir: Path, output: Path, state_dir: Path, stopp
     selector.register(listener, selectors.EVENT_READ, None)
     stopping = [] if stopping is None else stopping
     print(f"Counting the visits to {len(set(hosts.values()))} sites; "
-          f"{'a table of ' + str(len(table)) + ' ranges' if table else 'no table of countries yet'}", file=sys.stderr)
+          f"{'a table of ' + str(len(table)) + ' ranges' if table else 'no table of countries yet'}; "
+          "unavailable until Caddy connects", file=sys.stderr)
     write_at = save_at = table_at = 0.0
+    connected_at: float | None = None  # monotonic: when a connection of Caddy's was last open
+    sending = False
+
+    def connected() -> bool:
+        return connected_at is not None and time.monotonic() - connected_at <= CONNECTED_SECONDS
+
     ends = time.monotonic() + stop_after if stop_after is not None else None
     try:
         while not stopping and (ends is None or time.monotonic() < ends):
@@ -303,9 +317,16 @@ def serve(settings: dict, socket_dir: Path, output: Path, state_dir: Path, stopp
                     _accept(selector, listener)
                 else:
                     _read(selector, key, visits)
+            if len(selector.get_map()) > 1:
+                connected_at = time.monotonic()
             now = time.time()
             if now >= write_at:
-                write_snapshot(output / SNAPSHOT, visits.snapshot(now))
+                if connected() != sending:
+                    sending = not sending
+                    print("Caddy is connected: counting" if sending else
+                          f"Caddy has not been connected for {CONNECTED_SECONDS} s: the count is unavailable",
+                          file=sys.stderr)
+                write_snapshot(output / SNAPSHOT, visits.snapshot(now) if sending else unavailable(now))
                 write_at = now + WRITE_SECONDS
             if now >= save_at:
                 _save_state(state_dir / STATE, visits)
@@ -317,12 +338,18 @@ def serve(settings: dict, socket_dir: Path, output: Path, state_dir: Path, stopp
     finally:
         _save_state(state_dir / STATE, visits)
         try:
-            write_snapshot(output / SNAPSHOT, visits.snapshot(time.time()))
+            now = time.time()
+            write_snapshot(output / SNAPSHOT, visits.snapshot(now) if connected() else unavailable(now))
         except OSError:
             pass
         for key in list(selector.get_map().values()):
             key.fileobj.close()
         selector.close()
+
+
+def unavailable(now: float) -> dict[str, object]:
+    """What the agent is told while Caddy sends nothing: no counts, which would be zeros nobody counted."""
+    return {"status": "unavailable", "observedAt": _stamp(now)}
 
 
 def _changed(path: Path, known: float) -> bool:

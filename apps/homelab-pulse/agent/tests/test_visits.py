@@ -7,7 +7,7 @@ import time
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from pulse_agent import countries, visits_counter
 from pulse_agent.collect import tick
@@ -247,6 +247,41 @@ class ServeTests(unittest.TestCase):
             saved = json.loads((root / "state" / visits_counter.STATE).read_text())
             self.assertEqual(sum(row[2]["answered"] for row in saved["minutes"]), 1)
 
+    def test_the_count_is_unavailable_until_caddy_connects_and_again_once_it_has_gone(self):
+        # Zeros while Caddy sends nothing would be zeros nobody counted.
+        with tempfile.TemporaryDirectory() as temp, patch.object(visits_counter, "WRITE_SECONDS", 0.05), \
+                patch.object(visits_counter, "CONNECTED_SECONDS", 0.6):
+            root = Path(temp)
+            for name in ("in", "out", "state"):
+                (root / name).mkdir()
+            stopping: list = []
+            worker = threading.Thread(target=visits_counter.serve,
+                                      args=({"hosts": HOSTS}, root / "in", root / "out", root / "state", stopping))
+            worker.start()
+            try:
+                path, written = root / "in" / visits_counter.SOCKET, root / "out" / visits_counter.SNAPSHOT
+                first = wait_for(lambda: json.loads(written.read_text()), lambda reading: reading is not None)
+                self.assertEqual(first["status"], "unavailable")
+                self.assertNotIn("sites", first)
+                self.assertEqual(visits.collect(str(written))["status"], "unavailable")
+
+                client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                client.connect(str(path))
+                client.sendall(line(ts=time.time()) + b"\n")
+                counted = wait_for(lambda: json.loads(written.read_text()),
+                                   lambda reading: reading and reading["status"] == "available"
+                                   and "shop" in reading["sites"])
+                self.assertEqual(sum(row["answered"] for row in counted["sites"]["shop"]["minutes"]), 1)
+                self.assertEqual(visits.collect(str(written))["status"], "available")
+
+                client.close()
+                gone = wait_for(lambda: json.loads(written.read_text()),
+                                lambda reading: reading and reading["status"] == "unavailable")
+                self.assertEqual(gone["status"], "unavailable")
+            finally:
+                stopping.append(True)
+                worker.join()
+
     def test_only_a_socket_is_ever_replaced(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / visits_counter.SOCKET
@@ -262,6 +297,21 @@ class ServeTests(unittest.TestCase):
                       {"hosts": {f"s{n}.example": f"s{n}" for n in range(17)}}, {"hosts": []}):
             with self.assertRaises((ValueError, KeyError)):
                 visits_counter.hosts_of(wrong)
+
+
+def wait_for(read, done, seconds=5.0):
+    """What `read` gives once `done` holds of it, or its last answer when the time is up."""
+    ends = time.monotonic() + seconds
+    value = None
+    while time.monotonic() < ends:
+        try:
+            value = read()
+        except (OSError, ValueError):
+            value = None
+        if done(value):
+            break
+        time.sleep(0.02)
+    return value
 
 
 def stamp(age=0):
