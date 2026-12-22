@@ -145,10 +145,17 @@ nginx in front:
   `User-Agent` is reduced to a short label, and the receiver logs nothing about visitors.
   nginx accepts at most 5 reports a second from all visitors together (burst 20), so many
   addresses at once cannot hold the database long enough to stall the agents' ingest.
-- **What the proxies log.** nginx on node4 keeps every request's full address, link and
-  `User-Agent` in its access log, as it did before the counter; Docker's json-file log limits it
-  by size only (3 × 10 MB). Caddy on node1 did the same until 2026-12-22, when the owner had it
-  removed (*Caddy's logs*, under the visits counter below).
+- **What the proxies log.** Nothing of the visitors since 2026-12-22, by the owner's decision.
+  nginx on node4 keeps no access log and writes no error message below `crit`: nginx names the
+  visitor's address and the link in those (13 in the six hours measured that morning, a live
+  connection cut or the receiver restarting). Caddy on node1 keeps no access log of its own
+  (*Caddy's logs*, under the visits counter below). Until then both kept every request's full
+  address, link and `User-Agent` in Docker's json-file logs (3 × 10 MB). The deploy asserts it for
+  nginx: its own checks come as `192.0.2.1`, which nginx must have written nowhere. In a
+  throwaway nginx 1.30.8 the old file wrote four access lines and three error messages with the
+  address and the links for a page, a failed API call, a missing file and a live connection; the
+  new one wrote nothing. Live after the deploy of `e4ae895`, the same requests through the public
+  name and with a forged address over the overlay left nothing either.
 
 **Sites page** (live since 2026-12-21, [runbook](../runbooks/pulse.md#sites)). The same public origin gives two
 different answers, so what decides between them is a security control:
@@ -465,7 +472,7 @@ and site for one page every 15 s. It holds no secret: its settings are names and
 **Visits counter** (live since 2026-12-22, [runbook](../runbooks/pulse.md#sites-visits-and-the-map)). Caddy on node1
 sends a line for each request to a counted name to `pulse-visits.service` on the same node. The promise to the owner:
 the count keeps neither visitors' addresses nor the links they open. Since 2026-12-22 it is also the only access
-log on node1 (*Caddy's logs*, below); Pulse's nginx on node4 still keeps its own (*What the proxies log*, above).
+log on node1 (*Caddy's logs*, below), and Pulse's nginx on node4 keeps none (*What the proxies log*, above).
 - **What Caddy sends.** Its filter cuts the line where it is made: the link, every header but the browser's name,
   the TLS details and the port are deleted, and the address is cut to its /24 (IPv6 /48). Left: the time, the
   name, method and protocol, the status, the size, the duration, the /24 and the `User-Agent`. The lab's own
@@ -690,7 +697,7 @@ already holds every ansible-vault secret, so this adds no new holder.
 | **node4's account is root on every node** | The vault password file opens the sudo passwords; the account takes logins from the Internet | M4 removes the Internet path; plan R8.9 |
 | **`docker` group = root** | The admin SSH key alone is root on node1–3; node4's account is in neither `docker` nor `lxd` | Move compose tasks to `become`, drop the group |
 | **Pulse's pipelines producer reaches the Internet** | Live since 2026-12-09 with the Pipelines screen: `pulse-pipelines.service` on node4 asks GitHub's API every 15 s with the deployer's read-only Actions token. Any public address is reachable at the IP level; a flaw in parsing GitHub's answers is in a unit with that token | Accepted. Compensating: its own account, the token only as a credential, every private address cut off by the unit's network sandbox (checked from inside the live unit's account and settings on 2026-12-09), no capabilities, a read-only system, strict re-validation in the agent ([above](#homelab-pulse-agents)) |
-| **Pulse keeps visitors' IP addresses** | Since the visitor counter (deployed 2026-12-13), the receiver stores each public visitor's address, with times and a browser label, for 30 days after the last visit. IP addresses are personal data. The public sees only the network part; the owner's networks see them in full | Accepted by the owner's decision (2026-12-12: masked publicly, full over WireGuard). Compensating: 30-day retention, no `User-Agent` and no log in the receiver, the page says what is kept, and the database is not copied anywhere ([above](#exposure-map)). Open: Pulse's nginx on node4 keeps full addresses in its access log, limited by size and not by age (Caddy's on node1 is gone since 2026-12-22); anything on node4 that reaches 8088 or 5080 sees full addresses and can name any address |
+| **Pulse keeps visitors' IP addresses** | Since the visitor counter (deployed 2026-12-13), the receiver stores each public visitor's address, with times and a browser label, for 30 days after the last visit. IP addresses are personal data. The public sees only the network part; the owner's networks see them in full | Accepted by the owner's decision (2026-12-12: masked publicly, full over WireGuard). Compensating: 30-day retention, no `User-Agent` and no log in the receiver, the page says what is kept, and the database is not copied anywhere ([above](#exposure-map)). Open: anything on node4 that reaches 8088 or 5080 sees full addresses and can name any address (the proxies' access logs, which kept them too, are gone since 2026-12-22) |
 | **The Services page tells everyone what the Sites page hides** | Found on 2026-12-21: `/api/v1/services.json` lists Vault, RabbitMQ, Gitea, the archive and the company's containers for every visitor, with state, restarts, memory and processor, since the dashboard became public (2026-12-07). The Sites pages, built later, show a stranger the public sites only | Accepted by the owner's decision (2026-12-21): they stay public, since the lab is there to be shown ([above](#exposure-map)) |
 | **Pulse's Docker producer holds the `docker` group** | `pulse-docker.service` on every node runs with the `docker` group while it inspects containers, which is root on that host. A flaw in the producer could be used as root | Accepted (2026-12-07). Compensating: no network, no capabilities, a read-only system and an allowlist of container names ([above](#homelab-pulse-agents)) |
 | **Seq's ingest keys trust the client's timestamps** | A stolen ingest key could plant events dated far in the future, and retention would not remove them until their date | No fix yet. For now no client sends logs, and both ports are on the overlay only ([runbook](../runbooks/seq.md#sources-and-keys)) |
