@@ -55,10 +55,23 @@ export function turnTo(latitude: number, longitude: number): Turn {
   };
 }
 
-/** How the globe is turned for a lab in `home`; null for a country without a place on the map. */
-export function globeTurn(home: string): Turn | null {
+/**
+ * How the globe is turned for a lab in `home`, with its middle `east` degrees further east than where
+ * it rests; null for a country without a place on the map.
+ */
+export function globeTurn(home: string, east = 0): Turn | null {
   const point = POINTS[home];
-  return point ? turnTo(point[0] - LAB_NORTH, point[1] - LAB_EAST) : null;
+  return point ? turnTo(point[0] - LAB_NORTH, point[1] - LAB_EAST + east) : null;
+}
+
+/**
+ * Where the globe's middle is after a drag of `pixels` to the right, on a globe `radius` pixels across
+ * its half: the ground under the pointer goes with it, and the middle goes west. In degrees east of
+ * where the globe rests, from -180 to 180.
+ */
+export function dragged(east: number, pixels: number, radius: number): number {
+  const turned = east - (pixels / radius) * (180 / Math.PI);
+  return ((((turned + 180) % 360) + 360) % 360) - 180;
 }
 
 function dot(a: Vector, b: Vector): number {
@@ -84,9 +97,12 @@ export function arcHeight(angle: number): number {
   return Math.min(0.42, 0.05 + 0.2 * angle);
 }
 
-/** How long an arc takes from its country to the lab, in ms: the longer the way, the longer. */
+/**
+ * How long a request takes from its country to the lab, in ms: the longer the way, the longer, and
+ * slow enough to be followed with the eye.
+ */
 export function flightMs(angle: number): number {
-  return 900 + (1600 * angle) / Math.PI;
+  return 1500 + (2500 * angle) / Math.PI;
 }
 
 /**

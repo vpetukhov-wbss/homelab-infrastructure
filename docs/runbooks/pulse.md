@@ -371,6 +371,14 @@ on a canvas only while an arc is on its way and the globe is in sight, and drops
 reader who asked that nothing move, the latest arcs stand still. The same day the map of bans under it got its
 card back: it had been drawn without one since it went live.
 
+The far side (the same day, after the owner asked how a request from the other side of the globe would show):
+what is behind the globe shows faintly through it, its land and the arcs, so an arc from there is seen from where
+it sets off and is bright once it rises past the edge. A sideways drag, with the mouse or a finger, turns the
+globe; an upward or downward one still scrolls the page, and 20 s after it is let go the globe turns back to
+where it rests. The request itself is a bright head with a tail, 1.5 to 4 s on its way, the longer the way the
+longer; a request from the lab's own country rings twice there. Seen in the local look with made-up requests from
+Japan, Singapore and Australia, on a wide screen and a phone's, turned by a drag and back, and without motion.
+
 Checked live on 2026-12-22, after the deploy of `c8d61ee` and the agents' rollout to all four machines: a request
 of a program to Pulse came with its country, for the owner and a stranger alike; a stranger still got no traffic
 of the company's two sites. Seen in a headless Chrome on node4: the owner's page through `my.`, a stranger's

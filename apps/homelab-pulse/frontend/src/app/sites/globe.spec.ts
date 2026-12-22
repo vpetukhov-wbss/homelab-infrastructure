@@ -6,6 +6,7 @@ import {
   arcHeight,
   arcPoints,
   countryVector,
+  dragged,
   globeTurn,
   gridLines,
   landVectors,
@@ -94,5 +95,21 @@ describe('The globe', () => {
     const lines = gridLines();
     expect(lines).toHaveLength(12 + 5);
     expect(lines.flat().every((point) => Math.abs(length(point) - 1) < 1e-9)).toBe(true);
+  });
+
+  it('turns by hand to its far side, the ground under the pointer going with it', () => {
+    // A drag to the right of a quarter of the globe's width turns its middle about 30° west.
+    expect(dragged(0, 100, 200)).toBeCloseTo(-28.65, 1);
+    expect(dragged(-28.65, -100, 200)).toBeCloseTo(0, 1);
+    // Round and round it stays between 180° west and 180° east.
+    expect(dragged(170, -100, 200)).toBeCloseTo(-161.35, 1);
+    expect(dragged(-170, 100, 200)).toBeCloseTo(161.35, 1);
+    // Turned so, a place to the east of the middle comes nearer to it, and one far away comes in front.
+    const resting = globeTurn('BG')!;
+    const turned = globeTurn('BG', 120)!;
+    const tokyo = vectorAt(35.7, 139.7);
+    expect(see(resting, tokyo).shown).toBe(false);
+    expect(see(turned, tokyo).z).toBeGreaterThan(0.5);
+    expect(see(turned, countryVector('BG')!).x).toBeLessThan(see(resting, countryVector('BG')!).x);
   });
 });

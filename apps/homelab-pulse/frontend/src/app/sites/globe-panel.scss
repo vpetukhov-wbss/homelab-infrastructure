@@ -18,10 +18,16 @@
   gap: 20px 40px;
   align-items: center;
 }
+/* A sideways drag turns the globe; one up or down still scrolls the page. */
 canvas {
   display: block;
   width: 100%;
   aspect-ratio: 4 / 3;
+  cursor: grab;
+  touch-action: pan-y pinch-zoom;
+}
+canvas:active {
+  cursor: grabbing;
 }
 .rank {
   margin: 0;
