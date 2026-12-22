@@ -436,7 +436,11 @@ Each service goes through `/service-onboard`, which produces:
   - [x] No access log of its own for any name on node1 (2026-12-22, the owner's decision): Pulse's and The
     Cunning Bears' full log in Caddy (every request's address and link, up to 30 MB) is gone and its lines
     cleared; Caddy's own messages keep no link, no header and only the /24. The edge role fails if a site gets
-    a log again. Pulse's nginx on node4 still keeps its own ([runbook](runbooks/pulse.md#sites-visits-and-the-map)).
+    a log again ([runbook](runbooks/pulse.md#sites-visits-and-the-map)).
+  - [x] No log of the visitors in Pulse's nginx on node4 (2026-12-22, `e4ae895`, the owner's decision): no
+    access log, and no error message below `crit`, which named the visitor and the link. The old log went with
+    the old container; the deploy fails if nginx writes a visitor's address again
+    ([runbook](runbooks/pulse.md#visitors)).
   - [ ] Sites page, **step 3**: numbers from the sites themselves (orders, documents, commits). It needs read-only
     accounts in the sites. Not started; waits for the owner's own decision.
   - [ ] Collectors for backup age, Vault's seal, quorum and replication lag, and a RabbitMQ

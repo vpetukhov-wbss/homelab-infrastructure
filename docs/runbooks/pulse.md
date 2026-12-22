@@ -394,8 +394,8 @@ duration, who, whether it began a visit, its country) stay in its memory for the
   again. Caddy's own messages, a failed request among them, keep no link and no header, and the address cut to
   its /24. Checked live: five requests to `pulse.` over the LAN left no line in Caddy's log and were counted; a
   request to the private listener under a name it does not serve left one line from Caddy's default logger, with
-  the address cut to `10.44.0.0`, no link and no header. Pulse's own nginx on node4 still logs each request in
-  full ([Visitors](#visitors)).
+  the address cut to `10.44.0.0`, no link and no header. Pulse's own nginx on node4 keeps no log of the
+  visitors either since the same day ([Visitors](#visitors)).
 
 **The table of countries.** `pulse-countries.timer` rebuilds `/var/lib/pulse-visits/countries-v4.txt` once a
 month from the public lists of the five registries (AFRINIC, APNIC, ARIN, LACNIC, RIPE NCC); the first table is
@@ -479,11 +479,19 @@ What is counted, and what is not:
 number of page loads, and a short browser label such as `Chrome · Windows`. The
 `User-Agent` itself is not stored. A row is deleted 30 days after its last visit. The total
 is stored on its own and does not go down when a row expires. An address that comes back
-after its row has expired is counted again. The receiver does not log visitors. Pulse's nginx
-on node4 does, as it did before the counter: its access log records each request with its full
-address, link and `User-Agent`, in Docker's json-file log, which is limited by size
-(3 × 10 MB), not by age. Caddy on node1 did the same until 2026-12-22; it keeps no access log
-of its own now ([Sites: visits and the map](#sites-visits-and-the-map)).
+after its row has expired is counted again. The receiver does not log visitors, and since
+2026-12-22 the proxies do not either, by the owner's decision: Pulse's nginx on node4 keeps no
+access log and writes no error message below `crit`, since nginx names the visitor's address and
+the link in those (a live connection cut, the receiver restarting: 13 in the six hours before),
+and Caddy on node1 keeps no access log of its own
+([Sites: visits and the map](#sites-visits-and-the-map)). Until then both recorded each request
+with its full address, link and `User-Agent` in Docker's json-file logs (3 × 10 MB). The deploy
+checks nginx: its own requests come as `192.0.2.1`, and nginx must have written that address
+nowhere. Checked live after the deploy of `e4ae895` (2026-12-22): requests through the public
+name and over the overlay with a forged address, a missing file among them, left nothing in
+nginx's log, and the old log, about 7,100 lines, went with the old container. When Pulse fails,
+the receiver's log (`docker logs pulse-receiver`), the count's failed requests and the Sites page
+tell it; nginx's own errors are not kept.
 
 **Cost:** about 100 bytes per address, and one small write per page load on node4's SSD.
 There is no new container or port.
