@@ -446,16 +446,20 @@ database.
 
 ## Security map
 
-**State:** the producer and the agent change are live on all four nodes since 2026-12-22
-(`0e4d919` and `eb57d31`); the receiver and dashboard change go live with node4's own redeploy after that
-merge. Checked live on the agent side that day:
-- a safe, reversible test ban (`fail2ban-client set sshd banip 1.1.1.1`, unbanned at once) came through on
-  node1 as `{"jail": "sshd", "country": "AU", "at": "..."}`, with no address anywhere in the snapshot or the
-  journal;
+**State:** live end to end since 2026-12-22 — the producer and the agent on all four nodes
+(`0e4d919` and `eb57d31`), and the receiver and dashboard from node4's own redeploy of that merge
+(`797fc3f`, 09:42 UTC). Checked live that day:
+- a safe, reversible test ban (`fail2ban-client set sshd banip 1.1.1.1`, unbanned at once), run once before
+  the redeploy and once after, came through on node1 as `{"jail": "sshd", "country": "AU", "at": "..."}`, with
+  no address anywhere in the snapshot or the journal;
 - `pulse-fail2ban.timer` active and its first reading `available` on all four nodes;
-- the agent's graceful fallback for an older receiver: with the receiver not yet updated, every sample with a
-  `security` section was rejected once and resent without it (`WARNING Receiver rejected a sample; sending it
-  without security`), so nothing else in the sample was lost meanwhile.
+- the agent's graceful fallback for an older receiver, while node4 still ran the previous image: every sample
+  with a `security` section was rejected once and resent without it (`WARNING Receiver rejected a sample;
+  sending it without security`), so nothing else in the sample was lost meanwhile; the warnings stopped the
+  moment the redeploy finished, with no further rejection since;
+- after the redeploy, the second test ban's jail, country and time reached `GET /api/v1/security.json`
+  (`home: "BG"`), byte-identical for the owner and a stranger (a spoofed `X-Forwarded-For`); `ufw` and
+  `fail2ban-client status sshd` showed no residue afterward (`Currently banned: 0`).
 
 A public map on the Sites page (not nested in a site's own page, since it is not about any one site): fail2ban's
 own recent bans, as a comet arc from the banned address's country to the lab, like a SOC wall display. The

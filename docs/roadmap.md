@@ -466,8 +466,9 @@ Each service goes through `/service-onboard`, which produces:
     by jail and country only, never an address; the same page for the owner and a stranger. Only the sshd jail
     feeds it; geoblock's Israel/Cato-Networks policy drop is deliberately left off, since it is a standing
     decision, not a response to an attack ([runbook](runbooks/pulse.md#security-map)). Kept 6 hours, in memory
-    only. Checked live with a safe, reversible test ban (`1.1.1.1`, unbanned at once): jail, country and time
-    came through correctly on all four nodes, and nothing else named the address.
+    only. Checked live end to end with a safe, reversible test ban (`1.1.1.1`, unbanned at once): jail, country
+    and time came through correctly on all four nodes and reached `GET /api/v1/security.json` after node4's
+    redeploy (`797fc3f`), the same for the owner and a stranger, and nothing else named the address.
   - [ ] Sites page, **step 3**: numbers from the sites themselves (orders, documents, commits). It needs read-only
     accounts in the sites. Not started; waits for the owner's own decision.
   - [ ] Collectors for backup age, Vault's seal, quorum and replication lag, and a RabbitMQ
