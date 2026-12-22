@@ -25,6 +25,10 @@ pulse_agent_sites_authority_container: ""
 # The visits to the sites, counted on the edge's node only: the edge's name of each counted site ->
 # its alias. Caddy there sends the counter a short line for each request (role edge, edge_visits).
 pulse_agent_visits: {}
+# The public map of fail2ban's own bans (role fail2ban, jail sshd today): by jail and the banned
+# address's country, never the address. Off turns it off on this node only; on everywhere by default,
+# since fail2ban's sshd jail already runs on every node this role does.
+pulse_agent_security_map: true
 pulse_agent_docker_volumes: {}
 pulse_agent_docker_volume_paths: {}
 pulse_agent_nginx_status_url: ""

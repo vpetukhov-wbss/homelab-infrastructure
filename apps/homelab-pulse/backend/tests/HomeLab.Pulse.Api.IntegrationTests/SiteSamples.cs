@@ -175,7 +175,14 @@ internal static class SiteSamples
         return request;
     }
 
-    public static string Sample(DateTimeOffset at, JsonObject? sites = null, JsonObject? containers = null, JsonObject? visits = null)
+    public static JsonObject Ban(string jail, string country, DateTimeOffset at) => new()
+    {
+        ["jail"] = jail, ["country"] = country, ["at"] = Stamp(at),
+    };
+
+    public static string Sample(
+        DateTimeOffset at, JsonObject? sites = null, JsonObject? containers = null, JsonObject? visits = null,
+        JsonArray? security = null)
     {
         var values = new JsonObject
         {
@@ -204,6 +211,11 @@ internal static class SiteSamples
         if (visits is not null)
         {
             values["visits"] = new JsonObject { ["status"] = "available", ["observedAt"] = Stamp(at), ["sites"] = visits.DeepClone() };
+        }
+
+        if (security is not null)
+        {
+            values["security"] = new JsonObject { ["status"] = "available", ["observedAt"] = Stamp(at), ["bans"] = security.DeepClone() };
         }
 
         return new JsonObject

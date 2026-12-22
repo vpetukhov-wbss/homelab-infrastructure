@@ -15,10 +15,13 @@
   loop_control:
     label: "{{ item.value }}"
 
-- name: Count the visits
-  when: pulse_agent_visits | length > 0
+# The table of countries is kept for the map of visits below and for the public map of fail2ban's own
+# bans (role pulse_agent, security.yml): built wherever either wants it, so it is provided here on its
+# own, ahead of and apart from the counting that follows.
+- name: Provide the table of countries
+  when: pulse_agent_security_map | default(true) or pulse_agent_visits | length > 0
   block:
-    - name: Create the account that counts (it has nothing else)
+    - name: Create the account that owns it (it has nothing else)
       ansible.builtin.user:
         name: pulse-visits
         group: pulse-agent
@@ -26,6 +29,41 @@
         create_home: false
         shell: /usr/sbin/nologin
 
+    - name: Install its units
+      ansible.builtin.template:
+        src: "{{ item }}.j2"
+        dest: "/etc/systemd/system/{{ item }}"
+        owner: root
+        group: root
+        mode: "0644"
+      loop:
+        - pulse-countries.service
+        - pulse-countries.timer
+
+    - name: Enable the monthly rebuild
+      ansible.builtin.systemd_service:
+        name: pulse-countries.timer
+        daemon_reload: true
+        enabled: true
+        state: started
+      ignore_errors: "{{ ansible_check_mode }}"
+
+    - name: Look for the table
+      ansible.builtin.stat:
+        path: /var/lib/pulse-visits/countries-v4.txt
+      register: pulse_agent_countries
+
+    # The first one now, not at the next month: without it every visitor's and every ban's country
+    # is unknown.
+    - name: Build it for the first time
+      ansible.builtin.command:
+        argv: [systemctl, start, pulse-countries.service]
+      changed_when: true
+      when: not pulse_agent_countries.stat.exists and not ansible_check_mode
+
+- name: Count the visits
+  when: pulse_agent_visits | length > 0
+  block:
     # Caddy's container has /run/pulse-visits/in mounted. Made at boot, before Docker, and kept while
     # the counter restarts: a directory made again would leave the container on the old one. Only the
     # counter and root enter `in`; the agent reads the counts one level up.
@@ -70,8 +108,6 @@
         mode: "0644"
       loop:
         - pulse-visits.service
-        - pulse-countries.service
-        - pulse-countries.timer
       register: pulse_agent_visits_units
 
     # It reads its names and its code once, at the start.
@@ -85,26 +121,6 @@
              or pulse_agent_source.changed else 'started' }}
       # A check run has not installed the unit yet, so the first one cannot find it.
       ignore_errors: "{{ ansible_check_mode }}"
-
-    - name: Enable the monthly table of countries
-      ansible.builtin.systemd_service:
-        name: pulse-countries.timer
-        daemon_reload: true
-        enabled: true
-        state: started
-      ignore_errors: "{{ ansible_check_mode }}"
-
-    - name: Look for the table of countries
-      ansible.builtin.stat:
-        path: /var/lib/pulse-visits/countries-v4.txt
-      register: pulse_agent_countries
-
-    # The first one now, not at the next month: without it every visitor's country is unknown.
-    - name: Build the first table of countries
-      ansible.builtin.command:
-        argv: [systemctl, start, pulse-countries.service]
-      changed_when: true
-      when: not pulse_agent_countries.stat.exists and not ansible_check_mode
 
     # The effect: the counter listens where Caddy writes, only it can use that socket, and it writes
     # its counts for the agent. Caddy's side is checked by role edge.
@@ -171,25 +187,20 @@
         path: /etc/systemd/system/pulse-visits.service
       register: pulse_agent_visits_unit
 
-    - name: Stop and disable it and the table's timer
+    - name: Stop and disable the counter
       ansible.builtin.systemd_service:
-        name: "{{ item }}"
+        name: pulse-visits.service
         enabled: false
         state: stopped
-      loop:
-        - pulse-visits.service
-        - pulse-countries.timer
       when: pulse_agent_visits_unit.stat.exists
 
-    - name: Remove the names, the units and the directories made at boot
+    - name: Remove the names, the unit and the directories made at boot
       ansible.builtin.file:
         path: "{{ item }}"
         state: absent
       loop:
         - /etc/pulse-agent/visits.json
         - /etc/systemd/system/pulse-visits.service
-        - /etc/systemd/system/pulse-countries.service
-        - /etc/systemd/system/pulse-countries.timer
         - /etc/tmpfiles.d/pulse-visits.conf
         - /run/pulse-visits
       register: pulse_agent_visits_removed
@@ -199,3 +210,35 @@
       ansible.builtin.systemd_service:
         daemon_reload: true
       when: pulse_agent_visits_removed.changed
+
+- name: Remove the table of countries from a node that needs it for nothing
+  when: not (pulse_agent_security_map | default(true)) and pulse_agent_visits | length == 0
+  block:
+    - name: Look for its timer
+      ansible.builtin.stat:
+        path: /etc/systemd/system/pulse-countries.timer
+      register: pulse_agent_countries_unit
+
+    - name: Stop and disable it
+      ansible.builtin.systemd_service:
+        name: pulse-countries.timer
+        enabled: false
+        state: stopped
+      when: pulse_agent_countries_unit.stat.exists
+
+    # The account and the table it downloaded (/var/lib/pulse-visits) are left in place, inert:
+    # harmless, and sparing a reader of this role a large re-download if the feature comes back.
+    - name: Remove its units
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/systemd/system/pulse-countries.service
+        - /etc/systemd/system/pulse-countries.timer
+      register: pulse_agent_countries_removed
+
+    # Not a handler: the removal is over when this block is, not at the end of the play.
+    - name: Forget the removed units  # noqa: no-handler
+      ansible.builtin.systemd_service:
+        daemon_reload: true
+      when: pulse_agent_countries_removed.changed

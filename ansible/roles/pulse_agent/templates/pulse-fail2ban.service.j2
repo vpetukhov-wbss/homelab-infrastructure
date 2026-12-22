@@ -1,0 +1,46 @@
+[Unit]
+Description=Read fail2ban's recent bans for HomeLab Pulse
+After=fail2ban.service
+
+[Service]
+Type=oneshot
+User=pulse-fail2ban
+Group=pulse-agent
+SupplementaryGroups=adm
+WorkingDirectory=/opt/pulse-agent
+ExecStart={{ pulse_agent_python_path }} -B -m pulse_agent.security_probe /var/log/fail2ban.log /var/lib/pulse-visits/countries-v4.txt /run/pulse-fail2ban/security.json
+RuntimeDirectory=pulse-fail2ban
+RuntimeDirectoryPreserve=yes
+RuntimeDirectoryMode=0750
+UMask=0027
+TimeoutStartSec=30s
+MemoryMax=64M
+TasksMax=8
+CapabilityBoundingSet=
+NoNewPrivileges=true
+# Only two files are read, both local; nothing here is ever reached over a network.
+PrivateNetwork=true
+RestrictAddressFamilies=
+IPAddressDeny=any
+PrivateDevices=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectProc=invisible
+ProcSubset=pid
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+InaccessiblePaths=-/etc/pulse-agent -/var/lib/pulse-agent -/run/docker.sock -/run/pulse-smart -/run/pulse-docker -/run/pulse-actions -/run/pulse-volume -/run/pulse-pipelines -/run/pulse-sites -/run/pulse-visits -/srv -/opt/homelab -/var/lib/homelab-deploy

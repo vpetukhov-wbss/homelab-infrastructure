@@ -4,6 +4,7 @@ using HomeLab.Pulse.Api.Dashboard.Machines;
 using HomeLab.Pulse.Api.Dashboard.Overview;
 using HomeLab.Pulse.Api.Dashboard.Pipelines;
 using HomeLab.Pulse.Api.Dashboard.Realtime;
+using HomeLab.Pulse.Api.Dashboard.Security;
 using HomeLab.Pulse.Api.Dashboard.Services;
 using HomeLab.Pulse.Api.Dashboard.Signals;
 using HomeLab.Pulse.Api.Dashboard.Sites;
@@ -81,6 +82,7 @@ builder.Services.AddSingleton<HistoryPublication>();
 builder.Services.AddScoped<HistoryProjection>();
 builder.Services.AddHostedService<HistoryWorker>();
 builder.Services.AddSites();
+builder.Services.AddSecurity();
 builder.Services.AddVisitors(builder.Configuration);
 builder.Services.AddHealthChecks().AddCheck<TelemetryReadiness>("telemetry-storage", tags: ["ready"]);
 
@@ -112,6 +114,7 @@ app.MapDashboardServices();
 app.MapDashboardPipelines();
 app.MapDashboardHistory();
 app.MapDashboardSites();
+app.MapDashboardSecurity();
 app.MapVisitors();
 app.MapHub<PulseHub>("/hubs/pulse").AllowAnonymous();
 

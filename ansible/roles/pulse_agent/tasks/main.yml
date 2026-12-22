@@ -79,6 +79,9 @@
 - name: Configure the count of the visits to the sites
   ansible.builtin.import_tasks: visits.yml
 
+- name: Configure the public map of fail2ban's own bans
+  ansible.builtin.import_tasks: security.yml
+
 - name: Require a dedicated Redis monitoring credential
   ansible.builtin.assert:
     that:

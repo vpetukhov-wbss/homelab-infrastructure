@@ -15,8 +15,10 @@ internal sealed class PulseEvents : IAsyncDisposable
     private readonly IDisposable _pipelinesHandler;
     private readonly Channel<JsonElement> _updates = Channel.CreateUnbounded<JsonElement>();
     private readonly IDisposable _sitesHandler;
+    private readonly IDisposable _securityHandler;
     private readonly Channel<JsonElement> _pipelines = Channel.CreateUnbounded<JsonElement>();
     private readonly Channel<JsonElement> _sites = Channel.CreateUnbounded<JsonElement>();
+    private readonly Channel<JsonElement> _security = Channel.CreateUnbounded<JsonElement>();
 
     public PulseEvents(Uri baseAddress, IReadOnlyDictionary<string, string>? headers = null)
     {
@@ -40,6 +42,10 @@ internal sealed class PulseEvents : IAsyncDisposable
         _pipelinesHandler = _connection.On<JsonElement>(nameof(IPulseClient.PipelinesUpdated), snapshot =>
         {
             _pipelines.Writer.TryWrite(snapshot);
+        });
+        _securityHandler = _connection.On<JsonElement>(nameof(IPulseClient.SecurityUpdated), snapshot =>
+        {
+            _security.Writer.TryWrite(snapshot);
         });
     }
 
@@ -91,11 +97,25 @@ internal sealed class PulseEvents : IAsyncDisposable
         }
     }
 
+    // The first pushed security snapshot that satisfies the condition.
+    public async Task<JsonElement> ReadSecurityAsync(Func<JsonElement, bool> condition, CancellationToken cancellationToken)
+    {
+        while (true)
+        {
+            var snapshot = await _security.Reader.ReadAsync(cancellationToken);
+            if (condition(snapshot))
+            {
+                return snapshot;
+            }
+        }
+    }
+
     public async ValueTask DisposeAsync()
     {
         _sitesHandler.Dispose();
         _handler.Dispose();
         _pipelinesHandler.Dispose();
+        _securityHandler.Dispose();
         await _connection.DisposeAsync();
     }
 }

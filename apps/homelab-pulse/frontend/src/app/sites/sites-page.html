@@ -35,6 +35,7 @@
   } @else {
     <p class="panel empty">No sites are published.</p>
   }
+  <app-attacks-panel [bans]="store.bans()" [home]="store.securityHome()" />
   @for (group of groups(); track group.title) {
     <section class="site-group" [class.private]="group.icon === 'lock'">
       <h2><app-site-glyph [name]="group.icon" />{{ group.title }}</h2>

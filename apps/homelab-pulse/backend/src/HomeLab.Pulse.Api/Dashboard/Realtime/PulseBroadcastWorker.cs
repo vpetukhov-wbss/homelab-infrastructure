@@ -1,6 +1,7 @@
 using System.Threading.Channels;
 using HomeLab.Pulse.Api.Dashboard.Overview;
 using HomeLab.Pulse.Api.Dashboard.Pipelines;
+using HomeLab.Pulse.Api.Dashboard.Security;
 using HomeLab.Pulse.Api.Dashboard.Sites;
 using Microsoft.AspNetCore.SignalR;
 
@@ -14,12 +15,15 @@ internal sealed partial class PulseBroadcastWorker(
     private readonly Channel<OverviewSnapshot> _overviews = Newest<OverviewSnapshot>();
     private readonly Channel<PipelinesSnapshot> _pipelines = Newest<PipelinesSnapshot>();
     private readonly Channel<PublishedSites> _sites = Newest<PublishedSites>();
+    private readonly Channel<SecuritySnapshot> _security = Newest<SecuritySnapshot>();
 
     public void Publish(OverviewSnapshot snapshot) => _overviews.Writer.TryWrite(snapshot);
 
     public void Publish(PipelinesSnapshot snapshot) => _pipelines.Writer.TryWrite(snapshot);
 
     public void Publish(PublishedSites sites) => _sites.Writer.TryWrite(sites);
+
+    public void Publish(SecuritySnapshot snapshot) => _security.Writer.TryWrite(snapshot);
 
     protected override Task ExecuteAsync(CancellationToken stoppingToken) => Task.WhenAll(
         RelayAsync(_overviews.Reader, (snapshot, token) => hub.Clients.All.TelemetryUpdated(snapshot, token),
@@ -29,7 +33,9 @@ internal sealed partial class PulseBroadcastWorker(
         RelayAsync(_sites.Reader, (sites, token) => Task.WhenAll(
                 hub.Clients.Group(PulseHub.OwnerGroup).SitesUpdated(sites.Full, token),
                 hub.Clients.Group(PulseHub.PublicGroup).SitesUpdated(sites.Public, token)),
-            (_, failure) => LogSitesBroadcastFailure(logger, failure), stoppingToken));
+            (_, failure) => LogSitesBroadcastFailure(logger, failure), stoppingToken),
+        RelayAsync(_security.Reader, (snapshot, token) => hub.Clients.All.SecurityUpdated(snapshot, token),
+            (_, failure) => LogSecurityBroadcastFailure(logger, failure), stoppingToken));
 
     private static Channel<T> Newest<T>() => Channel.CreateBounded<T>(new BoundedChannelOptions(1)
     {
@@ -62,4 +68,7 @@ internal sealed partial class PulseBroadcastWorker(
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Sites broadcast failed ({FailureType}).")]
     private static partial void LogSitesBroadcastFailure(ILogger logger, string failureType);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Security broadcast failed ({FailureType}).")]
+    private static partial void LogSecurityBroadcastFailure(ILogger logger, string failureType);
 }

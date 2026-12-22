@@ -5,7 +5,7 @@ from pathlib import Path
 from ..config import Config
 from . import (
     docker, gitea, gitea_actions, nginx, nginx_access, pipelines, postgresql, rabbitmq, redis_info, releases,
-    site_containers, sites, smart, sqlite_storage, tls_endpoint, visits,
+    security, site_containers, sites, smart, sqlite_storage, tls_endpoint, visits,
 )
 
 LOG = logging.getLogger(__name__)
@@ -75,6 +75,8 @@ def collect(
             config.site_containers_snapshot, config.state_directory if use_cache else None)
     if config.visits_snapshot:
         values["visits"] = visits.collect(config.visits_snapshot)
+    if config.security_snapshot:
+        values["security"] = security.collect(config.security_snapshot)
     if config.tls:
         values["tls"] = tls_endpoint.collect(config.tls, config.state_directory if use_cache else None)
     if config.nginx_status_url:
