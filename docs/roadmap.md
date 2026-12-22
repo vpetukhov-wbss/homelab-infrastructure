@@ -485,7 +485,8 @@ Each service goes through `/service-onboard`, which produces:
     program's too, not only a person's first; the lab's own have none. A stranger sees on it only the requests to
     Pulse and The Cunning Bears. The arcs end at the country's middle, never at the home
     ([runbook](runbooks/pulse.md#sites-visits-and-the-map)). The map of bans under it, drawn without its card
-    since it went live, got it back.
+    since it went live, got it back. After the owner's question about the far side: what is behind the globe
+    shows faintly through it, a sideways drag turns it, and the request itself is a bright head with a tail.
   - [ ] Sites page, **step 3**: numbers from the sites themselves (orders, documents, commits). It needs read-only
     accounts in the sites. Not started; waits for the owner's own decision.
   - [ ] Collectors for backup age, Vault's seal, quorum and replication lag, and a RabbitMQ

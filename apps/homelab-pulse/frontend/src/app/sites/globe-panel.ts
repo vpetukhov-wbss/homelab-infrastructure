@@ -16,10 +16,12 @@ import { countryName } from './geo';
 import {
   Seen,
   Turn,
+  Vector,
   along,
   angleBetween,
   arcPoints,
   countryVector,
+  dragged,
   flightMs,
   globeTurn,
   gridLines,
@@ -43,10 +45,15 @@ const LATE_MS = 4000;
 const FLYING = 40;
 const WAITING = 400;
 /** How long an arc takes to fade once it has come, and a ring to spread. */
-const FADE_MS = 1100;
-const RING_MS = 900;
+const FADE_MS = 1600;
+const RING_MS = 1100;
 /** Room round the globe for the arcs that rise past its edge, in radii. */
 const ROOM = 1.3;
+/** How much of what is behind the globe shows through it: an arc from its far side is never hidden. */
+const THROUGH = 0.4;
+/** A globe turned by hand stays so this long once let go, then turns back in TURN_BACK_MS. */
+const RETURN_MS = 20_000;
+const TURN_BACK_MS = 1200;
 
 /** One visitor's request, with the site it went to. */
 interface Asked {
@@ -58,11 +65,11 @@ interface Asked {
   request: SiteRequest;
 }
 
-/** An arc on its way: the points of its way as seen, and when it set off, on the browser's clock. */
+/** An arc on its way: the points of its way over the earth, and when it set off, on the browser's clock. */
 interface Flight {
   result: SiteResult;
   /** Empty for a request from the lab's own country: it only rings there. */
-  way: Seen[];
+  points: Vector[];
   start: number;
   duration: number;
 }
@@ -184,12 +191,20 @@ export class GlobePanel {
   });
 
   private pen: CanvasRenderingContext2D | null = null;
-  /** The globe without the arcs, drawn once for each size. */
+  /** The globe without the arcs, drawn again only for another size or turn: then it is not `painted`. */
   private backdrop: HTMLCanvasElement | null = null;
+  private painted = false;
   private turn: Turn | null = null;
   private lab: Seen | null = null;
+  /** How far east of where it rests the reader has turned the globe, in degrees. */
+  private east = 0;
+  /** The pointer that holds the globe, where it took hold, and how the globe was turned then. */
+  private grip: { pointer: number; x: number; east: number } | null = null;
+  /** The globe on its way back to where it rests: from how far, since when. */
+  private returning: { from: number; start: number } | null = null;
   private frame = 0;
   private timer: ReturnType<typeof setTimeout> | undefined;
+  private back: ReturnType<typeof setTimeout> | undefined;
   private inView = true;
   private still = false;
   /** The newest request of each site the globe has been given, by the edge's clock. */
@@ -200,12 +215,10 @@ export class GlobePanel {
 
   constructor() {
     effect(() => {
-      const home = this.home();
+      this.home();
       untracked(() => {
-        this.turn = globeTurn(home);
-        const lab = countryVector(home);
-        this.lab = this.turn && lab && see(this.turn, lab);
-        this.backdrop = null;
+        this.returning = null;
+        this.setTurn(0);
         this.flying = [];
         this.draw();
       });
@@ -233,7 +246,7 @@ export class GlobePanel {
       const size =
         globalThis.ResizeObserver &&
         new ResizeObserver(() => {
-          this.backdrop = null;
+          this.painted = false;
           this.draw();
         });
       size?.observe(canvas);
@@ -244,16 +257,70 @@ export class GlobePanel {
           this.wake();
         });
       view?.observe(canvas);
+      // The reader turns the globe by dragging it sideways, to see its far side.
+      const grab = (event: PointerEvent) => {
+        if (event.button !== 0 || !this.turn) return;
+        clearTimeout(this.back);
+        this.returning = null;
+        this.grip = { pointer: event.pointerId, x: event.clientX, east: this.east };
+        canvas.setPointerCapture?.(event.pointerId);
+      };
+      const drag = (event: PointerEvent) => {
+        const grip = this.grip;
+        if (!grip || event.pointerId !== grip.pointer) return;
+        const radius = Math.min(canvas.clientWidth, canvas.clientHeight) / 2 / ROOM;
+        this.setTurn(dragged(grip.east, event.clientX - grip.x, radius));
+        this.wake();
+      };
+      const letGo = (event: PointerEvent) => {
+        if (event.pointerId !== this.grip?.pointer) return;
+        this.grip = null;
+        clearTimeout(this.back);
+        this.back = setTimeout(() => this.turnBack(), RETURN_MS);
+      };
+      canvas.addEventListener('pointerdown', grab);
+      canvas.addEventListener('pointermove', drag);
+      canvas.addEventListener('pointerup', letGo);
+      canvas.addEventListener('pointercancel', letGo);
       lifetime.onDestroy(() => {
         motion?.removeEventListener('change', settle);
         size?.disconnect();
         view?.disconnect();
+        canvas.removeEventListener('pointerdown', grab);
+        canvas.removeEventListener('pointermove', drag);
+        canvas.removeEventListener('pointerup', letGo);
+        canvas.removeEventListener('pointercancel', letGo);
         this.pen = null;
         cancelAnimationFrame(this.frame);
       });
       settle();
     });
-    lifetime.onDestroy(() => clearTimeout(this.timer));
+    lifetime.onDestroy(() => {
+      clearTimeout(this.timer);
+      clearTimeout(this.back);
+    });
+  }
+
+  /** Turns the globe `east` degrees east of where it rests, with the lab where it is then seen. */
+  private setTurn(east: number): void {
+    const home = this.home();
+    this.east = east;
+    this.turn = globeTurn(home, east);
+    const lab = countryVector(home);
+    this.lab = this.turn && lab && see(this.turn, lab);
+    this.painted = false;
+  }
+
+  /** Turns the globe back to where it rests: slowly, unless the reader asked that nothing move. */
+  private turnBack(): void {
+    if (!this.east || this.grip) return;
+    if (!this.moving()) {
+      this.setTurn(0);
+      this.draw();
+      return;
+    }
+    this.returning = { from: this.east, start: performance.now() };
+    this.wake();
   }
 
   /** Gives the globe the requests it has not had yet, each to come half a minute after it came. */
@@ -306,25 +373,32 @@ export class GlobePanel {
     const from = country && countryVector(country);
     // A request from no known place is listed, but has no arc.
     if (!this.turn || !to || !from) return;
-    const turn = this.turn;
     this.flying.push({
       result: item.request.result,
-      way: country === home ? [] : arcPoints(from, to).map((point) => see(turn, point)),
+      points: country === home ? [] : arcPoints(from, to),
       start: now,
       duration: country === home ? 0 : flightMs(angleBetween(from, to)),
     });
   }
 
-  /** Draws on only while an arc is on its way and the globe is seen. */
+  /** Draws on only while an arc is on its way or the globe turns back, and the globe is seen. */
   private wake(): void {
     cancelAnimationFrame(this.frame);
     if (!this.pen) return;
     const loop = (now: number) => {
       this.flying = this.flying.filter(
-        (flight) => now - flight.start < flight.duration + Math.max(FADE_MS, RING_MS),
+        (flight) => now - flight.start < flight.duration + Math.max(FADE_MS, RING_MS * 1.3),
       );
+      const returning = this.returning;
+      if (returning) {
+        const share = Math.min(1, (now - returning.start) / TURN_BACK_MS);
+        this.setTurn(returning.from * (0.5 + 0.5 * Math.cos(Math.PI * share)));
+        if (share === 1) this.returning = null;
+      }
       this.draw(now);
-      if (this.flying.length && this.inView) this.frame = requestAnimationFrame(loop);
+      if ((this.flying.length || this.returning) && this.inView) {
+        this.frame = requestAnimationFrame(loop);
+      }
     };
     this.frame = requestAnimationFrame(loop);
   }
@@ -342,11 +416,20 @@ export class GlobePanel {
     ) {
       canvas.width = Math.round(width * scale);
       canvas.height = Math.round(height * scale);
-      this.backdrop = null;
+      this.painted = false;
     }
     const place: Place = { x: width / 2, y: height / 2, r: Math.min(width, height) / 2 / ROOM };
-    if (!this.backdrop && this.turn) {
-      this.backdrop = paintGlobe(canvas.width, canvas.height, scale, place, this.turn);
+    if (!this.painted && this.turn) {
+      // While the globe turns this is every frame: the one backdrop is drawn over, not made anew.
+      this.backdrop = paintGlobe(
+        this.backdrop,
+        canvas.width,
+        canvas.height,
+        scale,
+        place,
+        this.turn,
+      );
+      this.painted = !!this.backdrop;
     }
     pen.setTransform(1, 0, 0, 1, 0, 0);
     pen.clearRect(0, 0, canvas.width, canvas.height);
@@ -354,8 +437,14 @@ export class GlobePanel {
     pen.setTransform(scale, 0, 0, scale, 0, 0);
     pen.lineCap = 'round';
     if (this.still) this.paintStill(pen, place);
-    for (const flight of this.flying) paintFlight(pen, flight, now, place, this.lab);
-    if (this.lab?.shown) paintLab(pen, this.lab, place);
+    const turn = this.turn;
+    if (turn) {
+      for (const flight of this.flying) {
+        const way = flight.points.map((point) => see(turn, point));
+        paintFlight(pen, flight, way, now, place, this.lab);
+      }
+    }
+    if (this.lab) paintLab(pen, this.lab, place);
     pen.globalAlpha = 1;
   }
 
@@ -370,69 +459,89 @@ export class GlobePanel {
       if (!from || item.request.country === home) continue;
       const way = arcPoints(from, to).map((point) => see(turn, point));
       pen.strokeStyle = resultColour[item.request.result];
-      pen.globalAlpha = 0.7;
-      pen.lineWidth = 1.4;
-      trace(pen, way, 0, way.length - 1, place);
+      pen.globalAlpha = 0.75;
+      pen.lineWidth = 1.6;
+      trace(pen, way, 0, way.length - 1, place, THROUGH);
     }
   }
 }
 
-/** A way from one step along it to another, left out where it is behind the globe. */
+/**
+ * A way from one step along it to another. Where it is behind the globe it shows through faintly, by
+ * `through` of the pen's strength, or not at all.
+ */
 function trace(
   pen: CanvasRenderingContext2D,
   way: readonly Seen[],
   from: number,
   to: number,
   place: Place,
+  through = 0,
 ): void {
   if (!way.length || to <= from) return;
-  pen.beginPath();
-  let drawing = false;
+  const strength = pen.globalAlpha;
   const first = Math.floor(from);
   const last = Math.ceil(to);
+  let previous: Seen | null = null;
+  let front: boolean | null = null;
+  const stroke = () => {
+    if (front === null || (!front && !through)) return;
+    pen.globalAlpha = strength * (front ? 1 : through);
+    pen.stroke();
+  };
   for (let step = first; step <= last; step++) {
     const point = along(way, Math.min(to, Math.max(from, step)));
-    if (!point.shown) {
-      drawing = false;
-      continue;
-    }
     const x = place.x + point.x * place.r;
     const y = place.y + point.y * place.r;
-    if (drawing) pen.lineTo(x, y);
-    else pen.moveTo(x, y);
-    drawing = true;
+    // Each stretch in front of the globe or behind it is drawn on its own, joined to the one before
+    // where that one shows too.
+    if (point.shown !== front) {
+      stroke();
+      front = point.shown;
+      pen.beginPath();
+      if (previous && through) {
+        pen.moveTo(place.x + previous.x * place.r, place.y + previous.y * place.r);
+      } else pen.moveTo(x, y);
+    }
+    pen.lineTo(x, y);
+    previous = point;
   }
-  pen.stroke();
+  stroke();
+  pen.globalAlpha = strength;
 }
 
-/** A ring that spreads from a point and fades: `share` 0 as it begins, 1 once it is gone. */
+/** A ring that spreads `size` pixels from a point and fades: `share` 0 as it begins, 1 once it is gone. */
 function paintRing(
   pen: CanvasRenderingContext2D,
   point: Seen,
   share: number,
   colour: string,
   place: Place,
+  size: number,
 ): void {
-  if (share < 0 || share >= 1 || !point.shown) return;
-  pen.globalAlpha = (1 - share) * 0.8;
+  if (share < 0 || share >= 1) return;
+  pen.globalAlpha = (1 - share) * 0.85 * (point.shown ? 1 : THROUGH);
   pen.strokeStyle = colour;
-  pen.lineWidth = 1.5;
+  pen.lineWidth = 1.6;
   pen.beginPath();
-  pen.arc(place.x + point.x * place.r, place.y + point.y * place.r, 2 + share * 14, 0, 7);
+  pen.arc(place.x + point.x * place.r, place.y + point.y * place.r, 2 + share * size, 0, 7);
   pen.stroke();
 }
 
-/** One arc on its way: the way it has come, faint, a bright head, and a ring where it lands. */
+/**
+ * One request on its way: the way it has come, faint, and the request itself as a bright head with a
+ * tail; a ring where it set off and one where it lands. One from the lab's own country rings twice there.
+ */
 function paintFlight(
   pen: CanvasRenderingContext2D,
   flight: Flight,
+  way: readonly Seen[],
   now: number,
   place: Place,
   lab: Seen | null,
 ): void {
   const age = now - flight.start;
   const colour = resultColour[flight.result];
-  const way = flight.way;
   if (way.length) {
     const last = way.length - 1;
     const travel = Math.min(1, age / flight.duration);
@@ -440,64 +549,102 @@ function paintFlight(
     const head = (0.5 - 0.5 * Math.cos(Math.PI * travel)) * last;
     const fade = age <= flight.duration ? 1 : Math.max(0, 1 - (age - flight.duration) / FADE_MS);
     pen.strokeStyle = colour;
-    pen.globalAlpha = 0.5 * fade;
-    pen.lineWidth = 1.2;
-    trace(pen, way, 0, head, place);
-    if (travel < 1) {
-      pen.globalAlpha = 0.95;
-      pen.lineWidth = 2.2;
-      trace(pen, way, Math.max(0, head - last * 0.14), head, place);
-      const point = along(way, head);
-      if (point.shown) {
-        const x = place.x + point.x * place.r;
-        const y = place.y + point.y * place.r;
-        pen.fillStyle = colour;
-        pen.globalAlpha = 0.25;
-        pen.beginPath();
-        pen.arc(x, y, 6, 0, 7);
-        pen.fill();
-        pen.fillStyle = '#f2f6fb';
-        pen.globalAlpha = 1;
-        pen.beginPath();
-        pen.arc(x, y, 2, 0, 7);
-        pen.fill();
-      }
-    }
-    paintRing(pen, way[0], age / RING_MS, colour, place);
+    pen.globalAlpha = 0.55 * fade;
+    pen.lineWidth = 1.4;
+    trace(pen, way, 0, head, place, THROUGH);
+    if (travel < 1) paintHead(pen, way, head, colour, place);
+    paintRing(pen, way[0], age / RING_MS, colour, place, 14);
+    if (lab) paintRing(pen, lab, (age - flight.duration) / RING_MS, colour, place, 22);
+  } else if (lab) {
+    paintRing(pen, lab, age / RING_MS, colour, place, 24);
+    paintRing(pen, lab, (age - 320) / RING_MS, colour, place, 24);
   }
-  if (lab) paintRing(pen, lab, (age - flight.duration) / RING_MS, colour, place);
 }
 
-/** The lab: where every arc ends. */
-function paintLab(pen: CanvasRenderingContext2D, lab: Seen, place: Place): void {
-  const x = place.x + lab.x * place.r;
-  const y = place.y + lab.y * place.r;
-  pen.globalAlpha = 0.35;
-  pen.strokeStyle = '#f2f6fb';
-  pen.lineWidth = 1;
+/** The request itself, `head` steps along its way: a tail that thins and fades behind a bright head. */
+function paintHead(
+  pen: CanvasRenderingContext2D,
+  way: readonly Seen[],
+  head: number,
+  colour: string,
+  place: Place,
+): void {
+  const tail = (way.length - 1) * 0.22;
+  const pieces = 6;
+  pen.strokeStyle = colour;
+  for (let piece = 0; piece < pieces; piece++) {
+    const near = (piece + 1) / pieces;
+    pen.globalAlpha = 0.95 * near;
+    pen.lineWidth = 0.8 + 2.4 * near;
+    trace(
+      pen,
+      way,
+      Math.max(0, head - tail * (1 - piece / pieces)),
+      Math.max(0, head - tail * (1 - near)),
+      place,
+      THROUGH,
+    );
+  }
+  const point = along(way, head);
+  const x = place.x + point.x * place.r;
+  const y = place.y + point.y * place.r;
+  const strength = point.shown ? 1 : THROUGH;
+  pen.fillStyle = colour;
+  pen.globalAlpha = 0.22 * strength;
+  pen.beginPath();
+  pen.arc(x, y, 10, 0, 7);
+  pen.fill();
+  pen.globalAlpha = 0.5 * strength;
   pen.beginPath();
   pen.arc(x, y, 5.5, 0, 7);
-  pen.stroke();
-  pen.globalAlpha = 1;
+  pen.fill();
   pen.fillStyle = '#f2f6fb';
+  pen.globalAlpha = strength;
   pen.beginPath();
-  pen.arc(x, y, 2.4, 0, 7);
+  pen.arc(x, y, 2.8, 0, 7);
   pen.fill();
 }
 
-/** The globe itself, lit from the upper left: its air, the sea, the lines of the grid and the land. */
+/** The lab: where every arc ends. Faint behind a globe the reader has turned away from it. */
+function paintLab(pen: CanvasRenderingContext2D, lab: Seen, place: Place): void {
+  const x = place.x + lab.x * place.r;
+  const y = place.y + lab.y * place.r;
+  const strength = lab.shown ? 1 : THROUGH;
+  pen.globalAlpha = 0.4 * strength;
+  pen.strokeStyle = '#f2f6fb';
+  pen.lineWidth = 1;
+  pen.beginPath();
+  pen.arc(x, y, 6, 0, 7);
+  pen.stroke();
+  pen.globalAlpha = strength;
+  pen.fillStyle = '#f2f6fb';
+  pen.beginPath();
+  pen.arc(x, y, 2.6, 0, 7);
+  pen.fill();
+}
+
+/**
+ * The globe itself, lit from the upper left: its air, the sea, the lines of the grid and the land, with
+ * the land of its far side faint through it.
+ */
 function paintGlobe(
+  backdrop: HTMLCanvasElement | null,
   width: number,
   height: number,
   scale: number,
   place: Place,
   turn: Turn,
 ): HTMLCanvasElement | null {
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
+  const canvas = backdrop ?? document.createElement('canvas');
+  if (canvas.width !== width || canvas.height !== height) {
+    canvas.width = width;
+    canvas.height = height;
+  }
   const pen = canvas.getContext('2d');
   if (!pen) return null;
+  pen.setTransform(1, 0, 0, 1, 0, 0);
+  pen.globalAlpha = 1;
+  pen.clearRect(0, 0, width, height);
   pen.setTransform(scale, 0, 0, scale, 0, 0);
   const { x, y, r } = place;
   const air = pen.createRadialGradient(x, y, r * 0.97, x, y, r * 1.16);
@@ -525,9 +672,16 @@ function paintGlobe(
   // The nearer to the edge, the dimmer and the flatter: by how much each dot faces the reader.
   const shades = 5;
   const dots = Array.from({ length: shades }, () => new Path2D());
+  const far = new Path2D();
   const size = r * 0.015;
   for (const point of landVectors()) {
     const seen = see(turn, point);
+    if (seen.z < -0.03) {
+      const radius = size * 0.5;
+      far.moveTo(x + seen.x * r + radius, y + seen.y * r);
+      far.arc(x + seen.x * r, y + seen.y * r, radius, 0, 7);
+      continue;
+    }
     if (seen.z <= 0.03) continue;
     const shade = Math.min(shades - 1, Math.floor(seen.z * shades));
     const radius = size * (0.55 + 0.45 * seen.z);
@@ -535,6 +689,8 @@ function paintGlobe(
     dots[shade].arc(x + seen.x * r, y + seen.y * r, radius, 0, 7);
   }
   pen.fillStyle = '#4d6b8f';
+  pen.globalAlpha = 0.09;
+  pen.fill(far);
   dots.forEach((path, shade) => {
     pen.globalAlpha = 0.3 + (0.7 * (shade + 1)) / shades;
     pen.fill(path);
