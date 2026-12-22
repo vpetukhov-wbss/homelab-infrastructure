@@ -925,6 +925,22 @@ describe('The visits', () => {
     expect(read(globe())).not.toMatch(/Inner|Second/);
   });
 
+  it('lists the alike requests of one second on the globe once, with how many they were', async () => {
+    const page = traffic(0, {
+      recent: [0, 120, 340].map((ms) => ({
+        at: new Date(Date.parse(at(-40)) + ms).toISOString(),
+        result: 'answered' as const,
+        milliseconds: 12,
+        from: 'person' as const,
+        visit: ms === 0,
+        country: 'DE',
+      })),
+    });
+    await open('/sites');
+    await answer(owner(0, { first: { traffic: page } }), { recent: [], home: 'BG' });
+    expect(onGlobe()).toEqual(['Germany ×3, First site · a person · answered, 13:59:20']);
+  });
+
   it('leaves the lab’s own requests off the globe', async () => {
     const own = traffic(0, {
       recent: [
