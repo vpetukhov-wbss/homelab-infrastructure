@@ -48,8 +48,10 @@ SERVICES = [
     ("Seq UI", "10.44.0.4", 8097, "http"),
     ("Seq ingestion", "10.44.0.4", 5341, "http"),
 ]
-# The private names Caddy serves on node1's overlay address (edge_private_sites).
-NAMES = ["vault", "git", "rabbitmq", "bulgaria", "seq"]
+# The private names Caddy serves on node1's overlay address (edge_private_sites). Studio's own port
+# (5187) is not in SERVICES on purpose: the overlay guard lets only node1 reach it, so from anywhere
+# else it must not answer (docs/runbooks/studio.md); the name is the way in.
+NAMES = ["vault", "git", "rabbitmq", "bulgaria", "seq", "studio"]
 EDGE = "10.44.0.1"
 # Health endpoints, where "/" says little or nothing.
 PATHS = {8200: "/v1/sys/health", 4566: "/_localstack/health", 8097: "/health"}

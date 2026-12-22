@@ -1,0 +1,16 @@
+---
+# Studio's data, copied off node4 every night (docs/runbooks/studio.md). Two encrypted files go through the
+# drop box that role company_backup keeps on node3, under that role's passphrase and 14-day pruning:
+#   studio-data-<UTC>.tar.enc   the database (pg_dump) and the media volume (the videos), taken together with
+#                               the app paused and no run going
+#   studio-keys-<UTC>.tar.enc   the Data Protection keys and the settings (.env, db.env, login.env, the compose
+#                               files, private/production.json): kept apart, because they open the rest. Never
+#                               private/storage-state.json: that is a short-lived shop token
+# UTC. The first of node4's jobs, before the company's copy at 23:20, so that the disks and the link to node3
+# are not shared.
+studio_backup_on_calendar: "*-*-* 23:00:00"
+# A run may be going: wait for it this long (minutes), then fail loudly rather than copy a moving state.
+studio_backup_idle_wait_minutes: 30
+# A data file larger than this is not sent: the media volume grows with every video, and node3's store keeps
+# 14 days of them, the sticks as many. Raise it knowingly (MiB of the unencrypted tar).
+studio_backup_max_data_mib: 1024

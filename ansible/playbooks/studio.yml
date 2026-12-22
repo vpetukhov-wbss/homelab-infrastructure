@@ -1,0 +1,13 @@
+---
+# WBSS Content Studio on node4 (roles/studio), reachable on the overlay address only. Needs node4's
+# Docker, the overlay and its guard (base.yml, overlay.yml, security.yml), the deployer's pinning of
+# GitHub's host keys for root (deploy-after-merge.yml), and root's deploy key added to the private
+# repository (this playbook says which key and stops until GitHub accepts it). The private name
+# studio.<homelab_names> comes from playbooks/edge.yml. Backed up by playbooks/studio-backup.yml.
+# Later releases are deployed by the deployer, with the same studio-deploy this runs.
+- name: WBSS Content Studio
+  hosts: controller
+  become: true
+  gather_facts: true
+  roles:
+    - studio

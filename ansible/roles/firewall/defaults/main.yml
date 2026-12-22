@@ -43,6 +43,14 @@ overlay_guard_allowed_interfaces:
 # to the ISP. An unreachable route with a high metric makes it fail locally instead;
 # wg1's connected route (metric 0) wins whenever the tunnel is up.
 overlay_guard_unreachable_metric: 4000
+
+# Ports on this node's own overlay address that one source alone may reach: a service that sits behind
+# the edge has no business being asked by the other members of the overlay (servers, owner devices).
+# Each entry drops, before Docker's NAT, TCP to that port from every other source arriving on wg1;
+# packets from this node's containers and from itself are not touched (the interfaces above).
+# The service's own check of its peer stays as the second lock. Empty here; a node's group_vars sets it.
+#   - {port: 5187, source: 10.44.0.1}
+overlay_guard_port_sources: []
 # The devices' range too: with wg1 down, a reply to a device must not leave for the ISP.
 overlay_guard_unreachable_cidrs:
   - "{{ overlay_guard_cidr }}"

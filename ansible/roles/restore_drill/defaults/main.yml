@@ -29,3 +29,8 @@ restore_drill_company_live: wbss-production-postgres-1
 # the live one's version and restrictions, with no network, and compared with the live one. Runs
 # once Seq's secrets are in the vault.
 restore_drill_seq: "{{ vault_seq_secret_key is defined }}"
+
+# WBSS Content Studio's data and keys: its own copies on node3 (role studio_backup), restored into a
+# throwaway PostgreSQL and a throwaway app of the live one's image, on a network that leads nowhere, and
+# asked what the owner's browser asks. Runs once Studio is deployed.
+restore_drill_studio: "{{ deploy_studio_repo is defined }}"

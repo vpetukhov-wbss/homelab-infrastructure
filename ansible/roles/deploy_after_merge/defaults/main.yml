@@ -23,9 +23,18 @@ deploy_inventory_links:
   - hosts.yml
   - group_vars/homelab
   - "host_vars/{{ inventory_hostname }}"
+# Where those files are. The working tree this playbook runs from, unless another is named (a run from a
+# worktree must not leave the Pulse checkout's links pointing into it: -e deploy_inventory_source=<main checkout>/inventory).
+deploy_inventory_source: "{{ playbook_dir | dirname | dirname }}/inventory"
 # Off until its live directory has moved into deploy_root (a hold point, the runbook);
 # then also deploy_company_version, the full commit that runs.
 deploy_company_enabled: false
+
+# WBSS Content Studio (role studio): the private repository, read with root's own key that role made. Off until
+# the first manual deployment and a verified rollback have happened (its pilot document says so) and the owner
+# has given node4 a way to push the signed release commit (docs/runbooks/studio.md); then its releases are
+# signed commits on main like the others.
+deploy_studio_enabled: false
 
 deploy_apps:
   pulse:
@@ -61,3 +70,20 @@ deploy_apps:
     # must leave the previous version working: the kit's rule).
     deploy: "cd deploy && scripts/deploy.sh"
     rollback: 'cd deploy && scripts/rollback.sh "${PREVIOUS:0:12}"'
+  studio:
+    enabled: "{{ deploy_studio_enabled }}"
+    url: "git@{{ studio_alias }}:{{ deploy_studio_repo }}.git"
+    github_repo: "{{ deploy_studio_repo }}"
+    branch: main
+    dir: "{{ studio_checkout }}"
+    # The project's two push workflows on main: the local video API's tests and the HomeLab image with its
+    # private-HTTPS check. Both must have passed on the exact commit.
+    workflows: [.github/workflows/server.yml, .github/workflows/homelab.yml]
+    paths: []
+    run_as: root
+    # studio-deploy (role studio) builds the commit's image on node4 under a ceiling, waits for the app's run
+    # to end, dumps the database, starts the new image and checks it; if it does not come up it puts the old
+    # image back itself (and restores the dump if the old one cannot use the database), then fails, so the
+    # commit is refused. The deployer's own rollback then finds the old commit already running.
+    deploy: /usr/local/sbin/studio-deploy
+    rollback: ""

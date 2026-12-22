@@ -1,0 +1,7 @@
+---
+# WBSS Content Studio (role studio): its port, on node4's overlay address, answers node1's Caddy and no
+# other member of the overlay: not the servers, not the owner's devices (they come through the edge).
+# The overlay guard drops the rest before Docker's NAT (roles/firewall); the app's own check of the
+# peer is the second lock. Delete this file with the role.
+overlay_guard_port_sources:
+  - {port: "{{ studio_port }}", source: "{{ studio_edge_ip }}"}

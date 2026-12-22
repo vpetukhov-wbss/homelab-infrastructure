@@ -13,6 +13,10 @@ ipt() { iptables -w -t raw "$@"; }
 case "${1:-apply}" in
   apply)
     ipt -N "$CHAIN" 2>/dev/null || ipt -F "$CHAIN"
+{% for rule in overlay_guard_port_sources %}
+    # {{ rule.port }}/tcp on {{ wg_overlay_ip }}: {{ rule.source }} only
+    ipt -A "$CHAIN" -i wg1 -d {{ wg_overlay_ip }} -p tcp --dport {{ rule.port }} ! -s {{ rule.source }} -j DROP
+{% endfor %}
 {% for iface in overlay_guard_allowed_interfaces %}
     ipt -A "$CHAIN" -i {{ iface }} -j RETURN
 {% endfor %}

@@ -1,0 +1,95 @@
+#!/bin/bash
+# Managed by Ansible (homelab), role studio_backup. Started by studio-backup.timer.
+# Studio's database, videos, keys and settings as two encrypted files on node3's drop box (see the role's
+# defaults for what is in each). In this order (the project's docs/operations/pilot.md):
+#   1. the lock that studio-deploy takes too: no deploy and no copy at the same time;
+#   2. no run may be going: wait for it ({{ studio_backup_idle_wait_minutes }} minutes at most), then fail;
+#   3. the app is paused (frozen, not stopped: nothing is lost, no request is refused for long), the
+#      database is dumped and read back, the two volumes are copied, the app goes on;
+#   4. the files are encrypted under the homelab backup passphrase, decrypted again and compared, sent.
+# The access code and the database password are in the second file only, and only encrypted.
+set -Eeuo pipefail
+umask 077
+export LC_ALL=C
+trap 'echo "studio-backup: FAILED at line $LINENO: $BASH_COMMAND" >&2' ERR
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+DIR={{ studio_dir }}
+STATE={{ studio_state }}
+APP={{ studio_project }}-studio-1
+DB={{ studio_project }}-db-1
+MEDIA={{ studio_project }}_studio-media
+KEYS={{ studio_project }}_studio-keys
+PASS_FILE="{{ studio_drop.company_backup_pass_file }}"
+DEST="{{ studio_drop.company_backup_drop_user }}@{{ hostvars[studio_drop.company_backup_target_host].wg_overlay_ip }}"
+SSH="ssh -i {{ studio_drop.company_backup_key }} -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10"
+MAX_BYTES=$(( {{ studio_backup_max_data_mib }} * 1024 * 1024 ))
+IDLE_TRIES={{ studio_backup_idle_wait_minutes * 4 }}
+
+fail() { echo "studio-backup: FAILED: $*" >&2; exit 1; }
+
+work=$(mktemp -d /var/tmp/studio-backup.XXXXXX)
+paused=no
+cleanup() {
+  if [ "$paused" = yes ]; then docker unpause "$APP" > /dev/null 2>&1 || true; fi
+  rm -rf "$work"
+}
+trap cleanup EXIT
+
+install -d -m 0700 "$STATE"
+exec 8> "$STATE/lock"
+flock -w 3600 8 || fail "the lock is held by a deploy"
+
+state() { docker inspect --format '{% raw %}{{.State.Status}}{% endraw %}' "$1" 2> /dev/null || echo missing; }
+[ "$(state "$DB")" = running ] || fail "the database container is not running"
+sql() { docker exec "$DB" psql -X -A -t -U studio -d studio -c "$1"; }
+
+# --- 2. No run may be going ----------------------------------------------------------------------------
+idle=no
+for i in $(seq 1 "$IDLE_TRIES"); do
+  n=$(sql 'select count(*) from order_video_runs where "Active"' 2> /dev/null || echo unknown)
+  if [ "$n" = 0 ]; then idle=yes; break; fi
+  if [ "$n" = unknown ]; then fail "the table of runs cannot be read"; fi
+  echo "studio-backup: a run is going; waiting ($i/$IDLE_TRIES)"
+  sleep 15
+done
+[ "$idle" = yes ] || fail "a run is still going after {{ studio_backup_idle_wait_minutes }} minutes; no copy was made"
+
+# --- 3. Freeze the app, read everything, let it go ---------------------------------------------------------
+mount_of() { docker volume inspect --format '{% raw %}{{.Mountpoint}}{% endraw %}' "$1"; }
+media_dir=$(mount_of "$MEDIA")
+keys_dir=$(mount_of "$KEYS")
+[ -d "$media_dir" ] && [ -d "$keys_dir" ] || fail "the volumes $MEDIA and $KEYS are not there"
+if [ "$(state "$APP")" = running ]; then
+  docker pause "$APP" > /dev/null
+  paused=yes
+fi
+docker exec "$DB" pg_dump -U studio -Fc studio > "$work/studio.dump"
+[ -s "$work/studio.dump" ] || fail "the dump is empty"
+docker exec -i "$DB" pg_restore --list < "$work/studio.dump" > /dev/null || fail "the dump cannot be read back"
+tar --numeric-owner -C "$media_dir" -cf "$work/media.tar" .
+tar --numeric-owner -C "$keys_dir" -cf "$work/keys.tar" .
+if [ "$paused" = yes ]; then docker unpause "$APP" > /dev/null; paused=no; fi
+
+# The settings, without the short-lived shop token.
+files=(.env db.env login.env compose.yaml compose.override.yaml)
+[ -f "$DIR/private/production.json" ] && files+=(private/production.json)
+tar --numeric-owner -C "$DIR" -cf "$work/config.tar" "${files[@]}"
+
+stamp=$(date -u +%Y%m%dT%H%M%SZ)
+tar -C "$work" -cf "$work/data.tar" studio.dump media.tar
+tar -C "$work" -cf "$work/keys-and-config.tar" keys.tar config.tar
+rm -f "$work/studio.dump" "$work/media.tar" "$work/keys.tar" "$work/config.tar"
+size=$(stat -c %s "$work/data.tar")
+[ "$size" -le "$MAX_BYTES" ] || fail "the data is $((size / 1048576)) MiB, over the $((MAX_BYTES / 1048576)) MiB limit (studio_backup_max_data_mib); nothing was sent"
+
+# --- 4. Encrypt, check, send ------------------------------------------------------------------------------------
+send() { # <plain tar> <name>
+  openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass "file:$PASS_FILE" -in "$1" -out "$work/$2"
+  # A copy that does not decrypt to the tar is not a copy.
+  openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass "file:$PASS_FILE" -in "$work/$2" | cmp -s - "$1"
+  rsync -t -e "$SSH" "$work/$2" "$DEST:"
+  echo "sent $2, $(stat -c %s "$work/$2") bytes"
+}
+send "$work/keys-and-config.tar" "studio-keys-$stamp.tar.enc"
+send "$work/data.tar" "studio-data-$stamp.tar.enc"

@@ -1,0 +1,31 @@
+---
+# WBSS Content Studio on the controller (node4). The port, the name, the directories, the release
+# pin and the reviewed compose hash are in inventory/group_vars/all/studio.yml; the private
+# repository is named in the git-ignored inventory (deploy_studio_repo).
+
+studio_etc: /etc/studio
+studio_keep_dumps: 3
+
+# Ceilings on top of the project's own compose file, which already sets mem_limit 2048m for the
+# app and 512m for PostgreSQL (the project's docs/operations/pilot.md). The swap is off for both:
+# a container that reaches its ceiling is stopped there and does not push the lab's other services
+# into swap. The numbers in docs/runbooks/studio.md are what a render took on 2026-12-22.
+studio_app_cpus: "2.0"
+studio_app_memory: 2048m
+studio_app_pids: 1024               # Chromium and ffmpeg start many threads
+studio_db_cpus: "1.0"
+studio_db_memory: 512m
+studio_db_pids: 256
+
+# The image is built on node4 from the commit, by the project's own script, in a BuildKit of its own
+# that has a ceiling, so a build cannot take memory from the other services. Measured on 2026-12-22:
+# see the runbook. One build step at a time (buildkitd.toml); a low CPU weight, a quota of two CPUs;
+# no swap. The builder is stopped when the build ends.
+studio_build_memory: 2500m
+studio_build_cpu_shares: 256
+studio_build_cpu_quota: 200000      # microseconds in each 100000: two of node4's four threads
+studio_build_timeout: 40m
+studio_build_cache_keep: 6gb
+
+# How long a deploy waits for the app's active run to end before it gives up (minutes).
+studio_idle_wait_minutes: 20

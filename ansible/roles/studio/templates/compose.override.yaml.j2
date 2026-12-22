@@ -1,0 +1,21 @@
+# Managed by Ansible (homelab), role studio. Docker Compose reads this beside the project's own
+# compose.yaml, which it is never allowed to change: it adds ceilings, nothing else. The app
+# publishes only {{ wg_overlay_ip }}:{{ studio_port }} and PostgreSQL publishes nothing, as the project's file says;
+# studio-deploy refuses a release whose compose file is not the reviewed one.
+# No swap for either container: one that reaches its ceiling is stopped there and does not push
+# node4's other services into swap. No core dump: it would write the app's memory to disk.
+services:
+  db:
+    cpus: {{ studio_db_cpus }}
+    mem_limit: {{ studio_db_memory }}
+    memswap_limit: {{ studio_db_memory }}
+    pids_limit: {{ studio_db_pids }}
+    ulimits:
+      core: 0
+  studio:
+    cpus: {{ studio_app_cpus }}
+    mem_limit: {{ studio_app_memory }}
+    memswap_limit: {{ studio_app_memory }}
+    pids_limit: {{ studio_app_pids }}
+    ulimits:
+      core: 0

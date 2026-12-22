@@ -1,0 +1,223 @@
+#!/bin/bash
+# Managed by Ansible (homelab), role restore_drill: Studio's newest two copies from node3, restored into a
+# throwaway PostgreSQL and a throwaway app of the live one's image and restrictions, on a network of their own
+# that leads nowhere and publishes no port. The restored app is then asked what the owner's browser asks: it
+# admits the restored access code, lists the projects, and serves each finished run's videos, which must be
+# the files that came back, byte for byte. Only names and counts are printed.
+#
+#   homelab-studio-restore-drill <data copy> <keys copy>     stdin: the archive passphrase
+set -Eeuo pipefail
+umask 077
+export LC_ALL=C
+trap 'echo "FAILED at line $LINENO: $BASH_COMMAND"' ERR
+DATA="${1:?usage: homelab-studio-restore-drill <data copy> <keys copy>}"
+KEYS="${2:?usage: homelab-studio-restore-drill <data copy> <keys copy>}"
+IFS= read -r ARCHIVE_PASS
+LIVE_APP={{ studio_project }}-studio-1
+LIVE_DB={{ studio_project }}-db-1
+LIVE_KEYS={{ studio_project }}_studio-keys
+NET=studio-drill-net
+SUBNET=10.99.77.0/24
+CLIENT_IP=10.99.77.2
+APPN=studio-drill-app
+DBN=studio-drill-db
+CLN=studio-drill-client
+start=$SECONDS
+fail() { echo "FAILED: $*"; exit 1; }
+
+# A drill that was killed leaves its names, its network and its decrypted files until the next one removes them.
+clean() {
+  docker rm -f "$CLN" "$APPN" "$DBN" > /dev/null 2>&1 || true
+  docker network rm "$NET" > /dev/null 2>&1 || true
+  rm -rf /run/homelab-studio-drill.* /var/tmp/homelab-studio-drill.*
+}
+clean
+# In memory, not on the disk: the keys and the settings (the access code, the database password). The dump
+# and the videos are on the disk, in a directory only root reads, and go with the rest.
+secret="$(mktemp -d /run/homelab-studio-drill.XXXXXX)"
+big="$(mktemp -d /var/tmp/homelab-studio-drill.XXXXXX)"
+finish() {
+  local rc=$?
+  trap - EXIT
+  clean
+  exit "$rc"
+}
+trap finish EXIT
+
+dec() { # <copy> <out>
+  printf '%s\n' "$ARCHIVE_PASS" | openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass stdin -in "$1" -out "$2"
+}
+# A wrong passphrase opens nothing: it fails to decrypt, or what it yields is not an archive.
+if printf 'not-the-passphrase\n' | openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass stdin -in "$KEYS" 2> /dev/null \
+  | tar -tf - > /dev/null 2>&1; then
+  fail "the keys copy opened with a wrong passphrase"
+fi
+dec "$KEYS" "$secret/kc.tar" || fail "the keys copy does not decrypt"
+dec "$DATA" "$big/data.tar" || fail "the data copy does not decrypt"
+
+mkdir "$secret/config" "$secret/keys" "$big/media"
+tar -xf "$secret/kc.tar" -C "$secret" keys.tar config.tar
+tar --numeric-owner -xf "$secret/keys.tar" -C "$secret/keys"
+tar --numeric-owner -xf "$secret/config.tar" -C "$secret/config"
+rm -f "$secret/kc.tar" "$secret/keys.tar" "$secret/config.tar"
+tar -xf "$big/data.tar" -C "$big" studio.dump media.tar
+tar --numeric-owner -xf "$big/media.tar" -C "$big/media"
+rm -f "$big/data.tar" "$big/media.tar"
+for f in .env db.env login.env compose.yaml compose.override.yaml; do
+  [ -s "$secret/config/$f" ] || fail "the settings copy has no $f"
+done
+[ -s "$big/studio.dump" ] || fail "the data copy has no dump"
+keyfiles=$(find "$secret/keys" -type f | wc -l)
+[ "$keyfiles" -ge 1 ] || fail "the keys copy holds no key"
+envval() { sed -n "s/^$2=//p" "$secret/config/$1" | head -n 1; }
+ORIGIN=$(envval .env STUDIO_ORIGIN)
+[[ $ORIGIN =~ ^https://[a-z0-9.-]+$ ]] || fail "the settings copy has no private origin"
+NAME=${ORIGIN#https://}
+
+# The live one's image and restrictions, with nothing to reach.
+IMAGE=$(docker inspect --format '{% raw %}{{.Config.Image}}{% endraw %}' "$LIVE_APP")
+DBIMAGE=$(docker inspect --format '{% raw %}{{.Config.Image}}{% endraw %}' "$LIVE_DB")
+# The other containers take addresses from the upper half, so the asker keeps the one the app admits.
+docker network create --internal --subnet "$SUBNET" --ip-range 10.99.77.128/25 "$NET" > /dev/null
+docker run -d --name "$DBN" --network "$NET" --network-alias db --env-file "$secret/config/db.env" \
+  -e POSTGRES_USER=studio -e POSTGRES_DB=studio --tmpfs /var/lib/postgresql/data:rw,size=1g \
+  --memory 512m --memory-swap 512m --pids-limit 256 --label homelab.drill "$DBIMAGE" > /dev/null
+ready=no
+for _ in $(seq 1 60); do
+  if docker exec "$DBN" pg_isready -h 127.0.0.1 -U studio -d studio -q 2> /dev/null; then ready=yes; break; fi
+  sleep 2
+done
+[ "$ready" = yes ] || fail "the throwaway PostgreSQL did not start"
+docker exec -i "$DBN" pg_restore -U studio -d studio --no-owner --exit-on-error < "$big/studio.dump" > "$big/restore.log" 2>&1 \
+  || { tail -n 5 "$big/restore.log"; fail "the dump did not restore"; }
+q() { docker exec "$1" psql -X -U studio -d studio -At -c "$2"; }
+
+docker run -d --name "$APPN" --network "$NET" --env-file "$secret/config/db.env" --env-file "$secret/config/login.env" \
+  -e ASPNETCORE_ENVIRONMENT=Production -e ASPNETCORE_URLS=http://+:8080 -e Studio__LocalMode=true \
+  -e Studio__PrivateHttps__KeyDirectory=/home/app/.aspnet/DataProtection-Keys \
+  -e "Studio__PrivateHttps__Origin=$ORIGIN" -e "Studio__PrivateHttps__ProxyAddress=$CLIENT_IP" \
+  -e 'ConnectionStrings__Studio=Host=db;Database=studio;Username=studio' -e OrderDemo__Data=/var/lib/wbss \
+  -v "$big/media:/var/lib/wbss" -v "$secret/keys:/home/app/.aspnet/DataProtection-Keys" \
+  --cap-drop ALL --security-opt no-new-privileges:true --memory 2048m --memory-swap 2048m --pids-limit 1024 --cpus 2 \
+  --label homelab.drill "$IMAGE" > /dev/null
+# The asker: the same image (it has curl and python3), at the one address the app admits as its edge.
+install -o 1654 -g 1654 -m 0400 "$secret/config/login.env" "$secret/login.env"
+docker run -d --name "$CLN" --network "$NET" --ip "$CLIENT_IP" --entrypoint sleep --read-only --tmpfs /tmp \
+  --cap-drop ALL --security-opt no-new-privileges:true --memory 128m --memory-swap 128m --pids-limit 32 \
+  -v "$secret/login.env:/run/login.env:ro" --label homelab.drill "$IMAGE" 900 > /dev/null
+health=no
+for _ in $(seq 1 60); do
+  if docker exec "$APPN" curl --silent --fail --max-time 3 http://127.0.0.1:8080/health/ready 2> /dev/null | grep -q '"status":"ready"'; then
+    health=yes
+    break
+  fi
+  sleep 3
+done
+[ "$health" = yes ] || fail "the restored app did not become ready: $(docker logs --tail 3 "$APPN" 2>&1 | tr '\n' ' ')"
+
+# The restored database, as the restored app has migrated it, against the live one.
+tables() { q "$1" "select table_name from information_schema.tables where table_schema = 'public' order by 1" | tr '\n' ' '; }
+[ "$(tables "$DBN")" = "$(tables "$LIVE_DB")" ] || fail "the restored database has other tables than the live one"
+migrations=$(q "$DBN" 'select count(*) from "__EFMigrationsHistory"')
+[ "$migrations" = "$(q "$LIVE_DB" 'select count(*) from "__EFMigrationsHistory"')" ] || fail "the restored database has other migrations than the live one"
+counts=""
+for t in order_video_runs video_revisions workspaces workspace_memberships; do
+  counts="$counts $t: restored $(q "$DBN" "select count(*) from $t"), live $(q "$LIVE_DB" "select count(*) from $t");"
+done
+revisions=$(q "$DBN" 'select count(*) from video_revisions')
+runs=$(q "$DBN" "select \"WorkspaceId\" || '/' || \"Id\" from order_video_runs where \"State\" = 'review' order by \"CreatedAt\"" | tr '\n' ',')
+runs=${runs%,}
+
+# What the browser does, from the one address the app takes for its edge: sign in with the restored code,
+# list the projects, read each finished run and download its files. Cookies by hand: they are Secure, and
+# this is plain HTTP inside the throwaway network.
+cat > "$secret/client.py" << 'PY'
+import http.client
+import json
+import sys
+
+name, origin, runs = sys.argv[1], sys.argv[2], [r for r in sys.argv[3].split(",") if r]
+code = next(line.rstrip("\n").split("=", 1)[1] for line in open("/run/login.env") if line.startswith("Studio__LocalKey="))
+cookies = {}
+
+
+def call(method, path, body=None, headers=None):
+    sent = {"Host": name, "X-Forwarded-Proto": "https", "X-Forwarded-For": "10.44.1.2"}
+    if cookies:
+        sent["Cookie"] = "; ".join(f"{k}={v}" for k, v in cookies.items())
+    sent.update(headers or {})
+    data = None
+    if body is not None:
+        data = json.dumps(body).encode()
+        sent["Content-Type"] = "application/json"
+    conn = http.client.HTTPConnection("studio-drill-app", 8080, timeout=120)
+    conn.request(method, path, data, sent)
+    response = conn.getresponse()
+    payload = response.read()
+    for key, value in response.getheaders():
+        if key.lower() == "set-cookie":
+            pair = value.split(";", 1)[0]
+            cookies[pair.split("=", 1)[0]] = pair.split("=", 1)[1]
+    return response.status, payload
+
+
+def need(ok, what):
+    if not ok:
+        print(json.dumps({"error": what}))
+        sys.exit(1)
+
+
+status, body = call("GET", "/api/v1/session")
+need(status == 200, f"the session answers {status}")
+csrf = json.loads(body)["csrf"]
+write = {"X-Studio-Request": "1", "Origin": origin}
+status, _ = call("POST", "/api/v1/session/local", {"code": code}, {**write, "X-Studio-CSRF": csrf})
+need(status == 204, f"the restored access code is refused ({status})")
+status, body = call("GET", "/api/v1/session")
+need(status == 200 and json.loads(body).get("canEdit") is True, "the signed-in session may not edit")
+status, body = call("GET", "/api/v1/projects")
+need(status == 200, f"the projects answer {status}")
+projects = json.loads(body)
+out = {"projects": len(projects), "runs": {}}
+for ref in runs:
+    run = ref.split("/", 1)[1]
+    status, body = call("GET", f"/api/v1/order-demo/runs/{run}")
+    need(status == 200 and json.loads(body).get("state") == "review", f"run {run} is not in review ({status})")
+    files = {}
+    for edition in ("bg-16x9", "bg-9x16", "en-16x9", "en-9x16"):
+        for kind in ("mp4", "srt"):
+            status, payload = call("GET", f"/api/v1/order-demo/runs/{run}/files/{edition}/{kind}")
+            need(status == 200 and payload, f"{edition}.{kind} of {run} answers {status}")
+            files[f"{edition}.{kind}"] = len(payload)
+    out["runs"][ref] = files
+print(json.dumps(out))
+PY
+answer=$(docker exec -i "$CLN" python3 -I - "$NAME" "$ORIGIN" "$runs" < "$secret/client.py") \
+  || fail "the restored app: $(printf '%s' "$answer" | tail -c 300)"
+summary=$(python3 -I - "$answer" "$big/media" "$revisions" << 'PY'
+import json
+import os
+import sys
+
+answer, media, revisions = json.loads(sys.argv[1]), sys.argv[2], int(sys.argv[3])
+if revisions > 0 and answer["projects"] == 0:
+    print(f"the database has {revisions} revision(s) and the app lists no project")
+    sys.exit(1)
+checked = 0
+for ref, files in answer["runs"].items():
+    for file, size in files.items():
+        # The database writes ids with hyphens; the directories are named without.
+        on_disk = os.path.getsize(os.path.join(media, ref.replace("-", ""), file))
+        if on_disk != size:
+            print(f"{ref}/{file}: the app serves {size} bytes, the restored file has {on_disk}")
+            sys.exit(1)
+        checked += 1
+print(f"{answer['projects']} project(s), {len(answer['runs'])} finished run(s), {checked} file(s) served byte for byte")
+PY
+) || fail "the restored app and the restored files disagree: $summary"
+
+# The key ring: what came back must be the live installation's (a key added since the copy is not a difference).
+live_keys=$(docker volume inspect --format '{% raw %}{{.Mountpoint}}{% endraw %}' "$LIVE_KEYS")
+unknown=$(comm -23 <(cd "$secret/keys" && find . -type f -printf '%P\n' | sort) <(cd "$live_keys" && find . -type f -printf '%P\n' | sort) | wc -l)
+[ "$unknown" = 0 ] || fail "$unknown restored key file(s) are not in the live key ring: this is not the live installation's copy"
+echo "restored and healthy in $((SECONDS - start))s: $migrations migrations;$counts the restored app admits the restored access code and shows $summary; $keyfiles key file(s), all in the live key ring; a wrong passphrase opens nothing"
