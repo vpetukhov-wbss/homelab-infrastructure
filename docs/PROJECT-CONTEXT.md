@@ -222,8 +222,10 @@ checked from there.
 kit of its own, not managed by this repository. Its Caddy on node4 serves the names with
 certificates of its own authority and is published on `10.44.0.4` only; node1 checks them
 against that authority's root, so the second hop is encrypted and verified. The kit trusts
-`X-Forwarded-For` from `10.44.0.1` alone. Its names have no access log on node1 and Caddy's
-own log drops the URI, because the portal's addresses carry invitation tokens. The kit sends
+`X-Forwarded-For` from `10.44.0.1` alone. Its names have no access log of their own on node1
+(since 2026-12-22 no name there has; the count of the visits gets a line without the link),
+and Caddy's own log drops the URI and the headers, because the portal's addresses carry
+invitation tokens. The kit sends
 its own security headers, so node1 only removes `Server` from them. Every site on node1 now
 cuts request headers off after 10 s and idle connections after 2 m.
 
@@ -592,7 +594,8 @@ booted without a watchdog. The role now asks which driver owns `watchdog0`.
   to the default access logger after all: address and headers, everything but what the
   global filter deletes. Found in a throwaway test on 2026-12-22. node1's public names have
   no port, so they are skipped; adapt the real file (`caddy adapt`) and read `skip_hosts`
-  before trusting a site without a log.
+  before trusting a site without a log. Since the same day the global filter also deletes the
+  headers and cuts the address, so such a line keeps neither.
 - **A Unix socket connection is listed in the namespace of the side that connected.** The
   visits counter has no network (`PrivateNetwork=true`) and Caddy connects from its
   container: `/proc/<counter>/net/unix` shows only the listener, and the connection, with

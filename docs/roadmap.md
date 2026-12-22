@@ -433,6 +433,10 @@ Each service goes through `/service-onboard`, which produces:
     Checked live as the owner over WireGuard and as a stranger through the public name, on a wide and a phone
     screen, and with a restart of the counter: Caddy was back in 5.5 s, and the count said it was unavailable
     meanwhile, not zero.
+  - [x] No access log of its own for any name on node1 (2026-12-22, the owner's decision): Pulse's and The
+    Cunning Bears' full log in Caddy (every request's address and link, up to 30 MB) is gone and its lines
+    cleared; Caddy's own messages keep no link, no header and only the /24. The edge role fails if a site gets
+    a log again. Pulse's nginx on node4 still keeps its own ([runbook](runbooks/pulse.md#sites-visits-and-the-map)).
   - [ ] Sites page, **step 3**: numbers from the sites themselves (orders, documents, commits). It needs read-only
     accounts in the sites. Not started; waits for the owner's own decision.
   - [ ] Collectors for backup age, Vault's seal, quorum and replication lag, and a RabbitMQ

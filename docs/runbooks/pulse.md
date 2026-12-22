@@ -296,7 +296,8 @@ with 35 days of made-up checks in a throwaway database):
 
 Caddy on node1 logged each request for Pulse and The Cunning Bears, the checks included: 8 lines and 13 kB a
 minute, so 18 MB a day (measured) against its limit of 30 MB. Since step 2 the checks go only to the count: of
-the 174 lines these logs got in the 10 minutes before (measured 2026-12-22), 83 were checks; since then none is.
+the 174 lines these logs got in the 10 minutes before (measured 2026-12-22), 83 were checks. Since the same day
+those logs are gone ([What is kept, and where](#sites-visits-and-the-map)).
 
 **The producer** (`pulse-sites.service`) holds no secret. It runs as an account of its own, with no
 capabilities, a read-only system and an IP filter that lets out only the resolver, the edge's two
@@ -386,8 +387,15 @@ duration, who, whether it began a visit, its country) stay in its memory for the
   10 s. Seen on 2026-12-22: when a deploy restarted the counter, 11 lines (10 of them checks) went there in 3.4 s,
   each with the /24 and without the link; when it was restarted while only the checks came, Caddy was back in
   5.5 s and nothing went there.
-- unchanged: the names `pulse.` and `cunningbears.`/`cunningbears-api.` keep their full access log on Caddy's
-  standard output, as before ([Visitors](#visitors)), now without the checks.
+- no site on node1 keeps an access log of its own since 2026-12-22, by the owner's decision. Until then the names
+  `pulse.` and `cunningbears.`/`cunningbears-api.` had one on Caddy's standard output, with each request's full
+  address and link; its 2,854 lines (all since the container was made at 00:37 that day) were cleared from the
+  container's log. The edge role adapts the Caddyfile and fails before Caddy restarts onto it if a site gets one
+  again. Caddy's own messages, a failed request among them, keep no link and no header, and the address cut to
+  its /24. Checked live: five requests to `pulse.` over the LAN left no line in Caddy's log and were counted; a
+  request to the private listener under a name it does not serve left one line from Caddy's default logger, with
+  the address cut to `10.44.0.0`, no link and no header. Pulse's own nginx on node4 still logs each request in
+  full ([Visitors](#visitors)).
 
 **The table of countries.** `pulse-countries.timer` rebuilds `/var/lib/pulse-visits/countries-v4.txt` once a
 month from the public lists of the five registries (AFRINIC, APNIC, ARIN, LACNIC, RIPE NCC); the first table is
@@ -471,10 +479,11 @@ What is counted, and what is not:
 number of page loads, and a short browser label such as `Chrome · Windows`. The
 `User-Agent` itself is not stored. A row is deleted 30 days after its last visit. The total
 is stored on its own and does not go down when a row expires. An address that comes back
-after its row has expired is counted again. The receiver does not log visitors. The access
-logs of the two proxies do, as they did before the counter: nginx on node4 and Caddy on node1
-record each request with its full address and `User-Agent`. Those logs live in Docker's
-json-file logs, which are limited by size (3 × 10 MB per container), not by age.
+after its row has expired is counted again. The receiver does not log visitors. Pulse's nginx
+on node4 does, as it did before the counter: its access log records each request with its full
+address, link and `User-Agent`, in Docker's json-file log, which is limited by size
+(3 × 10 MB), not by age. Caddy on node1 did the same until 2026-12-22; it keeps no access log
+of its own now ([Sites: visits and the map](#sites-visits-and-the-map)).
 
 **Cost:** about 100 bytes per address, and one small write per page load on node4's SSD.
 There is no new container or port.
