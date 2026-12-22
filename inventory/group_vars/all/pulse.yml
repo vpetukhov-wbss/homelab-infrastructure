@@ -156,8 +156,8 @@ pulse_sites:
     fqdn: "portal.{{ homelab_domain }}"
     path: /
     status: 404          # its own page for somebody without an invitation
-    # Its visitors are invited people: not even counts of them are kept.
-    visits: none
+    # Counted since 2026-12-22, the owner's „да, брой и портала“ (visits only; still no link or address).
+    visits: counted
     node: node4-laptop
     direct: {port: 443, own_authority: true}
     containers:
