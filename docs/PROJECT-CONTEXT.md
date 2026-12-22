@@ -812,6 +812,18 @@ booted without a watchdog. The role now asks which driver owns `watchdog0`.
 - **A GitHub web merge is never a release.** The deployer refuses it by design (GitHub's own signature), so
   a private repository merged only in the browser (Content Studio's) has no deployable commit until a
   signed one is put on top of it (`scripts/studio-release.sh`).
+- **A token's reach is read from GitHub with the token, not from the page it was made on.** The
+  deployer's token was written down as Actions-read on two repositories; `GET /user/repos` with it
+  (names only, the token never printed) listed 31, the owner's whole account. Found 2026-12-22 when
+  Studio's repository turned out to be visible with no step of the owner's. Its permission is still
+  Actions-read (Contents, Issues and Pull requests answered 403), so the reach, not the right, was
+  wrong. A replacement for the chosen repositories is the owner's step.
+- **"Publishes no port" is not "cannot reach anything".** The overlay guard keeps the LAN away from a
+  container's port; nothing keeps a container from connecting out. From inside Studio's app container
+  (user `app`, no capabilities) a plain `bash -c '</dev/tcp/<ip>/<port>'` opened node3's PostgreSQL, node2's
+  Redis, Gitea, Seq, node4's sshd, the router and the Internet. The same holds for every container on
+  node4; it counts for Studio because a headless browser there will load other people's pages. Test it
+  from inside (`docker exec`), and put rules in `DOCKER-USER` before such a container gets real work.
 - **A container that is paused for a copy looks down to an alert.** `docker pause` is what keeps the
   database and the files of one moment; the container check of `alerts` sees "paused" if its sample falls
   inside, and then "recovered". Known for TheBulgariaWeLost and now Studio, accepted for seconds a night.
@@ -1179,7 +1191,10 @@ a link.
   restored it into a throwaway stack in 12 s. A failed release goes back by itself (tested with
   fake releases). Pulse shows it (application, release, pipeline, a private site) and node4's
   deployer is enrolled; nothing yet has gone through it. Not tried: a reboot of node4, and the
-  real recording (ElevenLabs and CakeShop), which is the owner's.
+  real recording (ElevenLabs and CakeShop), which is the owner's. Found on the way and written down
+  as gaps, not changed: the deployer's GitHub token reaches all 31 of the owner's repositories (its
+  right is Actions-read only), and the app container can open connections to the overlay, the LAN and
+  the Internet.
 
 ### Outstanding
 
@@ -1195,7 +1210,7 @@ a link.
 | **The company's site** | Live behind the edge since 2026-12-07, public through the router's forward the same day, the administration on the overlay only ([runbook](runbooks/company-site.md)). Left: the kit's check from outside the home; the kit's own "Before launch" gates; its secrets (`settings.env`) into ansible-vault or the recovery bundle; an alert on its backup's age; the owner's confirmation of the legal form and full address. The owner made the first administration account on 2026-12-07. |
 | **TheBulgariaWeLost** | Live and private since 2026-12-07 ([runbook](runbooks/bulgaria-archive.md)). Left: the first administrator (the owner's step); a restore onto the live stack has not been run; whether it goes public is the owner's decision. |
 | **The Cunning Bears' test copy** | Live and public since 2026-12-13 ([runbook](runbooks/cunning-bears-test.md)). Left: the first administrator (the owner's step). It is started by hand, with no role, and has no backup, on purpose. |
-| **Content Studio** | Live and private since 2026-12-22 ([runbook](runbooks/studio.md)). Left, the owner's: read the access code in their own terminal; the write key that lets the signed release commit reach the private repository (until then no release can deploy by itself); the ElevenLabs and CakeShop settings for a real recording; the go-ahead to reboot node4, which has not been tried for this stack. |
+| **Content Studio** | Live and private since 2026-12-22 ([runbook](runbooks/studio.md)). Left, the owner's: read the access code in their own terminal; the write key that lets the signed release commit reach the private repository (until then no release can deploy by itself); the ElevenLabs and CakeShop settings for a real recording; the go-ahead to reboot node4, which has not been tried for this stack; a new GitHub token for three repositories only. Mine, before the real recording: rules in `DOCKER-USER` for what the container may reach. |
 | **Remote access over WireGuard** | Works for the Windows laptop and the iPhone (2026-12-05, tested from outside the house); the Mac's file is made, not imported ([runbook](runbooks/remote-access.md)). Port 2345 stays open until the owner decides to close it. |
 | **node1 stops on its own** | Ten stops without a shutdown record since 2026-11-05, four of them since 12-05 (12-08, 12-09 twice, 12-11). Most ended in a reboot after two to four minutes; two stayed off until someone powered the machine on, the last for 85 minutes on 2026-12-11 ([incident](#2026-12-11-node1-stopped-and-stayed-off-for-85-minutes)). The disk is fine. The socket it is plugged into, the power supply and memtest86+ are the owner's (plan R2.6); whether the edge stays on this machine is open. |
 | **Backup key offline (`age`), off-site copy** | Design decision on where the key and the off-site copy live. |

@@ -292,7 +292,7 @@ live one.
 
 ## WBSS Content Studio
 
-Since 2026-12-22 (roles `studio` and `studio_backup`, `playbooks/studio-backup.yml`). Every night at 23:00 UTC `studio-backup.timer` on
+Since 2026-12-22 (roles `studio` and `studio_backup`, `playbooks/studio-backup.yml`). Every night at 23:00 UTC (up to five minutes later) `studio-backup.timer` on
 node4 takes the lock that `studio-deploy` shares, **pauses the app** for the few seconds the copy needs, dumps the database
 (`pg_dump -Fc`) and copies the media and keys volumes, and lets the app go. Two files leave node4, encrypted with the company
 backup's passphrase and decrypted again to compare before they are sent: `studio-data-<UTC>.tar.enc` (the database and the
