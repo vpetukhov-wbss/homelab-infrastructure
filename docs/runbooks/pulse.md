@@ -363,7 +363,7 @@ documents, commits) is not built, and waits for the owner's decision.
 |---|---|---|
 | Pulse, The Cunning Bears | everything above | everything |
 | The company's site | "Visits to this site are not published." | everything |
-| The recipients' portal | not counted at all (`visits: none`): its visitors are invited people | "not counted" |
+| The recipients' portal | "Visits to this site are not published." (counted since 2026-12-22, owner's „да, брой и портала“) | everything |
 | The private sites | nothing, as before | the requests and visits; no map and no week, as they come from the lab's own network |
 
 **How a visit is counted.** Caddy on node1 sends one line for each request to a counted name (`visits:

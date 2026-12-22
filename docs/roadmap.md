@@ -448,7 +448,9 @@ Each service goes through `/service-onboard`, which produces:
     node1 that keeps counts only: requests by result, visits of people, programs and the lab, the countries
     people's addresses are registered to, and the hours they come. The count keeps neither visitors' addresses
     nor the links they open. A stranger sees them for Pulse and The Cunning Bears, the owner for every counted
-    site, the company's too; the recipients' portal is not counted
+    site, the company's too; the recipients' portal joined the counted sites later the same day
+    (`dbe6023`/`9bfb0e4`, the owner's „да, брой и портала“ reversing the earlier call to leave it out — the
+    link was already stripped for everyone, so counting it too names no invitation)
     ([runbook](runbooks/pulse.md#sites-visits-and-the-map)).
     Checked live as the owner over WireGuard and as a stranger through the public name, on a wide and a phone
     screen, and with a restart of the counter: Caddy was back in 5.5 s, and the count said it was unavailable
