@@ -1,0 +1,128 @@
+---
+# Runs on node4 (the controller), after roles studio and company_backup.
+
+- name: Read the settings of the drop box
+  ansible.builtin.include_vars:
+    file: "{{ role_path }}/../company_backup/defaults/main.yml"
+    name: studio_drop
+
+- name: Look for Studio and for the drop box's key and passphrase
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - "{{ studio_dir }}/compose.yaml"
+    - "{{ studio_drop.company_backup_key }}"
+    - "{{ studio_drop.company_backup_pass_file }}"
+  register: studio_backup_needs
+  become: true
+
+- name: Ask node3 whether its intake takes Studio's copies
+  ansible.builtin.command: grep -c studio-data /usr/local/sbin/company-backup-intake
+  register: studio_backup_intake
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  become: true
+  delegate_to: "{{ studio_drop.company_backup_target_host }}"
+
+- name: Require studio.yml and company-backup.yml first
+  ansible.builtin.assert:
+    that:
+      - studio_backup_needs.results | map(attribute='stat.exists') | min
+      - studio_backup_intake.rc == 0
+    fail_msg: Run playbooks/studio.yml and playbooks/company-backup.yml first.
+    quiet: true
+
+- name: Install the job
+  ansible.builtin.template:
+    src: studio-backup.sh.j2
+    dest: /usr/local/sbin/studio-backup
+    owner: root
+    group: root
+    mode: "0700"
+    validate: bash -n %s
+  become: true
+
+- name: Install the service and the timer
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/{{ item.name }}"
+    content: "{{ item.content }}"
+    mode: "0644"
+  loop:
+    - name: studio-backup.service
+      content: |
+        # Managed by Ansible (homelab), role studio_backup
+        [Unit]
+        Description=Copy Studio's data to {{ studio_drop.company_backup_target_host }}, encrypted
+        After=docker.service network-online.target
+        Wants=network-online.target
+        [Service]
+        Type=oneshot
+        ExecStart=/usr/local/sbin/studio-backup
+        # If the job is killed while the app is frozen, the app must not stay frozen.
+        ExecStopPost=-/bin/sh -c 'docker ps -q --filter status=paused --filter name={{ studio_project }}-studio-1 | xargs -r docker unpause'
+        TimeoutStartSec=2h
+        NoNewPrivileges=yes
+        PrivateTmp=yes
+    - name: studio-backup.timer
+      content: |
+        # Managed by Ansible (homelab), role studio_backup
+        [Unit]
+        Description=Nightly copy of Studio's data
+        [Timer]
+        OnCalendar={{ studio_backup_on_calendar }}
+        Persistent=true
+        RandomizedDelaySec=5m
+        [Install]
+        WantedBy=timers.target
+  loop_control:
+    label: "{{ item.name }}"
+  become: true
+  register: studio_backup_units
+
+- name: Enable the timer
+  ansible.builtin.systemd_service:
+    name: studio-backup.timer
+    enabled: true
+    state: started
+    daemon_reload: "{{ studio_backup_units.changed }}"
+  become: true
+  when: not ansible_check_mode
+
+# --- Effect ---------------------------------------------------------------------------
+- name: Run the job once
+  ansible.builtin.systemd_service:
+    name: studio-backup.service
+    state: started
+  become: true
+  changed_when: true
+  when: not ansible_check_mode
+
+- name: Read what was sent
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      journalctl -u studio-backup.service -n 30 --no-pager -o cat | grep -o '^sent studio-[a-z]*-[^,]*, [0-9]* bytes' | tail -n 2
+    executable: /bin/bash
+  register: studio_backup_sent
+  changed_when: false
+  become: true
+  when: not ansible_check_mode
+
+- name: Assert that both files arrived whole in node3's store
+  ansible.builtin.command:
+    argv:
+      - stat
+      - -c
+      - "%s"
+      - "{{ studio_drop.company_backup_store }}/{{ item.split()[1] | regex_replace(',$', '') }}"
+  loop: "{{ studio_backup_sent.stdout_lines }}"
+  register: studio_backup_stored
+  until: studio_backup_stored.rc == 0
+  retries: 10
+  delay: 2
+  changed_when: false
+  failed_when: studio_backup_stored.rc != 0 or studio_backup_stored.stdout != item.split()[2]
+  become: true
+  delegate_to: "{{ studio_drop.company_backup_target_host }}"
+  when: not ansible_check_mode

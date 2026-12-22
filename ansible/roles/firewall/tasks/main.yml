@@ -248,3 +248,16 @@
     fail_msg: "overlay guard is NOT active on {{ inventory_hostname }}"
     success_msg: "overlay guard active on {{ inventory_hostname }}"
   when: not ansible_check_mode
+
+- name: Assert that each port with one allowed source drops the others
+  ansible.builtin.assert:
+    that:
+      - >-
+        ('-A HOMELAB-OVERLAY-GUARD ! -s ' ~ item.source ~ '/32 -d ' ~ wg_overlay_ip ~ '/32 -i wg1 -p tcp -m tcp --dport '
+        ~ item.port ~ ' -j DROP') in overlay_guard_live.stdout
+    fail_msg: "the overlay guard does not restrict {{ item.port }}/tcp to {{ item.source }} on {{ inventory_hostname }}"
+    quiet: true
+  loop: "{{ overlay_guard_port_sources }}"
+  loop_control:
+    label: "{{ item.port }}/tcp from {{ item.source }}"
+  when: not ansible_check_mode

@@ -1,0 +1,239 @@
+---
+# WBSS Content Studio on the controller (node4), on its overlay address only (docs/runbooks/studio.md).
+# The role installs the tools and the settings; the program that deploys is studio-deploy, which the
+# deployer (role deploy_after_merge) runs for every later release, so the first installation goes the
+# way every upgrade does. The release is a commit of the private repository, built on node4 from Git
+# by the project's own script (no Node.js or .NET SDK on the host), under a ceiling.
+
+# --- Before anything is touched ----------------------------------------------------------
+- name: Require the repository, the release and the addresses
+  ansible.builtin.assert:
+    that:
+      - deploy_studio_repo is defined
+      - studio_version is match('^[0-9a-f]{40}$')
+      - studio_compose_sha256 is match('^[0-9a-f]{64}$')
+      - studio_edge_ip is match('^10\.44\.0\.[0-9]{1,3}$')
+      - studio_edge_ip != wg_overlay_ip
+    fail_msg: >-
+      Studio needs deploy_studio_repo (owner/name of the private repository, in the git-ignored
+      inventory/hosts.yml), a full commit as studio_version, the reviewed compose hash, and two
+      different overlay addresses: node4's and the edge's.
+    quiet: true
+
+- name: Look at GitHub's host keys, which role deploy_after_merge pins for root
+  ansible.builtin.command: ssh-keygen -F github.com -f /root/.ssh/known_hosts
+  register: studio_known_hosts
+  changed_when: false
+  failed_when: studio_known_hosts.rc != 0
+  check_mode: false
+
+- name: Install the ACL utility (the project's init.sh gives the app's user the directory of its private files)
+  ansible.builtin.apt:
+    name: acl
+    state: present
+
+# --- Root's read-only key for the private repository -------------------------------------
+- name: Generate root's deploy key for the private repository (once)
+  community.crypto.openssh_keypair:
+    path: "{{ studio_deploy_key }}"
+    type: ed25519
+    comment: "node4 deploy studio, read-only (root)"
+    mode: "0600"
+  register: studio_keypair
+
+- name: Send root's studio clone through that key only
+  ansible.builtin.blockinfile:
+    path: /root/.ssh/config
+    create: true
+    mode: "0600"
+    marker: "# {mark} homelab studio"
+    block: |
+      Host {{ studio_alias }}
+        HostName github.com
+        User git
+        IdentityFile {{ studio_deploy_key }}
+        IdentitiesOnly yes
+        StrictHostKeyChecking yes
+  register: studio_ssh_config
+
+# What GitHub says to the key, not what the file says: the owner adds the public half to the repository
+# as a deploy key, without write access (docs/runbooks/studio.md).
+- name: Ask GitHub whether the key opens the repository
+  ansible.builtin.command:
+    argv: [git, ls-remote, --exit-code, "git@{{ studio_alias }}:{{ deploy_studio_repo }}.git", HEAD]
+  register: studio_access
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  # A preview before the alias exists cannot ask GitHub through it.
+  when: not (ansible_check_mode and studio_ssh_config is changed)
+
+- name: Refuse to go on until GitHub knows the key
+  ansible.builtin.assert:
+    that: studio_access.rc == 0
+    fail_msg: >-
+      GitHub does not accept root's deploy key for the repository. Add this public key to it as a
+      deploy key, without write access: {{ studio_keypair.public_key }}
+    quiet: true
+  when: not (ansible_check_mode and studio_ssh_config is changed)
+
+# --- The tools and the settings -------------------------------------------------------------
+- name: Create the directories of the settings and of the state
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: "{{ studio_etc }}", mode: "0755"}
+    - {path: "{{ studio_state }}", mode: "0700"}
+    - {path: "{{ studio_checkout | dirname }}", mode: "0755"}
+  loop_control:
+    label: "{{ item.path }}"
+
+- name: Install the builder's configuration
+  ansible.builtin.copy:
+    src: buildkitd.toml
+    dest: "{{ studio_etc }}/buildkitd.toml"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Install the ceilings for the two containers
+  ansible.builtin.template:
+    src: compose.override.yaml.j2
+    dest: "{{ studio_etc }}/compose.override.yaml"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Install the build and deploy programs
+  ansible.builtin.template:
+    src: "{{ item }}.sh.j2"
+    dest: "/usr/local/sbin/{{ item }}"
+    owner: root
+    group: root
+    mode: "0700"
+    validate: bash -n %s
+  loop: [studio-build, studio-deploy]
+
+- name: Install the program that checks the running app along the owner's path
+  ansible.builtin.copy:
+    src: studio-acceptance
+    dest: /usr/local/sbin/studio-acceptance
+    owner: root
+    group: root
+    mode: "0700"
+
+# --- The release ------------------------------------------------------------------------------
+- name: Clone the private repository at the pinned release (once; the deployer moves it after that)
+  ansible.builtin.git:
+    repo: "git@{{ studio_alias }}:{{ deploy_studio_repo }}.git"
+    dest: "{{ studio_checkout }}"
+    version: "{{ studio_version }}"
+    update: false
+    recursive: false
+    accept_hostkey: false
+  when: not (ansible_check_mode and studio_ssh_config is changed)
+
+# --- Run ---------------------------------------------------------------------------------------
+# A first installation builds the image (some minutes, under its ceiling), runs the project's init.sh
+# and starts the stack; later runs only converge the settings. Never a newer release back to the pin:
+# it deploys what the checkout is on, which the deployer moves.
+- name: Deploy what the checkout is on (build, install or upgrade, check)
+  ansible.builtin.command:
+    cmd: /usr/local/sbin/studio-deploy
+    chdir: "{{ studio_checkout }}"
+  register: studio_run
+  changed_when: "'studio: deployed' in studio_run.stdout"
+  when: not ansible_check_mode
+
+- name: Report what it did
+  ansible.builtin.debug:
+    msg: "{{ studio_run.stdout_lines + studio_run.stderr_lines }}"
+  when: not ansible_check_mode
+
+# --- Effect: what runs, what listens, what it may do ----------------------------------------------
+- name: Read how Docker started the two containers, and what the app's process runs as
+  ansible.builtin.command:
+    argv: "{{ item }}"
+  loop:
+    - [docker, port, "{{ studio_project }}-studio-1"]
+    - [docker, port, "{{ studio_project }}-db-1"]
+    # The process's own user and capabilities, not the ones the configuration asks for.
+    - [docker, exec, "{{ studio_project }}-studio-1", sh, -c, 'id -u; grep -E "^(CapEff|NoNewPrivs):" /proc/1/status']
+    # What actually listens on the port, on the host.
+    - [ss, -H, -ltn, "( sport = :{{ studio_port }} )"]
+  loop_control:
+    label: "{{ item[:3] | join(' ') }}"
+  register: studio_effect
+  changed_when: false
+  when: not ansible_check_mode
+
+# Only the restrictions are read: a full inspection also lists the environment of the containers.
+- name: Read the restrictions of the app and of the database
+  ansible.builtin.command:
+    argv:
+      - docker
+      - inspect
+      - --format
+      - >-
+        {% raw %}{"HostConfig":{{json .HostConfig}},"User":{{json .Config.User}},"Health":{{json .State.Health.Status}},{% endraw %}
+        {% raw %}"Revision":{{json (index .Config.Labels "org.opencontainers.image.revision")}}}{% endraw %}
+      - "{{ studio_project }}-studio-1"
+      - "{{ studio_project }}-db-1"
+  register: studio_started
+  changed_when: false
+  when: not ansible_check_mode
+
+# Docker's publishing bypasses ufw: the bind address (and the overlay guard) is what keeps the port private.
+- name: Assert that the app is published, and listens, on the overlay address only, and the database nowhere
+  ansible.builtin.assert:
+    that:
+      - app_ports == ['8080/tcp -> ' ~ wg_overlay_ip ~ ':' ~ studio_port]
+      - db_ports | length == 0
+      - listening | length == 1
+      - listening[0] is search(' ' ~ (wg_overlay_ip | regex_escape) ~ ':' ~ studio_port ~ ' ')
+    fail_msg: "The app is published as {{ app_ports }}, the database as {{ db_ports }}, and {{ listening }} listens"
+    quiet: true
+  vars:
+    app_ports: "{{ studio_effect.results[0].stdout_lines }}"
+    db_ports: "{{ studio_effect.results[1].stdout_lines }}"
+    listening: "{{ studio_effect.results[3].stdout_lines }}"
+  when: not ansible_check_mode
+
+- name: Assert that both containers run as intended
+  ansible.builtin.assert:
+    that:
+      - containers | length == 2
+      - containers | map(attribute='Health') | unique | list == ['healthy']
+      - containers | map(attribute='HostConfig') | map(attribute='Privileged') | unique | list == [false]
+      - containers | map(attribute='HostConfig') | map(attribute='Memory') | select('gt', 0) | list | length == 2
+      # No swap beyond the memory ceiling.
+      - containers[0].HostConfig.MemorySwap == containers[0].HostConfig.Memory
+      - containers[1].HostConfig.MemorySwap == containers[1].HostConfig.Memory
+      - containers | map(attribute='HostConfig') | map(attribute='NanoCpus') | select('gt', 0) | list | length == 2
+      - containers | map(attribute='HostConfig') | map(attribute='PidsLimit') | select('gt', 0) | list | length == 2
+      - containers | map(attribute='HostConfig') | map(attribute='RestartPolicy') | map(attribute='Name') | unique | list == ['unless-stopped']
+      # The app: no capability, no way to gain one, not root.
+      - containers[0].HostConfig.CapDrop == ['ALL']
+      - "'no-new-privileges:true' in containers[0].HostConfig.SecurityOpt"
+      - process[0] != '0'
+      - process[1].split() == ['CapEff:', '0000000000000000']
+      - process[2].split() == ['NoNewPrivs:', '1']
+    fail_msg: "The containers do not run as intended: {{ containers }} {{ process }}"
+    quiet: true
+  vars:
+    containers: "{{ studio_started.stdout_lines | map('from_json') | list }}"
+    process: "{{ studio_effect.results[2].stdout_lines }}"
+  when: not ansible_check_mode
+
+# The second boundary: the app answers an application route only for the edge peer, under the exact
+# name. From node4 itself, by the bare overlay address, it must refuse.
+- name: Ask the app by its bare address, as nobody should
+  ansible.builtin.uri:
+    url: "http://{{ wg_overlay_ip }}:{{ studio_port }}/api/v1/session"
+    follow_redirects: none
+    status_code: [400, 403, 404, 421]
+  when: not ansible_check_mode

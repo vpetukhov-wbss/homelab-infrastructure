@@ -1,0 +1,42 @@
+#!/bin/bash
+# Managed by Ansible (homelab), role studio.
+# studio-build [CHECKOUT]: prints the image tag of the checkout's commit, building the image first when
+# node4 has none. The project's own infra/homelab/build-image.sh builds it from Git inside Docker, so
+# no Node.js and no .NET SDK are installed on the host. The build runs in a BuildKit of its own whose
+# container has a ceiling ({{ studio_build_memory }}, no swap, a low CPU weight, two CPUs at most, one step at a time):
+# node4 also runs the lab's other services, and a build must not take their memory.
+# The builder is stopped when the build ends. Progress goes to stderr, the tag to stdout.
+set -Eeuo pipefail
+umask 077
+export LC_ALL=C
+# A command that fails without a word of its own is named, rather than ending the program silently.
+trap 'echo "studio-build: FAILED at line $LINENO: $BASH_COMMAND" >&2' ERR
+checkout=${1:-{{ studio_checkout }}}
+sha=$(git -C "$checkout" rev-parse --verify HEAD)
+[[ $sha =~ ^[0-9a-f]{40}$ ]] || { echo "studio-build: $checkout is not on a commit" >&2; exit 1; }
+image="wbss-content-studio:git-$sha"
+carried() { docker image inspect "$image" --format '{% raw %}{{ index .Config.Labels "org.opencontainers.image.revision" }}{% endraw %}' 2>/dev/null || true; }
+if [ "$(carried)" = "$sha" ]; then echo "$image"; exit 0; fi
+
+# The limits go into the builder's name, so a changed ceiling makes a new builder.
+opts="memory={{ studio_build_memory }} shares={{ studio_build_cpu_shares }} quota={{ studio_build_cpu_quota }} toml=$(sha256sum {{ studio_etc }}/buildkitd.toml | cut -c1-8)"
+builder="studio-builder-$(printf '%s' "$opts" | sha256sum | cut -c1-8)"
+if ! docker buildx inspect "$builder" > /dev/null 2>&1; then
+  # A builder with other limits goes first.
+  # (grep finds none the first time, and pipefail would end the program there without a word)
+  { docker buildx ls --format '{% raw %}{{.Name}}{% endraw %}' | grep -E '^studio-builder' || true; } | while read -r old; do
+    docker buildx rm "$old" > /dev/null 2>&1 || true
+  done
+  docker buildx create --name "$builder" --driver docker-container \
+    --driver-opt memory={{ studio_build_memory }} --driver-opt memory-swap={{ studio_build_memory }} \
+    --driver-opt cpu-shares={{ studio_build_cpu_shares }} --driver-opt cpu-quota={{ studio_build_cpu_quota }} \
+    --driver-opt cpu-period=100000 --driver-opt default-load=true \
+    --buildkitd-config {{ studio_etc }}/buildkitd.toml > /dev/null
+fi
+trap 'docker buildx stop "$builder" > /dev/null 2>&1 || true' EXIT
+echo "studio-build: building $image (at most {{ studio_build_memory }} of memory, {{ studio_build_timeout }})" >&2
+timeout -k 60 {{ studio_build_timeout }} env BUILDX_BUILDER="$builder" bash "$checkout/infra/homelab/build-image.sh" >&2
+[ "$(carried)" = "$sha" ] || { echo "studio-build: the image does not carry $sha" >&2; exit 1; }
+# Keep the builder's cache modest.
+docker buildx prune --builder "$builder" --keep-storage {{ studio_build_cache_keep }} --force > /dev/null 2>&1 || true
+echo "$image"

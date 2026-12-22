@@ -3,7 +3,8 @@
 > **Status: live for HomeLab Pulse since 2026-12-07** (M9 in the [roadmap](../roadmap.md)).
 > Its first real deploy, the signed merge `025d9ec`, came after CI passed. The company site
 > joined on 2026-12-07: its live directory moved (the hold point, below) and its first
-> release is the signed commit `772571a`.
+> release is the signed commit `772571a`. WBSS Content Studio joined on 2026-12-22 (enrolled at its
+> release `cc19596`; no release has gone through the deployer yet, see [Releasing](#releasing)).
 
 node4 looks at each app's live branch every five minutes and deploys a new commit by
 itself, but only one that it can trust. Nothing pushes into the homelab: there is no
@@ -13,6 +14,7 @@ inbound port, no CI runner with a key to the servers, and no homelab credential 
 |---|---|---|---|---|
 | HomeLab Pulse (receiver and dashboard) | this repository's `main` | the commit changes what they are built from (`paths` in the role's defaults) and `.github/workflows/pulse.yml` passed | `playbooks/pulse-server.yml`: node4 only, with the hardware profiles the receiver already has; its role asserts health | the same playbook at the previous commit (its images are still on disk, tagged by tree) |
 | Company site | its repository's `main` | any new commit; `.github/workflows/build.yml` and `validate-setup.yml` passed | the kit's `scripts/deploy.sh`: a dump first, migrations, new containers, its own check | the kit's `scripts/rollback.sh <previous version>`; the database is not rolled back (the kit's rule: a migration leaves the previous version working) |
+| WBSS Content Studio | its private repository's `main` | any new commit; `.github/workflows/server.yml` and `homelab.yml` passed | `/usr/local/sbin/studio-deploy` ([runbook](studio.md#deploy)): builds the image if node4 has none, refuses a `compose.yaml` that is not the reviewed one, waits for an idle moment, dumps the database, switches, and checks inside the container and through node1's Caddy | the same program puts the old image and files back, and the dump when the migrations changed and the old release is not healthy on them; it then fails, so the commit is refused |
 
 The Pulse agents on the four nodes are not deployed this way: they run as root there, so
 they stay a manual run of `playbooks/pulse.yml`.
@@ -88,7 +90,9 @@ of replacing the link. The fetch checks every object (`transfer.fsckObjects`) an
 Running the role (`playbooks/deploy-after-merge.yml`) looks once at the end, as the timer
 would, so it can deploy a signed, green commit. A manual `playbooks/pulse.yml` or
 `pulse-server.yml` replaces the receiver without the deployer knowing: stop the timer first
-(`systemctl stop homelab-deploy@pulse.timer`) and start it after.
+(`systemctl stop homelab-deploy@pulse.timer`) and start it after. A run of
+`playbooks/deploy-after-merge.yml` from a worktree would leave the Pulse checkout's links pointing into
+that worktree: give it the real inventory with `-e deploy_inventory_source=<main checkout>/inventory`.
 
 ## Releasing
 
@@ -117,6 +121,13 @@ to merge), release its tip with a signed commit on top, without touching the wor
 c=$(git commit-tree -S -p origin/main -m "release: main at <short>" 'origin/main^{tree}')
 git verify-commit "$c" && git push origin "$c:refs/heads/main"
 ```
+
+**WBSS Content Studio** is different in one way: its repository's own merges are made in GitHub's page and signed by
+GitHub, so every one of them is refused. A release is the signed commit above, with the tree of `main`'s tip, on top of it, and
+node4 needs a write deploy key for that repository to push it. `scripts/studio-release.sh setup` makes the key
+and prints its public half (the owner adds it in the browser, with write access), and `scripts/studio-release.sh release`
+shows what goes live, signs, checks the signature against `allowed_signers` and pushes without force
+([runbook](studio.md#releasing)). Studio's deploy also builds an image, so it takes about six minutes after CI turns green.
 
 Then watch it:
 
@@ -153,9 +164,11 @@ already the new ones).
 
 | What | Where | Can |
 |---|---|---|
-| GitHub token, fine-grained | ansible-vault `vault_github_actions_token`, deployed to `/etc/homelab-deploy/github-token` (root, 0600). Pulse's `pulse-pipelines.service` reads it too, as a systemd credential ([Pipelines](pulse.md#pipelines)) | read Actions on the two repositories; nothing else. It expires (`github_actions_token_expires`); replace it with `scripts/set-github-token.sh` |
+| GitHub token, fine-grained | ansible-vault `vault_github_actions_token`, deployed to `/etc/homelab-deploy/github-token` (root, 0600). Pulse's `pulse-pipelines.service` reads it too, as a systemd credential ([Pipelines](pulse.md#pipelines)) | read Actions; nothing else (Contents, Issues and Pull requests answered 403 on 2026-12-22). **On every repository of the owner's account** (31 on that day), not on the three it serves: [gap](../security/posture.md#known-gaps). It expires (`github_actions_token_expires`); replace it with `scripts/set-github-token.sh`, after making the new one for the chosen repositories only |
 | Release key | `~/.ssh/homelab-release` in the owner's account | sign commits; the deployer trusts its public half only |
 | Company deploy key | `/root/.ssh/deploy-company`, used through the `github-deploy-company` host alias | read the company repository; nothing else |
+| Studio deploy key | `/root/.ssh/deploy-studio`, used through the `github-deploy-studio` host alias (role `studio` makes it) | read Studio's private repository; nothing else |
+| Studio release key (**proposed, not made yet**) | `~/.ssh/github-studio-release` in the owner's account, host alias `github-studio-release` (`scripts/studio-release.sh setup`) | **push** to Studio's repository, that one only; a push deploys nothing without the release key's signature and green CI |
 
 GitHub's SSH host keys are pinned for root from GitHub's API over verified TLS, not
 scanned.
@@ -205,5 +218,5 @@ deployed it; a hung deploy was retried forever) and the low ones are fixed above
 by hand is as before. The role's other changes, to undo by hand if it is removed: the
 script, the units and `/etc/homelab-deploy/`; `/var/lib/homelab-deploy/`; the checkouts
 under `/srv/deploy/` (the Pulse one holds only links besides what is in GitHub); the
-release key's git settings in the two working repositories; the `github-deploy-company`
-block in `/root/.ssh/config` and GitHub's keys in root's `known_hosts`.
+release key's git settings in the two working repositories; the `github-deploy-company` and
+`github-deploy-studio` blocks in `/root/.ssh/config` and GitHub's keys in root's `known_hosts`.

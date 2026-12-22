@@ -53,12 +53,15 @@ usb_backup_on_calendar: "{{ '*-*-* 01:30:00' if usb_backup_mode == 'pull' else '
 usb_backup_delay_s: 300
 
 # The copies that are not in the nightly archive because they keep a 14-day limit: the company
-# site's database, TheBulgariaWeLost and Seq's configuration (roles company_backup,
-# bulgaria_backup, seq_backup). node3's store has them, already encrypted; every stick gets
-# them in company/, and each copy leaves the stick by the date in its name, as in the store.
+# site's database, TheBulgariaWeLost, Seq's configuration and, in a lab that runs it, Content
+# Studio's data and keys (roles company_backup, bulgaria_backup, seq_backup, studio_backup).
+# node3's store has them, already encrypted; every stick gets them in company/, and each copy
+# leaves the stick by the date in its name, as in the store.
 usb_backup_company_store: /srv/company-backups        # company_backup_store
 usb_backup_company_keep_days: 14                       # company_backup_keep_days
-usb_backup_company_kinds: [company-wbss, archive-bulgaria, seq-config]
+usb_backup_company_kinds: >-
+  {{ ['company-wbss', 'archive-bulgaria', 'seq-config']
+     + (['studio-data', 'studio-keys'] if deploy_studio_enabled | default(false) | bool else []) }}
 usb_backup_company_feed_dir: "{{ usb_backup_feed_dir }}/company"
 # UTC. The three jobs on node4 are done before 00:00; node3 publishes first, the others fetch.
 usb_backup_company_on_calendar: "{{ '*-*-* 01:10:00' if usb_backup_feed | bool else '*-*-* 01:40:00' }}"

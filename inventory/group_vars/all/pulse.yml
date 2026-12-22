@@ -93,9 +93,12 @@ pulse_nodes:
       archive: {project: the-bulgaria-we-lost-staging, containers: 7}
       mongodb: {project: mongodb, containers: 1}
       pulse: {project: pulse, containers: 2}
+      studio: {project: wbss-content-studio, containers: 2}
     releases:
       company-site: {app: company, detail: releases, pipeline: true}
       pulse: {app: pulse, detail: all, pipeline: true}
+      # A private repository, so only its successful releases are public, as for the company site.
+      studio: {app: studio, detail: releases, pipeline: true}
     sqlite:
       pulse-db: /opt/homelab/pulse/data/pulse.db
 
@@ -230,6 +233,23 @@ pulse_sites:
       - {name: Database, container: the-bulgaria-we-lost-staging-mongo-1}
       - {name: SFTP, container: the-bulgaria-we-lost-staging-sftp-1}
       - {name: Proxy, container: the-bulgaria-we-lost-staging-edge-1}
+  - alias: studio
+    name: Content Studio
+    about: Video production, pilot
+    icon: sliders
+    access: private
+    detail: status
+    fqdn: "{{ studio_name }}"
+    path: /health/ready
+    status: 200
+    # The pilot's users are the owner and invited reviewers: nothing is counted.
+    visits: none
+    node: node4-laptop
+    # No `direct`: the application admits only the edge's address, and the overlay guard drops any other
+    # peer on its port, so the producer could not ask it past the edge (as for Vault).
+    containers:
+      - {name: App, container: wbss-content-studio-studio-1}
+      - {name: Database, container: wbss-content-studio-db-1}
   - alias: gitea
     name: Gitea
     about: Code and builds

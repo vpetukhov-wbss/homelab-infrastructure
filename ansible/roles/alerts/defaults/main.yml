@@ -15,7 +15,8 @@ alerts_sentinel_master: homelab-redis
 alerts_age_checks: >-
   {{ (alerts_age_checks_edge if 'edge' in group_names else [])
      + (alerts_age_checks_copies if 'data_replica' in group_names else [])
-     + (alerts_age_checks_seq if 'data_replica' in group_names and vault_seq_secret_key is defined else []) }}
+     + (alerts_age_checks_seq if 'data_replica' in group_names and vault_seq_secret_key is defined else [])
+     + (alerts_age_checks_studio if 'data_replica' in group_names and deploy_studio_enabled | default(false) | bool else []) }}
 alerts_age_checks_edge:
   - { key: backup, what: backup archive, dir: "/home/{{ ansible_user }}/backups", pattern: "homelab-*.tar.gz.enc" }
 alerts_age_checks_copies:
@@ -25,3 +26,8 @@ alerts_age_checks_copies:
 # It is checked only where Seq's secrets exist, which is where that backup can run.
 alerts_age_checks_seq:
   - { key: seq-backup, what: Seq configuration backup, dir: /srv/company-backups, pattern: "seq-config-*.seqbac.enc" }
+# Content Studio's nightly backup (role studio_backup) lands in the same store. Its two files are sent one
+# after the other from one run (keys first), so the newest data file is the proof of both. Checked only in a
+# lab that runs Studio.
+alerts_age_checks_studio:
+  - { key: studio-backup, what: Content Studio backup, dir: /srv/company-backups, pattern: "studio-data-*.tar.enc" }

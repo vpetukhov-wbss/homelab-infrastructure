@@ -1,0 +1,214 @@
+#!/bin/bash
+# Managed by Ansible (homelab), role studio. Run as root, in the checkout, by the deployer
+# (homelab-deploy@studio) and by playbooks/studio.yml.
+#
+# Brings Studio to the commit the checkout is on: a first installation, an upgrade, or, when
+# the checkout was moved back, a step back. In this order (docs/runbooks/studio.md, and the
+# project's own docs/operations/pilot.md):
+#   1. the image of that commit, built on node4 from Git under a ceiling (studio-build);
+#   2. the project's compose file must be the reviewed one (studio_compose_sha256), else stop;
+#   3. no run may be going: wait for the app's active run to end ({{ studio_idle_wait_minutes }} minutes at most);
+#   4. the app stops, the database is dumped and the dump is read back (kept in {{ studio_state }}/pre-upgrade);
+#   5. the new image starts and is waited for: the app, the database and the commit the running
+#      image carries, and, once the edge serves the name, the way through node1's Caddy;
+#   6. if that fails, the old image and settings come back; if the new release had changed the
+#      database and the old one is not healthy on it, the dump is restored. Then it fails, so
+#      the deployer refuses the commit.
+# It prints no secret: the access code and the database password stay in {{ studio_dir }}.
+set -Eeuo pipefail
+umask 077
+export LC_ALL=C
+# A command that fails without a word of its own is named, rather than ending the program silently.
+trap 'echo "studio: FAILED at line $LINENO: $BASH_COMMAND" >&2' ERR
+
+DIR={{ studio_dir }}
+CHECKOUT={{ studio_checkout }}
+STATE={{ studio_state }}
+ETC={{ studio_etc }}
+APP={{ studio_project }}-studio-1
+DB={{ studio_project }}-db-1
+ORIGIN={{ studio_origin }}
+NAME={{ studio_name }}
+BIND={{ wg_overlay_ip }}
+EDGE={{ studio_edge_ip }}
+PINNED={{ studio_compose_sha256 }}
+VERIFY_EDGE={{ 1 if studio_verify_edge | bool else 0 }}
+KEEP_DUMPS={{ studio_keep_dumps }}
+IDLE_TRIES={{ studio_idle_wait_minutes * 4 }}
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+log() { echo "studio: $*"; }
+fail() { echo "studio: FAILED: $*" >&2; exit 1; }
+
+install -d -m 0700 "$STATE" "$STATE/pre-upgrade"
+# One deploy at a time, and none while the nightly copy runs (it takes the same lock).
+exec 8> "$STATE/lock"
+flock -w 3600 8 || fail "the lock is held by another deploy or by the backup"
+
+new=$(git -C "$CHECKOUT" rev-parse --verify HEAD)
+[[ $new =~ ^[0-9a-f]{40}$ ]] || fail "$CHECKOUT is not on a commit"
+newimage="wbss-content-studio:git-$new"
+
+dc() { (cd "$DIR" && docker compose "$@"); }
+# Starts what the files say and waits for the health checks; the output stays in a file only root reads.
+up() { dc up -d --wait --wait-timeout 240 "$@" > "$STATE/last-up.log" 2>&1; }
+carried() { docker inspect "$1" --format '{% raw %}{{ index .Config.Labels "org.opencontainers.image.revision" }}{% endraw %}' 2> /dev/null || true; }
+health() { docker inspect "$1" --format '{% raw %}{{ if .State.Health }}{{ .State.Health.Status }}{{ else }}none{{ end }}{% endraw %}' 2> /dev/null || echo none; }
+sql() { dc exec -T db psql -X -A -t -U studio -d studio -c "$1"; }
+sha_of() { sha256sum "$1" | cut -d' ' -f1; }
+env_image() { sed -n 's/^STUDIO_IMAGE=//p' "$DIR/.env"; }
+ready_inside() { docker exec "$APP" curl --silent --fail --max-time 5 http://127.0.0.1:8080/health/ready 2> /dev/null | grep -q '"status":"ready"'; }
+# The way the owner's devices go: the name resolves to node1, whose Caddy proxies to node4's overlay address.
+ready_edge() {
+  [ "$VERIFY_EDGE" = 0 ] && return 0
+  curl --silent --fail --max-time 20 --resolve "$NAME:443:$EDGE" "https://$NAME/health/ready" 2> /dev/null | grep -q '"status":"ready"'
+}
+# verify COMMIT: the app and the database healthy, the running image carries COMMIT, the edge answers.
+verify() {
+  local i
+  for i in $(seq 1 30); do
+    if [ "$(health "$APP")" = healthy ] && [ "$(health "$DB")" = healthy ] && [ "$(carried "$APP")" = "$1" ] \
+       && ready_inside && ready_edge; then return 0; fi
+    sleep 4
+  done
+  return 1
+}
+set_image() {
+  local tmp
+  tmp=$(mktemp "$DIR/.env.XXXXXX")
+  sed "s|^STUDIO_IMAGE=.*|STUDIO_IMAGE=$1|" "$DIR/.env" > "$tmp"
+  grep -q "^STUDIO_IMAGE=$1\$" "$tmp" || { rm -f "$tmp"; fail "$DIR/.env has no STUDIO_IMAGE line"; }
+  chmod 0600 "$tmp"
+  mv -f "$tmp" "$DIR/.env"
+}
+journal() {
+  { tail -n 49 "$STATE/releases" 2> /dev/null || true; echo "$(date -u +%FT%TZ) $*"; } > "$STATE/.releases.tmp"
+  mv -f "$STATE/.releases.tmp" "$STATE/releases"
+}
+image_id() { docker image inspect "$1" --format '{% raw %}{{.Id}}{% endraw %}'; }
+
+# --- 2. The compose file ------------------------------------------------------------------------
+src_compose="$CHECKOUT/infra/homelab/compose.yaml"
+[ -f "$src_compose" ] || fail "the release has no infra/homelab/compose.yaml"
+want=$(sha_of "$src_compose")
+compose_ok=no
+[ "$want" = "$PINNED" ] && compose_ok=yes
+if [ -e "$DIR/compose.yaml" ] && [ "$want" = "$(sha_of "$DIR/compose.yaml")" ]; then compose_ok=yes; fi
+[ "$compose_ok" = yes ] \
+  || fail "compose.yaml of $new is $want, not the reviewed $PINNED: read what it changes, set studio_compose_sha256, run playbooks/studio.yml"
+
+# --- 1. The image -------------------------------------------------------------------------------
+image=$(studio-build "$CHECKOUT")
+[ "$image" = "$newimage" ] || fail "studio-build gave $image, not $newimage"
+
+# --- First installation ---------------------------------------------------------------------------
+if [ ! -e "$DIR/compose.yaml" ]; then
+  log "first installation of $new"
+  bash "$CHECKOUT/infra/homelab/init.sh" "$DIR" "$image" "$ORIGIN" "$BIND" "$EDGE" > /dev/null
+  install -m 0600 "$ETC/compose.override.yaml" "$DIR/compose.override.yaml"
+  up || { dc ps >&2 || true; fail "the first start did not become healthy (see $STATE/last-up.log)"; }
+  verify "$new" || fail "the first start is not as it should be (docker compose ps, in $DIR)"
+  journal "installed $new $(image_id "$image")"
+  log "deployed $new"
+  exit 0
+fi
+
+# --- Upgrade, step back, or only new settings --------------------------------------------------------
+old_image=$(env_image)
+old=$(carried "$APP")
+if [ "$old" = "$new" ] && [ "$old_image" = "$image" ] && [ "$want" = "$(sha_of "$DIR/compose.yaml")" ] \
+   && cmp -s "$ETC/compose.override.yaml" "$DIR/compose.override.yaml" && verify "$new"; then
+  log "already running $new"
+  exit 0
+fi
+log "going from ${old:-nothing running} to $new"
+
+# --- 3. No run may be going -------------------------------------------------------------------------
+up db || fail "the database does not start; nothing was changed (see $STATE/last-up.log)"
+idle=no
+for i in $(seq 1 "$IDLE_TRIES"); do
+  n=$(sql 'select count(*) from order_video_runs where "Active"' 2> /dev/null || echo unknown)
+  if [ "$n" = 0 ]; then idle=yes; break; fi
+  # A database that has no such table yet is one nothing ran in.
+  if [ "$n" = unknown ]; then idle=yes; log "the table of runs cannot be read; going on"; break; fi
+  log "a run is going; waiting ($i/$IDLE_TRIES)"
+  sleep 15
+done
+[ "$idle" = yes ] || fail "a run is still going after {{ studio_idle_wait_minutes }} minutes; nothing was changed"
+
+# Stage the new files, keeping the old ones for the way back.
+for f in .env compose.yaml compose.override.yaml; do
+  if [ -e "$DIR/$f" ]; then cp -p "$DIR/$f" "$DIR/$f.prev"; fi
+done
+restore_files() {
+  local f
+  for f in .env compose.yaml compose.override.yaml; do
+    if [ -e "$DIR/$f.prev" ]; then cp -p "$DIR/$f.prev" "$DIR/$f"; fi
+  done
+}
+drop_prev() { rm -f "$DIR"/.env.prev "$DIR"/compose.yaml.prev "$DIR"/compose.override.yaml.prev; }
+if [ "$want" != "$(sha_of "$DIR/compose.yaml")" ]; then install -m 0600 "$src_compose" "$DIR/compose.yaml"; fi
+install -m 0600 "$ETC/compose.override.yaml" "$DIR/compose.override.yaml"
+set_image "$image"
+if ! dc config -q > /dev/null 2>&1; then restore_files; drop_prev; fail "the new settings do not validate; nothing was changed"; fi
+
+# --- 4 and 5. Stop the app, dump the database, start the new image ----------------------------------------
+dump=""
+migrations_before=unknown
+switch() {
+  dc stop --timeout 60 studio > /dev/null 2>&1 || true
+  dump="$STATE/pre-upgrade/$(date -u +%Y%m%dT%H%M%SZ)-${old:-none}.dump"
+  dc exec -T db pg_dump -U studio -Fc studio > "$dump" || return 1
+  [ -s "$dump" ] || return 1
+  dc exec -T db pg_restore --list < "$dump" > /dev/null || return 1
+  chmod 0600 "$dump"
+  migrations_before=$(sql 'select count(*) from "__EFMigrationsHistory"' 2> /dev/null || echo unknown)
+  log "dumped the database ($(stat -c %s "$dump") bytes, $migrations_before migrations); starting $image"
+  up || return 1
+  verify "$new" || return 1
+}
+
+# --- 6. The way back --------------------------------------------------------------------------------
+restore_db() {
+  log "restoring the database from the dump"
+  dc stop --timeout 30 studio > /dev/null 2>&1 || true
+  dc exec -T db dropdb -U studio --force --if-exists studio &&
+    dc exec -T db createdb -U studio studio &&
+    dc exec -T db pg_restore -U studio -d studio --no-owner --exit-on-error < "$dump"
+}
+back() {
+  log "$new did not come up as it should; going back to ${old:-nothing}"
+  dc logs --no-color --tail 60 studio > "$STATE/last-failure.log" 2>&1 || true
+  restore_files
+  [ -n "$old" ] && [ -n "$old_image" ] || fail "there is nothing to go back to (the failing app's last lines: $STATE/last-failure.log)"
+  dc stop --timeout 30 studio > /dev/null 2>&1 || true
+  local after
+  after=$(sql 'select count(*) from "__EFMigrationsHistory"' 2> /dev/null || echo unknown)
+  if up && verify "$old"; then
+    drop_prev
+    journal "refused $new, back on $old (database kept, $migrations_before to $after migrations)"
+    fail "$new was refused and $old runs again; the database was kept ($migrations_before to $after migrations), the failing app's last lines are in $STATE/last-failure.log"
+  fi
+  if [[ $migrations_before =~ ^[0-9]+$ && $after =~ ^[0-9]+$ && $migrations_before != "$after" && -s $dump ]]; then
+    if restore_db && up && verify "$old"; then
+      drop_prev
+      journal "refused $new, back on $old with the dump restored"
+      fail "$new was refused; the database was restored from $dump and $old runs again"
+    fi
+  fi
+  journal "ROLLBACK FAILED $new -> $old"
+  fail "THE WAY BACK TO $old FAILED TOO: the dump is $dump, the failing app's last lines $STATE/last-failure.log"
+}
+
+if switch; then
+  journal "deployed $new $(image_id "$image") from ${old:-nothing}"
+  # Housekeeping: the last dumps, and the images except the running one, the one before it and the newest three.
+  # shellcheck disable=SC2012  # the names are ours: <UTC time>-<commit>.dump
+  ls -1t "$STATE"/pre-upgrade/*.dump 2> /dev/null | tail -n +"$((KEEP_DUMPS + 1))" | xargs -r rm -f -- || true
+  docker image ls wbss-content-studio --format '{% raw %}{{.CreatedAt}}|{{.Repository}}:{{.Tag}}{% endraw %}' | sort -r | cut -d'|' -f2 \
+    | tail -n +4 | grep -vxF -e "$image" -e "${old_image:-none}" | xargs -r docker rmi > /dev/null 2>&1 || true
+  drop_prev
+  log "deployed $new"
+  exit 0
+fi
+back

@@ -123,3 +123,8 @@
   ansible.builtin.import_tasks: seq.yml
   when: restore_drill_seq | bool
   tags: [seq]
+
+- name: Studio's data and keys
+  ansible.builtin.import_tasks: studio.yml
+  when: restore_drill_studio | bool
+  tags: [studio]

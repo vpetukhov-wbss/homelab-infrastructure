@@ -19,7 +19,7 @@ What each machine listens on, and from where it can be reached.
 | node1-gateway | 2222 SSH (LAN subnet only); 443 + 80 Caddy's public listener on the LAN address only (router: TCP 443 and 80 since 2026-12-07, so from the Internet too; public names, today `pulse.homelab.<domain>`, the company's `<domain>`, `portal.<domain>` and `www.<domain>`, the last only a redirect, and since 2026-12-13 The Cunning Bears' test copy, `cunningbears.` and `cunningbears-api.homelab.<domain>`; 80 only redirects them); 51821/udp WireGuard (router: 51821) | 443 + 80 Caddy's private listener (the private names, the company's `admin.homelab.<domain>`, Seq's `seq.homelab.<domain>` since 2026-12-15 and The Cunning Bears' `cunningbears-seq.homelab.<domain>` among them), 2022 SFTP, 8200 Vault, 26379 Sentinel, 5672 + 15672 RabbitMQ | — |
 | node2-data-replica | 22 SSH (LAN subnet only); 51821/udp WireGuard (router: 51822) | 5432 PostgreSQL, 6379 Redis, 26379 Sentinel | — |
 | node3-data | 22 SSH (LAN subnet only); 51821/udp WireGuard (router: 51823); 6666 + 6667/udp netconsole, each from one sender's address (node1, node2) | 5432 PostgreSQL, 6379 Redis, 26379 Sentinel, 8080 nginx, 3000 + 2223 Gitea | — |
-| node4 (laptop) | 2345 SSH from any source, including the router forward (the tracked exception), 51821/udp WireGuard (router: 51824) | 4566 LocalStack (since 2026-12-06; no authentication: WireGuard is its only gate; rootless Docker, so ufw applies); 5080 Pulse receiver (ingest needs a per-node token; the API and `/health/*` are open) and 8088 Pulse dashboard (since 2026-12-07; Docker-published, so the guard keeps them off the LAN); 443 + 80 the company site's own Caddy (since 2026-12-07; Docker-published, so the guard keeps them off the LAN; the public names reach it through node1's Caddy); 8095 TheBulgariaWeLost's Caddy (since 2026-12-07; plain HTTP inside WireGuard, Docker-published, so the guard keeps it off the LAN); 8096 The Cunning Bears' test copy, its Caddy (since 2026-12-13; the same, and its public names reach it through node1's Caddy); 8097 Seq's web UI and REST API and 5341 its ingestion (CLEF and OTLP over HTTP), both TCP (since 2026-12-15; reached over `wg1`; Docker-published on `10.44.0.4`, so the guard keeps them off the LAN and no ufw rule exists; the UI has a login and ingestion needs an API key); 27017 MongoDB (since 2026-12-07; password; on the host network, so ufw applies too) | 27017 MongoDB, also on the overlay |
+| node4 (laptop) | 2345 SSH from any source, including the router forward (the tracked exception), 51821/udp WireGuard (router: 51824) | 4566 LocalStack (since 2026-12-06; no authentication: WireGuard is its only gate; rootless Docker, so ufw applies); 5080 Pulse receiver (ingest needs a per-node token; the API and `/health/*` are open) and 8088 Pulse dashboard (since 2026-12-07; Docker-published, so the guard keeps them off the LAN); 443 + 80 the company site's own Caddy (since 2026-12-07; Docker-published, so the guard keeps them off the LAN; the public names reach it through node1's Caddy); 8095 TheBulgariaWeLost's Caddy (since 2026-12-07; plain HTTP inside WireGuard, Docker-published, so the guard keeps it off the LAN); 8096 The Cunning Bears' test copy, its Caddy (since 2026-12-13; the same, and its public names reach it through node1's Caddy); 8097 Seq's web UI and REST API and 5341 its ingestion (CLEF and OTLP over HTTP), both TCP (since 2026-12-15; reached over `wg1`; Docker-published on `10.44.0.4`, so the guard keeps them off the LAN and no ufw rule exists; the UI has a login and ingestion needs an API key); 5187 WBSS Content Studio, TCP (since 2026-12-22; plain HTTP over `wg1`, Docker-published on `10.44.0.4`, so the guard keeps it off the LAN and no ufw rule exists; **only node1's Caddy may reach it**: the guard drops every other source on `wg1`, the servers and the owner's devices included, and the app admits that one peer and its own name as a second lock; sign-in with an access code; [below](#content-studio)); 27017 MongoDB (since 2026-12-07; password; on the host network, so ufw applies too) | 27017 MongoDB, also on the overlay |
 
 node4 was reinstalled on 2026-11-22. Since 2026-11-24 it has `ufw` (default deny),
 Fail2Ban, the overlay guard with its unreachable route, and the same sshd hardening as
@@ -111,8 +111,8 @@ services run and in what state; never host names or serial numbers. Since 2026-1
 also shows node4's applications by public alias (never the Compose project or container
 names): containers, memory, CPU, restarts and their memory over time; and releases: a
 7-character commit and its time. For this public repository also refused commits (with one
-of three fixed reasons), failed CI and rollbacks; for the company's private repository only
-successful releases. A signal such as "has not looked for releases" can show for both. The
+of three fixed reasons), failed CI and rollbacks; for the private repositories (the company's and,
+since 2026-12-22, Content Studio's) only successful releases. A signal such as "has not looked for releases" can show for both. The
 nginx in front:
 - trusts `X-Forwarded-For` only from private ranges;
 - limits each visitor to 10 requests/s (burst 40) on `/api/` and `/hubs/`, and to 10 hub
@@ -294,6 +294,16 @@ exists inside the ISP's network (`10.44.0.1` answers from about six hops away), 
 without that route a node whose `wg1` is down would send overlay traffic — including
 Redis `AUTH` — towards the ISP. `wg1`'s own route (metric 0) wins whenever it is up.
 
+Since 2026-12-22 the guard can also narrow one port to one source (`overlay_guard_port_sources`, a node's
+`group_vars`): `-i wg1 -d <own overlay address> -p tcp --dport <port> ! -s <source> -j DROP`, written before the
+generic `RETURN` for `wg1`, so it runs before Docker's NAT like the rest. The rule is for a service that sits behind
+the edge and has no business being asked by the other members of the overlay: WBSS Content Studio on node4 is the first,
+and only node1's Caddy may reach it. Traffic from the node's own containers and from the node itself is not touched (it
+arrives on a bridge or on loopback). The role asserts that each such rule is in the live chain. Only a node whose variables name one gets a rule: a check run
+of the firewall role on node1–3 showed no difference. Along the attacker's path:
+node3 asking `10.44.0.4:5187` over `wg1` got no answer while its control, `:8095` (open to the overlay), answered 200;
+a LAN route from node3 to node4's overlay address got no answer for either port, and the chain's drop counter rose.
+
 ## The LAN is not a trust boundary
 
 Packet capture on the wired segment shows ARP traffic from other subscribers' CPE
@@ -424,7 +434,8 @@ times and 7-character commits from them, never the deployer's free text.
 **Pipelines producer** (live since 2026-12-09, [runbook](../runbooks/pulse.md#pipelines)). `pulse-pipelines.service` on node4 was the first Pulse
 unit to reach the Internet (the table of countries below is the second): HTTPS to `api.github.com`, every 15 s, read-only, to list the
 Actions runs of the deployer's apps. It holds the deployer's GitHub token, which reads Actions
-on the two repositories and nothing else (an Actions read token on a private repository also
+and nothing else, on every repository of the owner's account (31 on 2026-12-22; see the gap
+"The deployer's GitHub token reaches every repository"; an Actions read token on a private repository also
 reads its run logs and artifacts, and it is the deployer's own token, so they share GitHub's
 rate budget and one revocation). Its controls, checked on 2026-12-09 first in a throwaway unit with
 the same settings and then on the live unit's own file and account (`pulse-pipelines`, group
@@ -451,7 +462,7 @@ the same settings and then on the live unit's own file and account (`pulse-pipel
 
 **Accepted:** every public address is reachable from it at the IP level (GitHub's ranges move,
 so only the code restricts it to GitHub), and the account that holds the token is the one that
-parses GitHub's answers. A flaw there yields a read-only Actions token for two repositories,
+parses GitHub's answers. A flaw there yields a read-only Actions token for the owner's repositories,
 no network beyond the Internet, and no private file on this machine: the unit sees neither the
 company's checkout nor the agent's state.
 
@@ -514,7 +525,7 @@ The containers' memory and processor need no new right: the Docker producer name
 and the unprivileged agent reads its world-readable files.
 
 The public screen shows CI of the public repository in full (including failures, workflow, job
-and step names) and, for the private company repository, only successful runs, their durations
+and step names) and, for the private repositories (the company's, Content Studio's), only successful runs, their durations
 and what went live: the receiver's projection nulls the rest, so it is in neither the REST answer
 nor the hub's push. Two things a watcher can still infer, accepted: the producer keeps the last 8
 pushes before the receiver drops the unsuccessful ones, so fewer than 8 rows beside a larger count
@@ -545,10 +556,60 @@ homelab credential in GitHub. A commit deploys only if:
 **Accepted:** the release key has no passphrase, so any process running as the owner on
 node4 can sign a release. That account already has sudo and the vault password, so it is
 no escalation. The deploy runs as the owner (Pulse) or root (the company site, not on yet).
-The GitHub token can read Actions on the two repositories and nothing else.
+The GitHub token can read Actions and nothing else (Contents, Issues and Pull requests answered 403 on 2026-12-22),
+but on every repository of the owner's account, not only the ones the deployer watches ([gap](#known-gaps)).
 A security review on 2026-12-07 found no critical or high issue; its findings are applied.
 Since 2026-12-09 it also records each release and refusal in its state directory, for
 Pulse; a failed write never stops a deploy.
+
+### Content Studio
+
+WBSS Content Studio, the owner's video studio (one user, one worker, its own PostgreSQL 17), has run on node4 since
+2026-12-22 at the private repository's release `cc19596` ([runbook](../runbooks/studio.md)). What stands in front of it,
+checked on the live system that day:
+
+- **One port, one peer.** `10.44.0.4:5187/tcp`, Docker-published. The [overlay guard](#the-overlay-guard--the-control-that-actually-keeps-services-private)
+  drops every source on `wg1` but node1's Caddy; ufw has no rule for it (Docker's publishing bypasses ufw). The app's own check
+  is the second lock: it admits that one peer and the exact `Host` (`studio.homelab.<domain>`), so the bare overlay address
+  answers 400 (tested from node1). The name is served by node1's private listener only: the public listener aborts it and
+  port 80 does not serve it (the edge role checks that it resolves to `10.44.0.1`, answers over the overlay and is not
+  served on the public 443 or 80). The database publishes no port.
+- **Sign-in.** One access code, made on node4 by the project's own `init.sh` into `/srv/studio/login.env` (root, 0600, in a
+  0700 directory). Nothing in this repository holds it and none of the automation prints it: the owner reads it in their own
+  terminal. The sessions' keys are in a volume of their own.
+- **Containers.** Not privileged, no Docker socket, no host network, no published database. The app runs as a non-root user
+  with `cap_drop: ALL`, `no-new-privileges`, 2 CPUs, 2048 MiB with swap off and 1024 pids; the database has 1 CPU, 512 MiB and
+  256 pids. The role reads those settings back from the running containers and fails if one differs. The release's
+  `compose.yaml` is pinned by its sha256: a release that changes it is refused until the owner has read the change, so a
+  commit cannot widen what is published or loosen a restriction by itself.
+- **Build.** No Node.js and no .NET SDK on node4: the project's own build runs in containers under a BuildKit ceiling, and
+  while it runs it reaches the package registries and GitHub (the public client repository). Its cache is a 3.7 GB volume.
+- **Source and release.** Root clones the private repository through a read-only deploy key (`/root/.ssh/deploy-studio`, the
+  host alias `github-deploy-studio`, GitHub's host keys pinned). The deployer takes a commit of its `main` only under the
+  three conditions [above](#deploy-after-merge-node4) (a descendant, the release key's signature, green `server.yml` and
+  `homelab.yml`). A switch that fails puts the old files and image back and, when the new release had migrated the
+  database and the old one is not healthy on it, the dump taken before; four such failures were made with commits that
+  never existed in the repository and each came back to the commit that had been running.
+- **Backups.** Every night two files, the data and the keys with the settings, each encrypted (AES-256-CBC, PBKDF2 with
+  200 000 rounds) with the company's passphrase, to node3's intake (a name check, 14 days) and from there to the four USB
+  sticks. The shop's short-lived session (`storage-state.json`) is in no backup on purpose. The drill restores a pair into
+  throwaway containers on a network of its own, compares the media byte for byte, and checks that a wrong passphrase opens
+  nothing.
+- **Pulse.** A private site: the owner's view lists it with its two containers' memory; a visitor's list does not have it and
+  its page answers 404 (tested with a forged `X-Forwarded-For`). Its application, release and pipeline do show on the
+  public Services and Pipelines screens under the alias `studio` (containers, memory, a 7-character commit, successful
+  releases only), as the company site's do. The Compose project and container names show only in the owner's view.
+
+**Proposed, not made:** the private repository's own merges are made in GitHub's page and signed by GitHub, which the
+deployer refuses, so a release is a signed commit with `main`'s tree on top, pushed by `scripts/studio-release.sh` with a
+**write** deploy key for that one repository (`~/.ssh/github-studio-release`, no passphrase, the owner's account). Once the
+owner adds its public half, any process of that account can push to that repository's `main`; the release key's signature
+and CI still gate what deploys, and the key reaches no other repository. The same account already holds the release key, the
+vault password and sudo, so this is no new reach on node4.
+
+**Accepted:** Studio is one machine on Wi-Fi with no standby, and no HA is claimed. Its real recording (the restricted
+ElevenLabs key and a test shop's session in `/srv/studio/private/`) is not set up; before it is, read the gap on what its
+containers can reach, below.
 
 ### Vault
 
@@ -698,16 +759,20 @@ already holds every ansible-vault secret, so this adds no new holder.
 | **`docker` group = root** | The admin SSH key alone is root on node1–3; node4's account is in neither `docker` nor `lxd` | Move compose tasks to `become`, drop the group |
 | **Pulse's pipelines producer reaches the Internet** | Live since 2026-12-09 with the Pipelines screen: `pulse-pipelines.service` on node4 asks GitHub's API every 15 s with the deployer's read-only Actions token. Any public address is reachable at the IP level; a flaw in parsing GitHub's answers is in a unit with that token | Accepted. Compensating: its own account, the token only as a credential, every private address cut off by the unit's network sandbox (checked from inside the live unit's account and settings on 2026-12-09), no capabilities, a read-only system, strict re-validation in the agent ([above](#homelab-pulse-agents)) |
 | **Pulse keeps visitors' IP addresses** | Since the visitor counter (deployed 2026-12-13), the receiver stores each public visitor's address, with times and a browser label, for 30 days after the last visit. IP addresses are personal data. The public sees only the network part; the owner's networks see them in full | Accepted by the owner's decision (2026-12-12: masked publicly, full over WireGuard). Compensating: 30-day retention, no `User-Agent` and no log in the receiver, the page says what is kept, and the database is not copied anywhere ([above](#exposure-map)). Open: anything on node4 that reaches 8088 or 5080 sees full addresses and can name any address (the proxies' access logs, which kept them too, are gone since 2026-12-22) |
-| **The Services page tells everyone what the Sites page hides** | Found on 2026-12-21: `/api/v1/services.json` lists Vault, RabbitMQ, Gitea, the archive and the company's containers for every visitor, with state, restarts, memory and processor, since the dashboard became public (2026-12-07). The Sites pages, built later, show a stranger the public sites only | Accepted by the owner's decision (2026-12-21): they stay public, since the lab is there to be shown ([above](#exposure-map)) |
+| **The Services page tells everyone what the Sites page hides** | Found on 2026-12-21: `/api/v1/services.json` lists Vault, RabbitMQ, Gitea, the archive and the company's containers for every visitor, with state, restarts, memory and processor, since the dashboard became public (2026-12-07); since 2026-12-22 also Content Studio's two containers (as the application `studio`), release and pipeline. The Sites pages, built later, show a stranger the public sites only | Accepted by the owner's decision (2026-12-21): they stay public, since the lab is there to be shown ([above](#exposure-map)) |
 | **Pulse's Docker producer holds the `docker` group** | `pulse-docker.service` on every node runs with the `docker` group while it inspects containers, which is root on that host. A flaw in the producer could be used as root | Accepted (2026-12-07). Compensating: no network, no capabilities, a read-only system and an allowlist of container names ([above](#homelab-pulse-agents)) |
 | **Seq's ingest keys trust the client's timestamps** | A stolen ingest key could plant events dated far in the future, and retention would not remove them until their date | No fix yet. For now no client sends logs, and both ports are on the overlay only ([runbook](../runbooks/seq.md#sources-and-keys)) |
 | **Seq: a rotated `ansible` key is not detected** | The role does not notice a second API key named `ansible`, so a leftover old key after a rotation would go unreported. The key has not been rotated yet | Delete the old key in Seq's UI before rotating ([runbook](../runbooks/seq.md#sources-and-keys)) |
 | **Seq: a restore into the live data directory and a reboot of node4 are untested** | The drill proves the restore command in a throwaway directory, not the swap on the live one (stop the container, set the data aside, restore, start). For a restart only `docker restart seq` was tried, followed by a playbook run with `changed=0` | Planned, not done ([restore](../runbooks/seq.md#restore), [deploy](../runbooks/seq.md#deploy)) |
 | **Seq's storage key may exist on node4 only** | A restore needs `vault_seq_secret_key`. The recovery bundle takes every file under `inventory/`, so it will hold `seq.yml` the next time one is made, but whether the owner keeps a bundle off node4 is not known. Without the key the copies on node3 do not restore | A bundle with `seq.yml` kept off node4, then `seq_secret_key_is_backed_up` set to true in `inventory/group_vars/all/seq.yml` ([secrets-management](secrets-management.md#where-every-secret-lives)) |
-| **Caddy's `remote_ip` lock on the private listener does not run** | `abort @outside_overlay` is written first in the private block, but Caddy sorts `abort` after `handle`, and a `handle` that proxies ends the request, so a routed private name (`vault`, `git`, `rabbitmq`, `bulgaria`, `seq`, `admin`, `cunningbears-seq`) is answered before the abort is reached. Found on 2026-12-15 while Seq's name was checked: from node1's Docker bridge address, outside the overlay ranges, `seq.` and `git.` answered 200 and an unknown name was aborted. The first lock holds (bind address plus overlay guard: from node3 along a LAN route nothing answered and the guard counted the drops), so what is open is a process or container on node1 reaching every private name, and no second lock if the guard ever fails | Not fixed. Proposed: a first `handle @outside_overlay { abort }` in the private block, tested with a request from a non-overlay source. It restarts Caddy once, and callers on node1 itself would be refused too, so it needs the owner's decision ([trap](../PROJECT-CONTEXT.md#7-traps-discovered-the-hard-way)) |
+| **The deployer's GitHub token reaches every repository** | Found on 2026-12-22 while adding Studio: the fine-grained token lists 31 repositories (the owner's whole account), not the two these documents named. Its permission is Actions read only (Contents, Issues and Pull requests answered 403 for Studio's repository). Whoever gets it (root on node4, or `pulse-pipelines.service`, which holds a copy) reads the run logs and artifacts of every private repository's workflows | Re-issue it with "Only select repositories": this one, the company's and Studio's. The owner does that in the browser, then runs `scripts/set-github-token.sh` ([runbook](../runbooks/deploy-after-merge.md#credentials-all-on-node4)); replacing a credential waits for the owner's go-ahead |
+| **Studio's containers reach the overlay, the LAN and the Internet** | A plain TCP connect from inside the app container (user `app`, no capabilities) on 2026-12-22 opened node3's PostgreSQL and Gitea, node2's Redis, Seq, the Pulse receiver and node4's sshd over the overlay, the router on the LAN and the Internet; LocalStack and MongoDB did not answer. Only passwords and logins stand in the way, as for the CI jobs (below). It weighs more here, because the container runs a headless Chromium that will load the test shop's and other pages once the real recording is on, and a page it renders can make it connect inward | Rules in `DOCKER-USER` for the project's own network (plan R4.8, the same fix as for the CI jobs): drop the overlay and the LAN ranges, keep the resolver. Before the real recording, not after |
+| **Studio: a reboot of node4, a live restore and a release through GitHub are untested** | The drill proves the restore in throwaway containers, not the swap on the live database and volumes. Both containers restart by themselves (`restart: unless-stopped`, Docker and containerd enabled) but node4 was not rebooted: it holds the controller, the company site and MongoDB, so the owner's go-ahead comes first. The first release needs the write deploy key that does not exist yet | A reboot in a window the owner names (checks in the [runbook](../runbooks/studio.md#tested-2026-12-22)); the key ([Releasing](../runbooks/studio.md#releasing)); a live restore only for a real loss or a planned window |
+| **Studio's database container has no `cap_drop` and no `no-new-privileges`** | The project's own compose file gives PostgreSQL neither; the app container has both. No port is published and only the app shares its network. The hash pin keeps the file as it was reviewed | Ask the project to add them and test on a copy (the image's entrypoint needs a few capabilities to start), then re-pin `studio_compose_sha256` |
+| **Caddy's `remote_ip` lock on the private listener does not run** | `abort @outside_overlay` is written first in the private block, but Caddy sorts `abort` after `handle`, and a `handle` that proxies ends the request, so a routed private name (`vault`, `git`, `rabbitmq`, `bulgaria`, `seq`, `admin`, `cunningbears-seq`, and by the same construction `studio`) is answered before the abort is reached. Found on 2026-12-15 while Seq's name was checked: from node1's Docker bridge address, outside the overlay ranges, `seq.` and `git.` answered 200 and an unknown name was aborted. The first lock holds (bind address plus overlay guard: from node3 along a LAN route nothing answered and the guard counted the drops), so what is open is a process or container on node1 reaching every private name, and no second lock if the guard ever fails | Not fixed. Proposed: a first `handle @outside_overlay { abort }` in the private block, tested with a request from a non-overlay source. It restarts Caddy once, and callers on node1 itself would be refused too, so it needs the owner's decision ([trap](../PROJECT-CONTEXT.md#7-traps-discovered-the-hard-way)) |
 | **The `unreachable` overlay route is missing on node2 and node4** | The guard's unit is meant to install `unreachable 10.44.0.0/24` and `10.44.1.0/24` (metric 4000), so that a node whose `wg1` is down fails locally and does not send overlay traffic towards the ISP, where the range also exists ([above](#the-overlay-guard--the-control-that-actually-keeps-services-private)). On 2026-12-15 `ip route show type unreachable` was empty on node2 and node4 and listed both ranges on node1 and node3. On all four the unit is active and enabled, the guard chain is in place, and the route command works in a throwaway namespace, so something removes the routes after the unit has run, and `systemctl is-active` does not show it. While `wg1` is up nothing leaks. With it down, those two nodes would send overlay traffic, a Redis `AUTH` or a Seq key in clear text, out of the default route | Not fixed, cause not found. First suspect: something that reconfigures the network after the unit has run, such as systemd-networkd. Then keep the routes where that cannot remove them, for example as a netplan route, and check them after a reboot |
 | **node4 SSH is Internet-forwarded** | Besides node1's Caddy (public by design since 2026-12-07), the one public attack surface; key-only auth and Fail2Ban stand in front of it, and the firewall has to let 2345 in from anywhere | M4: remove the forward and the exception (`inventory/group_vars/controller/firewall.yml`), use WireGuard for remote access |
-| **CI job containers reach overlay services** | A job can open connections to PostgreSQL, Redis and RabbitMQ; only passwords stop it | Rules in `DOCKER-USER` before the first pipeline (plan R4.8) |
+| **CI job containers reach overlay services** | A job can open connections to PostgreSQL, Redis and RabbitMQ; only passwords stop it. Since 2026-12-22 the same is measured for Studio's app container (above) | Rules in `DOCKER-USER` before the first pipeline (plan R4.8) |
 | **Reused sudo password** | node1–3 share one sudo password (node4 has its own) | Per-host passwords, kept in Vault (initialised, still empty) |
 | **PostgreSQL superuser over the overlay** | Every user incl. superuser may connect from `10.44.0.0/24` | A `pg_read_all_data` role for backups; superuser local-only |
 | **Kernel updates wait for reboots** | node2 runs an older kernel than installed (node3 rebooted 2026-12-06, node4 2026-12-07) | Plan R5 |

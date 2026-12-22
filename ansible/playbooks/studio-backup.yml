@@ -1,0 +1,8 @@
+---
+# WBSS Content Studio's data and keys, copied off node4 every night (roles/studio_backup).
+# Needs studio.yml and company-backup.yml first.
+- name: Studio backup
+  hosts: controller
+  gather_facts: false
+  roles:
+    - studio_backup

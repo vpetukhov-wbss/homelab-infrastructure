@@ -10,6 +10,7 @@
 | The company site's database | node3 `/srv/company-backups/company-wbss-YYYYMMDDTHHMMSSZ.dump.enc`, root only, 14 days; node4 keeps the kit's own dumps, unencrypted, in `/var/lib/wbss/backups/` (14 days; linked from the kit's `deploy/backups`). Not in node1's archive: [below](#the-company-sites-database) |
 | TheBulgariaWeLost (database, files, journal of deleted accounts) | node3 `/srv/company-backups/archive-bulgaria-YYYYMMDDTHHMMSSZ.tar.enc`, root only, 14 days. Backup, drill and restore: [bulgaria-archive](bulgaria-archive.md#backup) |
 | Seq's configuration (API keys with their tokens, signals, retention rules, settings, users, dashboards; no events) | node3 `/srv/company-backups/seq-config-YYYYMMDDTHHMMSSZ.seqbac.enc`, root only, 14 days; Seq's own last 7 stay on node4 in `/opt/homelab/seq/data/Backups`. Backup, drill and restore: [below](#seq) |
+| WBSS Content Studio (the database and the videos; the sessions' keys and the settings) | node3 `/srv/company-backups/studio-data-YYYYMMDDTHHMMSSZ.tar.enc` and `studio-keys-YYYYMMDDTHHMMSSZ.tar.enc`, root only, 14 days; every USB stick holds the same pair in `company/`. Backup, drill and restore: [studio](studio.md#backup) |
 
 node1 pushes each copy into the drop box `/srv/homelab-sync/data/backups/`.
 `homelab-backup-intake.path` moves it out at once into `/srv/homelab-backups/`, which node1's
@@ -119,8 +120,8 @@ blocks formatting commands typed in a session; the script is the sanctioned way.
 immutable while nothing is mounted, so nothing lands on the system disk, and the job fails with
 the reason until the stick is back.
 
-**The copies with a 14-day limit** (since 2026-12-19). The company site's database,
-TheBulgariaWeLost and Seq's configuration are not in the archive; their copies are in
+**The copies with a 14-day limit** (since 2026-12-19; Content Studio's two files since 2026-12-22). The company site's database,
+TheBulgariaWeLost, Seq's configuration and Studio's data and keys are not in the archive; their copies are in
 `/srv/usb-backup/company/` on every stick, with their own `SHA256SUMS`. A second job
 (`homelab-usb-company.timer`, `/etc/homelab/usb-backup-company.sh`) takes them from node3's
 store: node3 at 01:10 UTC, the others at 01:40 from `feed/company/`, with the same read-only
@@ -289,6 +290,30 @@ tested: a restore into the live instance's own data directory (stop the containe
 aside, restore, start). The drill proves the command in a throwaway directory, not the swap on the
 live one.
 
+## WBSS Content Studio
+
+Since 2026-12-22 (roles `studio` and `studio_backup`, `playbooks/studio-backup.yml`). Every night at 23:00 UTC `studio-backup.timer` on
+node4 takes the lock that `studio-deploy` shares, **pauses the app** for the few seconds the copy needs, dumps the database
+(`pg_dump -Fc`) and copies the media and keys volumes, and lets the app go. Two files leave node4, encrypted with the company
+backup's passphrase and decrypted again to compare before they are sent: `studio-data-<UTC>.tar.enc` (the database and the
+videos) and `studio-keys-<UTC>.tar.enc` (the sessions' keys and the settings, never the shop's short-lived session). They are
+apart on purpose: the second opens the rest. node3's intake accepts only those names and deletes copies older than 14 days;
+the sticks take them with the other 14-day copies, and an alert fires when the newest data file is over 26 hours old
+([alerts](alerts.md)). A data file over 1 GiB is not sent and the job fails.
+
+To restore, follow [studio](studio.md#backup): stop the app, put the pair back, start it, and `studio-acceptance reopen`. It needs
+the passphrase (on node4 `/etc/homelab-company-backup/passphrase`; elsewhere `vault_company_backup_passphrase`). A restore into the live
+database is a reset, so it waits for the owner's go-ahead.
+
+Tested: the drill (the step `studio`). To run only this step, from `ansible/` on node4:
+
+~~~bash
+~/homelab/.venv/bin/ansible-playbook playbooks/restore-drill.yml --tags studio
+~~~
+
+First run, 2026-12-22: 12 s, four migrations, one project and one run, eight media files byte for byte, a wrong passphrase
+opens nothing. Not tested: the restore on the live data.
+
 ## Drill (about monthly; an untested backup is a guess)
 
 From `ansible/` on node4:
@@ -314,6 +339,7 @@ and `RESULT: everything restored`; any other result fails the play.
 | `sftp` | unpacks, owned by 1001:1001 |
 | `mongodb` | restores with its oplog into a throwaway server with no failed document; the root and backup users come back, the vault's root password works and a wrong one does not |
 | `wireguard` | the archived private key belongs to the peer node1 uses now |
+| `studio` | the newest pair from node3 (when Content Studio is switched on, `deploy_studio_enabled`) decrypts and a wrong passphrase opens nothing; it restores into a throwaway PostgreSQL and a throwaway app of the live image on a network that leads nowhere, signs in with the restored access code, lists the projects and downloads every finished run's files, comparing them with the restored files on disk; the key ring is one the live app holds, and the tables and migrations equal the live ones. Cleans up after itself |
 | `vault` | Vault's own check of the snapshot (`raft snapshot inspect`: checksums, Raft index), offline. Opening it needs the paper key, so the full restore is a separate drill with the owner ([vault-init.md](vault-init.md#restore-drill-with-the-paper-key)) |
 
 A system timer on node4 runs the drill on the 25th of every month, as the controller's

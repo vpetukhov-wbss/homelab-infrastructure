@@ -1,9 +1,9 @@
 #!/bin/bash
 # Managed by Ansible (homelab), role usb_backup. Started by homelab-usb-company.timer.
 #
-# Copies the company site's database, TheBulgariaWeLost and Seq's configuration from node3's
-# store onto this machine's USB stick, checks each copy by reading it back, and removes every
-# copy older than {{ usb_backup_company_keep_days }} days: the sites' privacy notice keeps a backup no longer. A copy goes
+# Copies the company site's database, TheBulgariaWeLost, Seq's configuration and Content Studio's
+# data and keys from node3's store onto this machine's USB stick, checks each copy by reading
+# it back, and removes every copy older than {{ usb_backup_company_keep_days }} days: the sites' privacy notice keeps a backup no longer. A copy goes
 # only by the date in its name, never because the source lacks it, so an emptied or lost
 # store does not empty the sticks. The copies arrive encrypted; the passphrase is not here.
 set -Eeuo pipefail
@@ -24,7 +24,7 @@ exec 9>/run/homelab-usb-company.lock
 flock -n 9 || die "another run is in progress"
 
 cutoff="$(date -u -d "-$DAYS days" +%Y%m%dT%H%M%SZ)"
-NAME='^(company-wbss-[0-9]{8}T[0-9]{6}Z\.dump|archive-bulgaria-[0-9]{8}T[0-9]{6}Z\.tar|seq-config-[0-9]{8}T[0-9]{6}Z\.seqbac)\.enc$'
+NAME='^(company-wbss-[0-9]{8}T[0-9]{6}Z\.dump|archive-bulgaria-[0-9]{8}T[0-9]{6}Z\.tar|seq-config-[0-9]{8}T[0-9]{6}Z\.seqbac|studio-(data|keys)-[0-9]{8}T[0-9]{6}Z\.tar)\.enc$'
 stamp() { local s=${1##*-}; echo "${s%%.*}"; }
 # Names of the copies in a directory that are still within the limit, newest first.
 current() {

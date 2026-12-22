@@ -53,6 +53,7 @@ instead of trusting names.
 | `data-replica.yml` | node3 | `redis_topology`, `postgres_replica` | Same; bootstraps the standby with `pg_basebackup` |
 | `sentinels.yml` | node1–3 | `redis_topology`, `redis_sentinel` | One Sentinel at a time, then a quorum check |
 | `seq.yml` | node4 | `seq` | Seq, the log server, on the overlay only. Needs the vault file that `scripts/create-seq-secrets.sh` makes once, and refuses to run without `seq_accept_eula: true`. Sets Seq up through its API, so a second run changes nothing; asserts the published ports and the process's own capabilities ([runbook](../docs/runbooks/seq.md#deploy)) |
+| `studio.yml` | node4 | `studio` | WBSS Content Studio: the private repository's release built on node4, the project's own Compose stack under ceilings, `studio-deploy` and `studio-acceptance`. In `site.yml` before `edge.yml` (the edge checks each private name through its upstream) with its own check through the edge off, and again after it with the check on. The first run stops until the owner has added the printed read-only deploy key on GitHub ([runbook](../docs/runbooks/studio.md#deploy)) |
 | `edge.yml` | node1 | `edge` | Restarts Caddy when the Caddyfile changes |
 | `app-host.yml` | node3 | `app_host` | |
 | `rabbitmq.yml` | node1 | `rabbitmq` | |
@@ -65,9 +66,10 @@ instead of trusting names.
 | `bulgaria-backup.yml` | node4 | `bulgaria_backup` | Its nightly copy, through the same drop box; the run takes one copy |
 | `localstack.yml` | node4 | `localstack` | On a rootless Docker daemon of its own account; ends with an S3, SQS, Lambda and EventBridge smoke test |
 | `seq-backup.yml` | node4 | `seq_backup` | Seq's configuration, never its events, copied to node3 every night at 23:50 UTC, encrypted, through the drop box and intake of `company-backup.yml` ([runbook](../docs/runbooks/seq.md#backup)) |
+| `studio-backup.yml` | node4 | `studio_backup` | Studio's data and its keys with the settings, two encrypted files copied to node3 every night at 23:00 UTC, through the drop box and intake of `company-backup.yml`; the app is paused for the few seconds it takes ([runbook](../docs/runbooks/studio.md#backup)) |
 | `pulse.yml` | node1–4; node4 | `pulse_agent`; `pulse_server` | Run it whole: the first play reads each node's hardware for the second. Builds from the commit, refuses uncommitted changes ([runbook](../docs/runbooks/pulse.md)) |
 | `controller.yml` | node4 | `persistent_session`, `restore_drill_schedule` | The drill's schedule is a system unit and takes node4's become password from the vault |
-| `restore-drill.yml` | node4 | `restore_drill` | Not in `site.yml`: deploys nothing. Monthly, by a timer on node4. `--tags seq` runs the Seq step ([runbook](../docs/runbooks/seq.md#restore)) |
+| `restore-drill.yml` | node4 | `restore_drill` | Not in `site.yml`: deploys nothing. Monthly, by a timer on node4. `--tags seq` runs the Seq step ([runbook](../docs/runbooks/seq.md#restore)), `--tags studio` Studio's ([runbook](../docs/runbooks/studio.md#backup)) |
 | `recovery-bundle.yml` | node4 | tasks in the play | Not in `site.yml`. The controller's encrypted bundle, `/etc/wireguard` included |
 
 On a machine built from scratch, this order matters. node3's exports snapshot Gitea and
@@ -97,6 +99,8 @@ the app host's SQLite, and the backup pulls those exports.
 | `localstack` | On node4: LocalStack (AWS emulator, last free release) on a rootless Docker daemon, overlay only |
 | `seq` | On node4: Seq, the structured log server, in one container with a read-only root, an unprivileged uid and one capability, overlay only. The ingest keys (one per source), signals and retention rules are set through Seq's API by `seq-reconcile`; asserts the published ports and the process's own capabilities ([runbook](../docs/runbooks/seq.md#deploy)) |
 | `seq_backup` | On node4: a nightly copy of Seq's configuration (no events), encrypted, decrypted again to check it, and pushed to node3's drop box. node3's check (role `alerts`) fires when the newest copy is older than 26 hours ([runbook](../docs/runbooks/seq.md#backup)) |
+| `studio` | On node4: WBSS Content Studio. The project's own `init.sh` and Compose file with ceilings from an override, the image built from Git under a BuildKit ceiling, a read-only deploy key, `studio-deploy` (backup, switch, check, and the way back) and `studio-acceptance`. The overlay guard lets only node1 reach its port (`overlay_guard_port_sources`); the role asserts the effective state of the running containers ([runbook](../docs/runbooks/studio.md)) |
+| `studio_backup` | On node4: a nightly, encrypted, decrypted-again copy of Studio's data and keys, pushed to node3's drop box. node3's check (role `alerts`) fires when the newest data file is older than 26 hours |
 | `pulse_agent` | HomeLab Pulse's collector on every node: systemd timers, a per-node token, SMART and Docker producers with their own accounts |
 | `pulse_server` | On node4: Pulse's receiver and dashboard, built from the committed tree and tagged by its hash, overlay only. Asserts the publish addresses, the hidden ingest and that every node reports |
 | `rabbitmq` | RabbitMQ 3.13 + management UI, on the overlay only, with an absolute memory cap |

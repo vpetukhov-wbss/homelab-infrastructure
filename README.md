@@ -39,7 +39,7 @@ One owner, four machines, and:
 | Hardware | Lenovo desktop, Pentium G620 | Lenovo desktop, Pentium G630 | Dell OptiPlex 755, Core 2 Duo | ThinkPad L470, i5-6200U |
 | RAM / disk | 3.7 GB / 250 GB HDD | 3.7 GB / 250 GB HDD | 3.7 GB / 500 GB HDD | 7.3 GB / 256 GB SSD |
 | Network | wired | wired | wired | Wi-Fi |
-| Runs | **Edge**: Caddy, Vault, SFTP, RabbitMQ, Sentinel, backups | PostgreSQL **primary**, Redis, Sentinel | PostgreSQL standby, Redis, Sentinel, app host, Gitea + CI runner, SFTP mirror, backup copy | **Controller** (Ansible, Claude Code), headless since 2026-11-22, on wg1 since 2026-11-24. LocalStack since 2026-12-06; HomeLab Pulse, the company's site (behind the edge), MongoDB and my community archive since 2026-12-07; Seq, a log server, since 2026-12-15. Next: the rest of WireGuard remote access, then Vaultwarden |
+| Runs | **Edge**: Caddy, Vault, SFTP, RabbitMQ, Sentinel, backups | PostgreSQL **primary**, Redis, Sentinel | PostgreSQL standby, Redis, Sentinel, app host, Gitea + CI runner, SFTP mirror, backup copy | **Controller** (Ansible, Claude Code), headless since 2026-11-22, on wg1 since 2026-11-24. LocalStack since 2026-12-06; HomeLab Pulse, the company's site (behind the edge), MongoDB and my community archive since 2026-12-07; Seq, a log server, since 2026-12-15; WBSS Content Studio, my video studio, since 2026-12-22. Next: the rest of WireGuard remote access, then Vaultwarden |
 
 The CPUs have two cores and the disks spin. **Disk I/O is the ceiling**, and containers
 do not change that. Memory is not the limit yet. Measured on the live machines on
@@ -263,7 +263,13 @@ flowcharts: [apps/homelab-pulse/README.md](apps/homelab-pulse/README.md).
   (since 2026-12-07; no accounts yet);
 - [a test copy of The Cunning Bears](docs/runbooks/cunning-bears-test.md), the street-food
   ordering site I build, on node4 and public through the edge, with Stripe in test mode and no
-  backup (since 2026-12-13; checked from outside the home).
+  backup (since 2026-12-13; checked from outside the home);
+- [WBSS Content Studio](docs/runbooks/studio.md), my video studio (an ASP.NET Core backend, an
+  Angular client, a Playwright and FFmpeg runner and a PostgreSQL of its own), on node4 and private
+  behind the edge: only node1's Caddy can reach its port, a nightly encrypted copy goes to node3 and
+  the USB sticks and its restore is drilled, and node4 deploys the private repository's signed, green
+  commits by itself (since 2026-12-22, in simulation mode only; a reboot of node4 and a release
+  through GitHub are not yet tried).
 
 **node4** was reinstalled headless on 2026-11-22 and is the controller again. Since
 2026-11-24 it has the firewall, the overlay guard and Fail2Ban, and it is on wg1;
@@ -291,7 +297,7 @@ cd ansible && ~/homelab/.venv/bin/ansible-playbook playbooks/site.yml
 [docs/runbooks/](docs/runbooks/) holds the runbooks: Vault initialisation, Redis
 failover and rolling reboots, PostgreSQL promotion, restoring a backup, recovering
 the controller, operating HomeLab Pulse, carrying the company's site behind the edge,
-running TheBulgariaWeLost, and the test copy of The Cunning Bears.
+running TheBulgariaWeLost, the test copy of The Cunning Bears and WBSS Content Studio.
 
 ## Repository layout
 

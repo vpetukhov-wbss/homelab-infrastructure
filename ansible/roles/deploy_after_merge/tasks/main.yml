@@ -7,9 +7,10 @@
       - vault_github_actions_token is defined
       - deploy_homelab_repo is defined
       - deploy_company_repo is defined
+      - deploy_studio_repo is defined or not (deploy_studio_enabled | bool)
     fail_msg: >-
       Run scripts/set-github-token.sh (the owner, in their own terminal) and set
-      deploy_homelab_repo and deploy_company_repo in inventory/hosts.yml.
+      deploy_homelab_repo and deploy_company_repo (and deploy_studio_repo, for Studio) in inventory/hosts.yml.
     quiet: true
 
 - name: Create the deployer's directories
@@ -169,7 +170,7 @@
 # node4's own sudo password is in host_vars/<controller>/vault.yml.
 - name: Give the checkout the real inventory and the secrets
   ansible.builtin.file:
-    src: "{{ playbook_dir | dirname | dirname }}/inventory/{{ item }}"
+    src: "{{ deploy_inventory_source }}/{{ item }}"
     dest: "{{ deploy_apps.pulse.dir }}/inventory/{{ item }}"
     state: link
     force: true
@@ -241,6 +242,75 @@
     mode: "0644"
   become: true
   when: deploy_company_enabled | bool
+
+# --- WBSS Content Studio: the checkout role studio made, and the commit it runs ----------------
+- name: Look for Studio's checkout
+  ansible.builtin.stat:
+    path: "{{ deploy_apps.studio.dir }}/.git"
+  register: deploy_studio_checkout
+  become: true
+  when: deploy_studio_enabled | bool
+
+- name: Read the commit the running app was built from
+  ansible.builtin.command:
+    argv: [docker, inspect, "{{ studio_project }}-studio-1", --format, '{{ "{{" }} index .Config.Labels "org.opencontainers.image.revision" {{ "}}" }}']
+  register: deploy_studio_running
+  changed_when: false
+  check_mode: false
+  become: true
+  when: deploy_studio_enabled | bool
+
+- name: Require Studio to be installed, at a full commit
+  ansible.builtin.assert:
+    that:
+      - deploy_studio_checkout.stat.exists
+      - deploy_studio_running.stdout is match('^[0-9a-f]{40}$')
+    fail_msg: "Studio is not installed here, or its image has no revision label: run playbooks/studio.yml first."
+    quiet: true
+  when: deploy_studio_enabled | bool
+
+- name: Create Studio's state directory
+  ansible.builtin.file:
+    path: "{{ deploy_state }}/studio"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  become: true
+  when: deploy_studio_enabled | bool
+
+- name: Count the running app's commit as deployed (once)
+  ansible.builtin.copy:
+    content: "{{ deploy_studio_running.stdout }}\n"
+    dest: "{{ deploy_state }}/studio/deployed"
+    force: false
+    owner: root
+    group: root
+    mode: "0644"
+  become: true
+  when: deploy_studio_enabled | bool
+
+# What was installed before the deployer looked: studio-deploy's own journal has it, the deployer's has not.
+- name: Start Studio's release record from studio-deploy's journal (once)
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      state='{{ deploy_state }}/studio'
+      [ ! -e "$state/released" ] && [ ! -e "$state/history" ] || exit 0
+      line=$(grep -E '^[0-9TZ:-]+ (installed|deployed) {{ deploy_studio_running.stdout }}( |$)' '{{ studio_state }}/releases' | head -n 1 || true)
+      [ -n "$line" ] || exit 0
+      at=${line%% *}
+      echo "$at deployed {{ deploy_studio_running.stdout }}" > "$state/.history.tmp"
+      echo "$at {{ deploy_studio_running.stdout }}" > "$state/.released.tmp"
+      chmod 0644 "$state/.history.tmp" "$state/.released.tmp"
+      mv "$state/.history.tmp" "$state/history"
+      mv "$state/.released.tmp" "$state/released"
+      echo started
+    executable: /bin/bash
+  register: deploy_studio_record
+  changed_when: "'started' in deploy_studio_record.stdout"
+  become: true
+  when: not ansible_check_mode and deploy_studio_enabled | bool
 
 # --- The release record -------------------------------------------------------------------
 # Pulse shows each app's releases from released and history, which the deployer writes. The
@@ -327,6 +397,30 @@
   failed_when: deploy_pulse_look.rc not in [0, 1]
   become: true
   when: not ansible_check_mode
+
+- name: Look at Studio's repository once now, as the timer would (this may deploy a signed, green commit)
+  ansible.builtin.command: /usr/local/sbin/homelab-deploy studio
+  register: deploy_studio_look
+  changed_when: "'deployed ' in deploy_studio_look.stdout"
+  failed_when: deploy_studio_look.rc not in [0, 1]
+  become: true
+  when: not ansible_check_mode and deploy_studio_enabled | bool
+
+- name: Read Studio's decision
+  ansible.builtin.slurp:
+    src: "{{ deploy_state }}/studio/status"
+  register: deploy_studio_status
+  become: true
+  when: not ansible_check_mode and deploy_studio_enabled | bool
+
+- name: Assert that the deployer reached a decision about Studio
+  ansible.builtin.assert:
+    that: >-
+      (deploy_studio_status.content | b64decode).split()[1]
+      in ['current', 'skipped', 'waiting', 'ci-failed', 'deployed', 'refused']
+    fail_msg: "{{ deploy_studio_status.content | b64decode }}"
+    quiet: true
+  when: not ansible_check_mode and deploy_studio_enabled | bool
 
 - name: Read what it decided
   ansible.builtin.slurp:

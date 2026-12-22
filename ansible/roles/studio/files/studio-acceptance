@@ -1,0 +1,243 @@
+#!/usr/bin/env python3
+"""Studio's acceptance checks, along the owner's own path. Managed by Ansible (homelab), role studio.
+
+  studio-acceptance begin [--demo]   HTTPS, the page, anonymous denial, CSRF, sign-in, a project saved and
+                                     read back, its subtitles; with --demo also a simulation run (mode "demo":
+                                     the app's own sample data and a local voice, no shop, no ElevenLabs):
+                                     four videos and their subtitles. The session stays open, in a jar that
+                                     only root reads, for `reopen`.
+  studio-acceptance reopen           after a restart of the app: the same session still works, the project
+                                     and the run's files are still there, then sign out.
+
+It goes through the edge, by the name, as a device does: the app admits nothing else. The access
+code is read from login.env (root only) and is never printed, logged or kept.
+"""
+import http.cookiejar
+import json
+import os
+import sys
+import time
+import urllib.error
+import urllib.request
+import uuid
+
+DIR = os.environ.get("STUDIO_DIR", "/srv/studio")
+STATE = os.environ.get("STUDIO_STATE", "/var/lib/studio")
+JAR = os.path.join(STATE, "acceptance.cookies")
+MEMO = os.path.join(STATE, "acceptance.json")
+EDITIONS = ["bg-16x9", "bg-9x16", "en-16x9", "en-9x16"]
+
+
+def read_env(name, key):
+    with open(os.path.join(DIR, name), encoding="utf-8") as handle:
+        for line in handle:
+            if line.startswith(key + "="):
+                return line.rstrip("\n").split("=", 1)[1]
+    raise SystemExit(f"FAIL: {name} has no {key}")
+
+
+ORIGIN = read_env(".env", "STUDIO_ORIGIN")
+jar = http.cookiejar.MozillaCookieJar(JAR)
+opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+failures = []
+
+
+def ok(message):
+    print("ok: " + message, flush=True)
+
+
+def check(condition, message):
+    if condition:
+        ok(message)
+    else:
+        failures.append(message)
+        print("FAIL: " + message, flush=True)
+    return condition
+
+
+def call(method, path, body=None, headers=None, raw=False, timeout=60):
+    """Returns (status, body) for any status; a network error is a failure of the check, not a crash."""
+    data = None
+    sent = dict(headers or {})
+    if body is not None:
+        data = body if isinstance(body, bytes) else json.dumps(body, ensure_ascii=False).encode("utf-8")
+        sent.setdefault("Content-Type", "application/json")
+    request = urllib.request.Request(ORIGIN + path, data=data, method=method, headers=sent)
+    try:
+        with opener.open(request, timeout=timeout) as response:
+            payload = response.read()
+            return response.status, payload if raw else payload.decode("utf-8", "replace")
+    except urllib.error.HTTPError as error:
+        payload = error.read()
+        return error.code, payload if raw else payload.decode("utf-8", "replace")
+    except OSError as error:
+        return 0, f"{type(error).__name__}: {error}"
+
+
+def writes(csrf, origin=None):
+    return {"X-Studio-Request": "1", "X-Studio-CSRF": csrf, "Origin": origin or ORIGIN}
+
+
+def session():
+    status, body = call("GET", "/api/v1/session")
+    return status, (json.loads(body) if status == 200 else {})
+
+
+def save_state(**values):
+    memo = {}
+    if os.path.exists(MEMO):
+        with open(MEMO, encoding="utf-8") as handle:
+            memo = json.load(handle)
+    memo.update(values)
+    descriptor = os.open(MEMO, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+        json.dump(memo, handle)
+
+
+def draft():
+    scene = lambda motif, bg, en: {  # noqa: E731
+        "seconds": 3, "motif": motif,
+        "bg": {"heading": bg[0], "text": bg[1]}, "en": {"heading": en[0], "text": en[1]}}
+    return {"title": "Acceptance test (automatic)", "theme": "mint", "layout": "16x9", "scenes": [
+        scene("bag", ("Поръчка", "Избираме торта за празника"), ("Order", "We pick a cake for the party")),
+        scene("done", ("Готово", "Поръчката е приета"), ("Done", "The order is placed"))]}
+
+
+def begin(demo):
+    for path in (JAR, MEMO):
+        if os.path.exists(path):
+            os.unlink(path)
+    jar.save(ignore_discard=True)
+    os.chmod(JAR, 0o600)
+    status, body = call("GET", "/health/ready")
+    check(status == 200 and '"status":"ready"' in body, f"{ORIGIN}/health/ready answers 200 ready through the edge")
+    status, body = call("GET", "/produce")
+    check(status == 200 and "<studio-root" in body, "/produce serves the Angular page")
+    check(call("GET", "/api/v1/projects")[0] == 401, "an anonymous request for projects is refused (401)")
+    status, anonymous = session()
+    check(status == 200 and bool(anonymous.get("csrf")), "an anonymous session carries a CSRF token")
+    if failures:
+        return
+    code = read_env("login.env", "Studio__LocalKey")
+    without = call("POST", "/api/v1/session/local", {"code": code},
+                   {"X-Studio-Request": "1", "Origin": ORIGIN})[0]
+    check(without == 403, "sign-in without the CSRF token is refused (403)")
+    status, _ = call("POST", "/api/v1/session/local", {"code": code}, writes(anonymous["csrf"]))
+    check(status == 204, "sign-in with the access code and the CSRF token succeeds (204)")
+    del code
+    secure = {c.name: c.secure for c in jar}
+    check(secure.get("wbss.session") is True and secure.get("wbss.csrf") is True,
+          "the session and CSRF cookies are Secure")
+    status, signed = session()
+    check(status == 200 and signed.get("canEdit") is True, "the signed-in session may edit")
+    if failures:
+        return
+    csrf = signed["csrf"]
+    project = str(uuid.uuid4())
+    status, body = call("PUT", f"/api/v1/projects/{project}", {"expectedVersion": 0, "draft": draft()}, writes(csrf))
+    saved = json.loads(body) if status == 200 else {}
+    check(status == 200 and saved.get("version") == 1, "a project is created and saved (version 1)")
+    status, body = call("GET", f"/api/v1/projects/{project}")
+    check(status == 200 and json.loads(body).get("draft", {}).get("title") == draft()["title"],
+          "the saved project reads back with its title")
+    status, body = call("GET", "/api/v1/projects")
+    check(status == 200 and any(item.get("id") == project for item in json.loads(body)),
+          "the project is in the list of projects")
+    status, body = call("GET", f"/api/v1/projects/{project}/versions/1/subtitles/bg")
+    check(status == 200 and "-->" in body, "the Bulgarian subtitles of the saved version come out")
+    status, _ = call("POST", "/api/v1/session/logout", {}, writes(csrf, "https://evil.example.test"))
+    check(status == 403, "a write from another origin is refused (403)")
+    save_state(project=project)
+    if demo:
+        simulate(csrf)
+    if failures:
+        return
+    jar.save(ignore_discard=True, ignore_expires=True)
+    os.chmod(JAR, 0o600)
+    ok("the session stays open for `reopen`")
+
+
+def simulate(csrf):
+    status, body = call("GET", "/api/v1/order-demo/plan")
+    plan = json.loads(body) if status == 200 else {}
+    check(status == 200 and bool(plan.get("plan")), "the order plan is read (its digest)")
+    if not plan.get("plan"):
+        return
+    run = str(uuid.uuid4())
+    started = time.monotonic()
+    status, body = call("POST", "/api/v1/order-demo/runs",
+                        {"requestId": run, "mode": "demo", "plan": plan["plan"], "maxCharacters": 0, "confirm": True},
+                        writes(csrf))
+    check(status in (200, 202), "a simulation run is started (mode demo: sample data, local voice, no shop, no ElevenLabs)")
+    if status not in (200, 202):
+        print(body[:300])
+        return
+    state = {}
+    last = ""
+    while time.monotonic() - started < 25 * 60:
+        status, body = call("GET", f"/api/v1/order-demo/runs/{run}")
+        state = json.loads(body) if status == 200 else {}
+        label = f"{state.get('state')} active={state.get('active')}"
+        if label != last:
+            print(f"  run: {label} after {int(time.monotonic() - started)} s", flush=True)
+            last = label
+        if state and not state.get("active"):
+            break
+        time.sleep(5)
+    check(state.get("state") == "review" and not state.get("error"),
+          f"the run ends in review without error ({int(time.monotonic() - started)} s)")
+    if state.get("state") != "review":
+        print(f"  state={state.get('state')} error={state.get('error')}")
+        return
+    sizes = {}
+    for edition in EDITIONS:
+        status, video = call("GET", f"/api/v1/order-demo/runs/{run}/files/{edition}/mp4", raw=True, timeout=120)
+        good = status == 200 and len(video) > 10_000 and video[4:8] == b"ftyp"
+        check(good, f"{edition}.mp4 downloads and is an MP4 ({len(video) // 1024} KiB)")
+        status, srt = call("GET", f"/api/v1/order-demo/runs/{run}/files/{edition}/srt")
+        check(status == 200 and "-->" in srt, f"{edition}.srt downloads and holds timed subtitles")
+        sizes[edition] = len(video)
+    save_state(run=run, sizes=sizes)
+
+
+def reopen():
+    if not (os.path.exists(JAR) and os.path.exists(MEMO)):
+        raise SystemExit("FAIL: nothing to reopen: run `studio-acceptance begin` first")
+    jar.load(ignore_discard=True, ignore_expires=True)
+    with open(MEMO, encoding="utf-8") as handle:
+        memo = json.load(handle)
+    status, signed = session()
+    check(status == 200 and signed.get("canEdit") is True,
+          "the session from before the restart still works (the protection keys and the database persisted)")
+    if failures:
+        return
+    status, body = call("GET", f"/api/v1/projects/{memo['project']}")
+    check(status == 200 and json.loads(body).get("version") == 1, "the saved project is still there (version 1)")
+    if memo.get("run"):
+        for edition, size in memo["sizes"].items():
+            status, video = call("GET", f"/api/v1/order-demo/runs/{memo['run']}/files/{edition}/mp4", raw=True, timeout=120)
+            check(status == 200 and len(video) == size, f"{edition}.mp4 is still there, byte for byte ({size // 1024} KiB)")
+    status, _ = call("POST", "/api/v1/session/logout", {}, writes(signed["csrf"]))
+    check(status == 204, "sign-out succeeds (204)")
+    check(call("GET", "/api/v1/projects")[0] == 401, "after sign-out the projects are refused again (401)")
+    for path in (JAR,):
+        if os.path.exists(path):
+            os.unlink(path)
+
+
+def main():
+    if len(sys.argv) < 2 or sys.argv[1] not in ("begin", "reopen"):
+        raise SystemExit(__doc__)
+    if sys.argv[1] == "begin":
+        begin("--demo" in sys.argv[2:])
+    else:
+        reopen()
+    if failures:
+        print(f"{len(failures)} check(s) FAILED")
+        raise SystemExit(1)
+    print("all checks passed")
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    main()

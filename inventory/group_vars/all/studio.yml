@@ -1,0 +1,34 @@
+---
+# WBSS Content Studio on node4 (roles studio and studio_backup, docs/runbooks/studio.md): the owner's
+# video studio, one user, one worker, its own PostgreSQL 17. Nothing here is secret. The private
+# repository is named in the git-ignored inventory (deploy_studio_repo), as the company's is; the
+# access code and the database password are made on node4 by the project's own init.sh and stay there.
+studio_port: 5187                    # the app, on node4's overlay address only; node1's Caddy is the one peer it admits
+studio_name: "studio.{{ homelab_names }}"
+studio_origin: "https://{{ studio_name }}"
+studio_dir: /srv/studio              # the installation (init.sh): compose.yaml, .env, db.env, login.env, private/
+studio_checkout: /srv/deploy/studio  # the clean checkout the deployer moves (role deploy_after_merge)
+studio_state: /var/lib/studio        # the release journal, the lock that a deploy and the nightly copy share, the dumps taken before an upgrade
+studio_project: wbss-content-studio  # the Compose project: the compose file's own name
+# Root's read-only deploy key for the private repository, and the host alias that selects it (role studio
+# makes them; the deployer, role deploy_after_merge, fetches through the same alias).
+studio_deploy_key: /root/.ssh/deploy-studio
+studio_alias: github-deploy-studio
+# node1's overlay address: the one peer the app admits (Studio__PrivateHttps__ProxyAddress), and the one
+# source the overlay guard lets reach the port (inventory/group_vars/controller/studio.yml).
+studio_edge_ip: "{{ hostvars[groups['edge'] | first].wg_overlay_ip }}"
+
+# The release that a machine built from scratch starts from: a full commit of the private
+# repository's main (here REL-00, "Git-native HomeLab deployment behind private HTTPS", its #131).
+# Once the deployer owns the app it moves by itself and this pin is only the starting point: the
+# role never takes a newer release back to it.
+studio_version: cc19596ce8375696ecea96dea604105ba1a8539a
+
+# The reviewed copy of the release's infra/homelab/compose.yaml (sha256). A release whose compose
+# file is any other is refused by studio-deploy, since that file decides what is published and
+# with which restrictions: read the change, set the new hash here, run playbooks/studio.yml.
+studio_compose_sha256: 7643d05daf840b0370577e9a91f2772ca9303a93827b5395f9557ac467b8f908
+
+# On since the edge serves the name (playbooks/edge.yml): studio-deploy also asks the app
+# through node1's Caddy, the way the owner's devices do, before it calls a deploy good.
+studio_verify_edge: true

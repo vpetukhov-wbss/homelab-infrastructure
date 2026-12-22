@@ -108,7 +108,7 @@ addresses (narrowed from .10–.254 on 2026-12-04).
 | **node1** | Caddy (public 80/443), Vault, SFTP primary, Redis Sentinel, RabbitMQ, backup job | The security boundary. Its disk is the least busy, which is why the broker and backups live here. |
 | **node2** | PostgreSQL **primary**, Redis, Sentinel | Newest CPU of the three. (It does *not* have a second data disk — see §2.) |
 | **node3** | PostgreSQL standby, Redis, Sentinel, nginx app host, SQLite, Gitea + Actions runner, SFTP mirror | Twice the disk of the others (466 G) — repositories, application data and the mirror all need space. Read-mostly database load leaves headroom. |
-| **laptop → node4** | Ansible controller, LocalStack (since 2026-12-06), HomeLab Pulse receiver and dashboard (since 2026-12-07), the company's site (since 2026-12-07: its own deployment kit, a Caddy, three ASP.NET sites and PostgreSQL 18, on the overlay only behind node1's Caddy; about 330 MB of RAM, measured as the development server), MongoDB 8 (since 2026-12-07: single-node replica set, no HA, ~140 MB idle), TheBulgariaWeLost (since 2026-12-07: the owner's community archive, private, ~1.5 GB idle; [runbook](runbooks/bulgaria-archive.md)), a test copy of The Cunning Bears (since 2026-12-13: five containers, public behind node1's Caddy, ~320 MB idle; [runbook](runbooks/cunning-bears-test.md)) and Seq (since 2026-12-15: the log server, on the overlay only, ~60 to 85 MiB idle and capped at 768 MiB; [runbook](runbooks/seq.md)). Planned: Vaultwarden | Only AVX CPU, only SSD, most RAM (7.3 GB). CI stays on node3 so the password manager and MongoDB never share a host with CI. The company's site stayed where it already ran as a development server. |
+| **laptop → node4** | Ansible controller, LocalStack (since 2026-12-06), HomeLab Pulse receiver and dashboard (since 2026-12-07), the company's site (since 2026-12-07: its own deployment kit, a Caddy, three ASP.NET sites and PostgreSQL 18, on the overlay only behind node1's Caddy; about 330 MB of RAM, measured as the development server), MongoDB 8 (since 2026-12-07: single-node replica set, no HA, ~140 MB idle), TheBulgariaWeLost (since 2026-12-07: the owner's community archive, private, ~1.5 GB idle; [runbook](runbooks/bulgaria-archive.md)), a test copy of The Cunning Bears (since 2026-12-13: five containers, public behind node1's Caddy, ~320 MB idle; [runbook](runbooks/cunning-bears-test.md)) Seq (since 2026-12-15: the log server, on the overlay only, ~60 to 85 MiB idle and capped at 768 MiB; [runbook](runbooks/seq.md)) and Content Studio (since 2026-12-22: the owner's video studio and its PostgreSQL 17, on the overlay only behind node1's Caddy, ~120 MiB idle and ~770 MiB while it renders, capped at 2 GiB and 512 MiB; [runbook](runbooks/studio.md)). Planned: Vaultwarden | Only AVX CPU, only SSD, most RAM (7.3 GB). CI stays on node3 so the password manager and MongoDB never share a host with CI. The company's site stayed where it already ran as a development server. |
 
 ### Placement decisions worth understanding
 
@@ -124,6 +124,15 @@ comparatively idle.
 laptop had 591 MB free with its other work, and the blocker that stalled the move (the
 user not being in the `docker` group) was really a symptom: a laptop is the wrong place
 for a service.
+
+**Content Studio is on node4, and the ceilings are what keep it a neighbour.** A render starts
+Chromium and FFmpeg inside a .NET app: 770 MiB at the peak of four videos, 1.7 GB for the build of
+its image. The servers have about 3 GB each with services of their own and spinning disks, so node4
+is the only candidate (the project's own guide says "node4 is a candidate, not an assignment", and
+asks to check the headroom first: 7.3 GB, 3.5 GB available with everything running). The price is
+one more service on the controller laptop, so both containers have a CPU, memory and pids ceiling with
+swap off, and the image is built in a BuildKit of its own that has a ceiling too, one step at a time
+(2026-12-22: the other services stayed healthy through the build). There is no standby.
 
 **Sentinels run on the three wired nodes only.** A Wi-Fi Sentinel produces false
 failure detections. Quorum stability matters more than an extra vote.
@@ -196,6 +205,7 @@ WireGuard → node1 10.44.0.1:443 (private listener; overlay and devices only)
                       ├── admin.homelab.<domain>            → https://10.44.0.4:443 (the company's administration)
                       ├── bulgaria.homelab.<domain>         → 10.44.0.4:8095 (TheBulgariaWeLost's own Caddy)
                       ├── seq.homelab.<domain>              → 10.44.0.4:8097 (Seq, the platform's log server; since 2026-12-15)
+                      ├── studio.homelab.<domain>           → 10.44.0.4:5187 (Content Studio; since 2026-12-22)
                       └── cunningbears-seq.homelab.<domain> → 10.44.0.4:8096 (The Cunning Bears' Seq, through its Caddy)
 ```
 
@@ -233,6 +243,13 @@ cuts request headers off after 10 s and idle connections after 2 m.
 is started by hand from the application's own repository. Its Caddy on node4 speaks plain
 HTTP on `10.44.0.4:8096`, which WireGuard encrypts, and trusts `X-Forwarded-For` from
 `10.44.0.1` alone. Its Seq has a private name only.
+
+**Content Studio** (2026-12-22, [runbook](runbooks/studio.md)) has two boundaries behind the name. The
+overlay guard now takes a per-port source (`overlay_guard_port_sources`): on `wg1`, every source but
+node1 is dropped for `10.44.0.4:5187`, so another node, or the owner's devices, cannot reach the app
+past Caddy. And the app itself admits only node1's address under the exact name; the bare overlay
+address answers 400. That is also why Pulse has no `direct` check for it. Its database publishes no
+port. The checks along the attacker's path are in the runbook.
 
 Gitea is administration: since 2026-12-05 it answers only the overlay and the owner's
 devices (plan R4.5), and since 2026-12-07 at `https://git.homelab.<domain>`; the old
@@ -775,6 +792,30 @@ booted without a watchdog. The role now asks which driver owns `watchdog0`.
   second, so of ten at the same moment the last could get a 503 (measured 2026-12-21; of five, none waited longer
   than 0.62 s). An agent keeps such a sample and sends it again; a visit is not counted.
 
+- **A script under `set -o pipefail` ended without a word.** Content Studio's build script
+  exited 1 with no output on its first real run: `docker buildx ls | grep ^studio-builder | while read ...`
+  fails the whole pipeline when `grep` finds nothing (as on a first run), and `set -e` then ends the
+  script. A pipeline whose first stages may legitimately be empty needs `{ ...; } || true`, and every
+  long script of the lab now has an `ERR` trap that names the failing line. Found 2026-12-22; it
+  cost one failed installation (nothing had been started).
+- **A role's defaults are not loaded for another role's playbook.** `studio_state` is in the role
+  `studio`; the nightly copy is another role, and running only that playbook failed with "undefined".
+  What two roles share belongs in `group_vars/all` (`inventory/group_vars/all/studio.yml`).
+- **Three roles set one directory's mode.** `/etc/homelab` is the backup's and the USB role's
+  secrets directory (0700) and also the geoblock rules' directory, which set 0755: every run of one
+  undid the other, on all four nodes. Found 2026-12-22 when a dry run of `usb-backup.yml` showed the
+  change on every node; one mode, 0700, in all three roles now.
+- **The deployer's links point where the playbook was run from.** `deploy_after_merge` linked the
+  inventory relative to `playbook_dir`, so a run from a git worktree would have linked the worktree,
+  which goes away. `deploy_inventory_source` names the real inventory (see
+  [deploy-after-merge](runbooks/deploy-after-merge.md)).
+- **A GitHub web merge is never a release.** The deployer refuses it by design (GitHub's own signature), so
+  a private repository merged only in the browser (Content Studio's) has no deployable commit until a
+  signed one is put on top of it (`scripts/studio-release.sh`).
+- **A container that is paused for a copy looks down to an alert.** `docker pause` is what keeps the
+  database and the files of one moment; the container check of `alerts` sees "paused" if its sample falls
+  inside, and then "recovered". Known for TheBulgariaWeLost and now Studio, accepted for seconds a night.
+
 ### Toolchain mechanics
 
 - **Run ansible from `ansible/`.** `ansible.cfg` points at `../inventory/hosts.yml`;
@@ -1127,6 +1168,18 @@ a link.
   `cunningbears-seq.` and the bare address got no answer. The API's per-visitor limit
   counted the visitor, not node1. From node3 along a LAN route, 8096 got no answer and the
   overlay guard counted the drops; over `wg1` it answered. No backup, on purpose.
+- **Content Studio on node4, 2026-12-22** (roles `studio`, `studio_backup`, the overlay guard's
+  per-port source, [runbook](runbooks/studio.md)): release `cc19596` of the owner's private
+  repository, built on node4 (about five minutes under a ceiling), two containers, only the app
+  published, on `10.44.0.4:5187`, and the name `studio.homelab.<domain>` at node1's private
+  listener. Along the attacker's path: another node and a LAN route got no answer, the bare overlay
+  address 400; a device passed the probe by name (25 of 25). Sign-in, a saved project, four simulation
+  videos (102 s), and the session and files after a recreate, all through the edge. A nightly
+  encrypted copy of the data and, apart, of the keys goes to node3 and the four sticks, and the drill
+  restored it into a throwaway stack in 12 s. A failed release goes back by itself (tested with
+  fake releases). Pulse shows it (application, release, pipeline, a private site) and node4's
+  deployer is enrolled; nothing yet has gone through it. Not tried: a reboot of node4, and the
+  real recording (ElevenLabs and CakeShop), which is the owner's.
 
 ### Outstanding
 
@@ -1142,6 +1195,7 @@ a link.
 | **The company's site** | Live behind the edge since 2026-12-07, public through the router's forward the same day, the administration on the overlay only ([runbook](runbooks/company-site.md)). Left: the kit's check from outside the home; the kit's own "Before launch" gates; its secrets (`settings.env`) into ansible-vault or the recovery bundle; an alert on its backup's age; the owner's confirmation of the legal form and full address. The owner made the first administration account on 2026-12-07. |
 | **TheBulgariaWeLost** | Live and private since 2026-12-07 ([runbook](runbooks/bulgaria-archive.md)). Left: the first administrator (the owner's step); a restore onto the live stack has not been run; whether it goes public is the owner's decision. |
 | **The Cunning Bears' test copy** | Live and public since 2026-12-13 ([runbook](runbooks/cunning-bears-test.md)). Left: the first administrator (the owner's step). It is started by hand, with no role, and has no backup, on purpose. |
+| **Content Studio** | Live and private since 2026-12-22 ([runbook](runbooks/studio.md)). Left, the owner's: read the access code in their own terminal; the write key that lets the signed release commit reach the private repository (until then no release can deploy by itself); the ElevenLabs and CakeShop settings for a real recording; the go-ahead to reboot node4, which has not been tried for this stack. |
 | **Remote access over WireGuard** | Works for the Windows laptop and the iPhone (2026-12-05, tested from outside the house); the Mac's file is made, not imported ([runbook](runbooks/remote-access.md)). Port 2345 stays open until the owner decides to close it. |
 | **node1 stops on its own** | Ten stops without a shutdown record since 2026-11-05, four of them since 12-05 (12-08, 12-09 twice, 12-11). Most ended in a reboot after two to four minutes; two stayed off until someone powered the machine on, the last for 85 minutes on 2026-12-11 ([incident](#2026-12-11-node1-stopped-and-stayed-off-for-85-minutes)). The disk is fine. The socket it is plugged into, the power supply and memtest86+ are the owner's (plan R2.6); whether the edge stays on this machine is open. |
 | **Backup key offline (`age`), off-site copy** | Design decision on where the key and the off-site copy live. |
