@@ -447,8 +447,8 @@ database.
 ## Security map
 
 **State:** the producer and the agent change are live on all four nodes since 2026-12-22
-(`PENDING-COMMIT`); the receiver and dashboard change go live with the same commit's merge. Checked live on
-the agent side that day:
+(`0e4d919` and `eb57d31`); the receiver and dashboard change go live with node4's own redeploy after that
+merge. Checked live on the agent side that day:
 - a safe, reversible test ban (`fail2ban-client set sshd banip 1.1.1.1`, unbanned at once) came through on
   node1 as `{"jail": "sshd", "country": "AU", "at": "..."}`, with no address anywhere in the snapshot or the
   journal;
