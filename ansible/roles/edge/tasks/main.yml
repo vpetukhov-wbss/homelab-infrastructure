@@ -185,6 +185,30 @@
       {{ edge_caddy_image }} caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
   notify: Restart caddy
 
+# No site has an access log of its own (the owner's decision, 2026-12-22): such a log keeps every
+# visitor's address and link. The only access logger is the count's, cut where it is made. The
+# adapted configuration lists every logger, so a site's `log` shows there as one more. Read before
+# Caddy restarts onto the file.
+- name: Adapt the Caddyfile to read its loggers
+  ansible.builtin.command:
+    argv: [docker, run, --rm, --network, none, -v, "{{ stack_dir }}/Caddyfile:/etc/caddy/Caddyfile:ro",
+           "{{ edge_caddy_image }}", caddy, adapt, --config, /etc/caddy/Caddyfile, --adapter, caddyfile]
+  register: edge_caddy_adapted
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Assert that no site keeps an access log of its own
+  vars:
+    edge_caddy_site_logs: >-
+      {{ (edge_caddy_adapted.stdout | from_json).logging.logs | default({}) | list | difference(['default', 'visits']) }}
+  ansible.builtin.assert:
+    that: edge_caddy_site_logs | length == 0
+    fail_msg: >-
+      The Caddyfile gives a site an access log of its own ({{ edge_caddy_site_logs | join(', ') }}). Remove its
+      `log` from Caddyfile.j2 and run again: the file is in place, but Caddy has not restarted onto it.
+    quiet: true
+  when: not ansible_check_mode
+
 # Vault's config is a directory mount. A single-file bind mount pins the old inode, so the
 # container never saw a re-templated file. Now SIGHUP applies whatever Vault can reload
 # (see vault.hcl.j2) without the restart that re-seals it.
