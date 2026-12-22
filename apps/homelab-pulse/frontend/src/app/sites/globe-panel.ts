@@ -127,13 +127,22 @@ export class GlobePanel {
     { equal: (a, b) => a.length === b.length && a.every((item, i) => item.key === b[i].key) },
   );
 
+  /**
+   * The latest requests on the globe. A page asks for its parts together, so the requests alike that came
+   * in the same second are one line, with how many they were.
+   */
   protected readonly listed = computed(() => {
-    // Two requests alike to the millisecond are still two.
-    const twins = new Map<string, number>();
-    return this.shown()
-      .slice(0, LISTED)
-      .map((item) => ({
-        key: `${item.key} ${twins.set(item.key, (twins.get(item.key) ?? -1) + 1).get(item.key)}`,
+    const rows: {
+      key: string;
+      result: SiteResult;
+      country: string;
+      about: string;
+      time: string;
+      times: number;
+    }[] = [];
+    for (const item of this.shown()) {
+      const row = {
+        key: item.key,
         result: item.request.result,
         country: item.request.country ? countryName(item.request.country) : 'Not known',
         about: [
@@ -142,7 +151,27 @@ export class GlobePanel {
           resultWord[item.request.result].toLowerCase(),
         ].join(' · '),
         time: formatDate(item.time, 'HH:mm:ss', 'en-US'),
-      }));
+        times: 1,
+      };
+      const last = rows.at(-1);
+      if (
+        last &&
+        last.country === row.country &&
+        last.about === row.about &&
+        last.time === row.time
+      ) {
+        last.times++;
+        continue;
+      }
+      if (rows.length === LISTED) break;
+      // Two requests alike to the millisecond, of different countries, are still two lines.
+      if (rows.some((other) => other.key === row.key)) row.key += ` ${rows.length}`;
+      rows.push(row);
+    }
+    return rows.map((row) => ({
+      ...row,
+      label: row.times > 1 ? `${row.country} ×${row.times}` : row.country,
+    }));
   });
 
   protected readonly words = computed(() => {

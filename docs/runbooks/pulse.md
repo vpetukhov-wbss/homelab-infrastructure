@@ -365,10 +365,17 @@ globe, to the lab. An arc is a parabola over the shortest way, the higher the lo
 the site answered. Each arc comes 25 s after its request, at the pace the requests came: the count reaches the
 page within about 20 s. A request from the lab's own country rings there; one from no known country is listed
 without an arc; the lab's own requests are left out. The arcs end at the middle of the lab's country, not at the
-home: the page names no place finer than the country. Beside it, the last eight requests on it. The browser draws
-it on a canvas only while an arc is on its way and the globe is in sight, and drops the arcs it could not show; for
-a reader who asked that nothing move, the latest arcs stand still. The same day the map of bans under it got its
+home: the page names no place finer than the country. Beside it, the latest requests on it; a page asks for its
+parts together, so the requests alike in one second are one line, with how many they were. The browser draws it
+on a canvas only while an arc is on its way and the globe is in sight, and drops the arcs it could not show; for a
+reader who asked that nothing move, the latest arcs stand still. The same day the map of bans under it got its
 card back: it had been drawn without one since it went live.
+
+Checked live on 2026-12-22, after the deploy of `c8d61ee` and the agents' rollout to all four machines: a request
+of a program to Pulse came with its country, for the owner and a stranger alike; a stranger still got no traffic
+of the company's two sites. Seen in a headless Chrome on node4: the owner's page through `my.`, a stranger's
+through the public name (its own visit report dropped), and the build with made-up requests from many countries,
+on a wide and a phone screen and without motion; made-up data only in that local look, never on the page.
 
 The heat map of speed stays the lab's own checks. Step 3 (numbers from the sites themselves: orders,
 documents, commits) is not built, and waits for the owner's decision.
