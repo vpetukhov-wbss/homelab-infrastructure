@@ -474,7 +474,18 @@ Each service goes through `/service-onboard`, which produces:
   - [x] The owner's own name for the dashboard, `my.homelab.<domain>` (2026-12-22, the owner's request for an address
     easier than `10.44.0.4:8088`): a name of node1's private listener, so it answers over WireGuard only, and one of
     the receiver's owner names (`Dashboard:OwnerNames`), so over the tunnel it gives the owner's view. The public
-    name keeps giving everyone a stranger's ([runbook](runbooks/pulse.md#sites)).
+    name keeps giving everyone a stranger's ([runbook](runbooks/pulse.md#sites)). Checked live after the deploy of
+    `03df926`: the name resolves to node1's overlay address at 1.1.1.1 and has no answer on the public listener;
+    over WireGuard it gives the owner's view of all 12 sites, the same sections as each site's page through
+    `10.44.0.4:8088`; from the devices' range (`scripts/probe-as-device.sh`) it answers with a valid
+    certificate; a forged address still gets a stranger's view (the role's own check).
+  - [x] A globe of the visitors' requests on the Sites page (2026-12-22, the owner's request): every visitor's
+    request as an arc from the country of its address to the lab's country, a parabola over the shortest way,
+    25 s late and at the pace the requests came. The agent now gives every visitor's request its country, a
+    program's too, not only a person's first; the lab's own have none. A stranger sees on it only the requests to
+    Pulse and The Cunning Bears. The arcs end at the country's middle, never at the home
+    ([runbook](runbooks/pulse.md#sites-visits-and-the-map)). The map of bans under it, drawn without its card
+    since it went live, got it back.
   - [ ] Sites page, **step 3**: numbers from the sites themselves (orders, documents, commits). It needs read-only
     accounts in the sites. Not started; waits for the owner's own decision.
   - [ ] Collectors for backup age, Vault's seal, quorum and replication lag, and a RabbitMQ

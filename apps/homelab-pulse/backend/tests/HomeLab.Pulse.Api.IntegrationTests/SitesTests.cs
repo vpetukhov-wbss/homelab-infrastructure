@@ -682,7 +682,8 @@ public sealed class SitesTests : IDisposable
         Assert.Equal("""{"people":1,"bots":1,"own":1}""", traffic.GetProperty("lastDay").GetRawText());
         var recent = traffic.GetProperty("recent").EnumerateArray().ToArray();
         Assert.Equal(4, recent.Length);
-        Assert.Equal(["BG", null, null, null], recent.Select(request => request.GetProperty("country").GetString()));
+        // Every visitor's request has its country, an address of no known country ZZ; the lab's own has none.
+        Assert.Equal(["BG", "BG", "ZZ", null], recent.Select(request => request.GetProperty("country").GetString()));
         Assert.Equal(12.5, recent[0].GetProperty("milliseconds").GetDouble());
         var (_, detail) = await GetAsync(client, "/api/v1/sites/shop.json", Owner);
         Assert.Equal("""[{"country":"BG","people":1}]""", detail.GetProperty("visits").GetProperty("countries").GetRawText());

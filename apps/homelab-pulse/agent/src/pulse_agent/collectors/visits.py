@@ -92,8 +92,8 @@ def request(item: object) -> dict[str, object]:
             raise _Invalid
         values["ms"] = fields["ms"]
     if "country" in fields:
-        # Only the visit of a person has one: the one thing the map needs.
-        if not fields["visit"] or fields["from"] != "person" \
+        # A visitor's request has one, for the globe; the lab's own request has none.
+        if fields["from"] == "own" \
                 or not isinstance(fields["country"], str) or not COUNTRY.fullmatch(fields["country"]):
             raise _Invalid
         values["country"] = fields["country"]

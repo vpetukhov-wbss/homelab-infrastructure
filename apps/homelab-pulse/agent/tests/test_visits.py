@@ -148,14 +148,17 @@ class CounterTests(unittest.TestCase):
         self.assertNotIn("shop", self.snapshot()["sites"])
         self.assertTrue(self.visits.count(line(host="SHOP.example.test:443"), NOON))
 
-    def test_the_country_is_the_one_the_address_is_registered_to_and_only_peoples_visits_have_one(self):
+    def test_every_visitors_request_has_its_country_and_only_peoples_visits_are_counted_by_it(self):
+        self.visits.count(line(address="203.0.113.0"), NOON)
         self.visits.count(line(address="203.0.113.0"), NOON)
         self.visits.count(line(address="192.0.2.0"), NOON)
         self.visits.count(line(address="198.51.100.0", agent="curl/8.5"), NOON)
         self.visits.count(line(address="10.44.0.0"), NOON)
         site = self.snapshot()["sites"]["shop"]
+        # The same person's second request is no new visit, and a bot's visit is not a person's.
         self.assertEqual(site["days"], [{"date": "2026-12-21", "countries": {"DE": 1, "ZZ": 1}}])
-        self.assertEqual([mark.get("country") for mark in site["requests"]], ["DE", "ZZ", None, None])
+        self.assertEqual([(mark["visit"], mark.get("country")) for mark in site["requests"]],
+                         [(True, "DE"), (False, "DE"), (True, "ZZ"), (True, "BG"), (True, None)])
         without = Visits(HOSTS, None, NOON)
         without.count(line(), NOON)
         self.assertEqual(without.snapshot(NOON + 1)["sites"]["shop"]["days"][0]["countries"], {"ZZ": 1})
@@ -166,8 +169,10 @@ class CounterTests(unittest.TestCase):
         self.visits.count(line(duration=75), NOON)
         requests = self.snapshot()["sites"]["shop"]["requests"]
         self.assertEqual(requests, [
-            {"at": "2026-12-21T12:00:00.000Z", "result": "missing", "from": "person", "visit": False, "ms": 0.4},
-            {"at": "2026-12-21T12:00:00.000Z", "result": "answered", "from": "person", "visit": False},
+            {"at": "2026-12-21T12:00:00.000Z", "result": "missing", "from": "person", "visit": False, "ms": 0.4,
+             "country": "BG"},
+            {"at": "2026-12-21T12:00:00.000Z", "result": "answered", "from": "person", "visit": False,
+             "country": "BG"},
         ])
 
     def test_minutes_are_sent_again_for_five_minutes_and_then_forgotten(self):
@@ -343,6 +348,10 @@ class ReaderTests(unittest.TestCase):
     def test_a_good_reading_is_passed_on_and_an_old_one_is_stale(self):
         good = self.snapshot()
         self.assertEqual(self.read(good), good)
+        request = good["sites"]["shop"]["requests"][0]
+        # A bot's request has its country too, and so has a request that begins no visit.
+        more = self.snapshot(requests=[request, {**request, "from": "bot"}, {**request, "visit": False}])
+        self.assertEqual(self.read(more), more)
         self.assertEqual(self.read({"status": "available", "observedAt": stamp(), "sites": {}})["sites"], {})
         self.assertEqual(self.read(self.snapshot(90))["status"], "stale")
 
@@ -355,8 +364,8 @@ class ReaderTests(unittest.TestCase):
             {"minutes": [minute] * 6}, {"minutes": []},
             {"days": [{"date": "2026-13-01", "countries": {"BG": 1}}]}, {"days": [{"date": "2026-12-21", "countries": {}}]},
             {"days": [{"date": "2026-12-21", "countries": {"bg": 1}}]}, {"days": [{"date": "2026-12-21", "countries": {"BG": 0}}]},
-            {"requests": [{**request, "link": "/invite/x"}]}, {"requests": [{**request, "from": "bot"}]},
-            {"requests": [{**request, "visit": False}]}, {"requests": [{**request, "ms": 60_001}]},
+            {"requests": [{**request, "link": "/invite/x"}]}, {"requests": [{**request, "from": "own"}]},
+            {"requests": [{**request, "country": "bg"}]}, {"requests": [{**request, "ms": 60_001}]},
             {"requests": [{**request, "result": "odd"}]}, {"requests": [{**request, "at": "2026-12-21T12:00:01Z"}]},
             {"requests": [request] * 41}, {"agent": FIREFOX},
         ]

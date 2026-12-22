@@ -1,0 +1,39 @@
+<div class="panel-heading">
+  <div>
+    <h2 id="globe-title">Where requests come from</h2>
+    <p>
+      Each visitor’s request to
+      {{ owner() ? 'a counted site' : 'a site whose visits are open to all' }}, as an arc from the
+      country its address is registered to, to the lab, half a minute after it came. One from the
+      lab’s own country rings there.
+    </p>
+  </div>
+</div>
+<ul class="site-legend">
+  @for (result of results; track result) {
+    <li>
+      <span class="key" [style.background]="colour[result]" aria-hidden="true"></span
+      >{{ word[result] }}
+    </li>
+  }
+</ul>
+<div class="globe">
+  <div role="img" [attr.aria-label]="words()">
+    <canvas #canvas aria-hidden="true"></canvas>
+  </div>
+  @if (listed().length) {
+    <ol class="rank" aria-label="The latest requests on the globe">
+      @for (item of listed(); track item.key) {
+        <li>
+          <span class="key" [style.background]="colour[item.result]" aria-hidden="true"></span>
+          <span>
+            {{ item.country }}<span class="sr-only">, </span><small>{{ item.about }}</small>
+          </span>
+          <span class="sr-only">, </span><b>{{ item.time }}</b>
+        </li>
+      }
+    </ol>
+  } @else {
+    <p class="rank" role="status">No visitors’ requests in the last five minutes.</p>
+  }
+</div>

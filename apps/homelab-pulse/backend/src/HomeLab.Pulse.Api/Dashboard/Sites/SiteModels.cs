@@ -74,8 +74,8 @@ public sealed record SiteRequestCounts(int Answered, int Moved, int Missing, int
 
 public sealed record SiteVisitCounts(int People, int Bots, int Own);
 
-// One request: when it was answered and how, in how long (null: not timed), and whether it began a visit; only
-// the visit of a person has the country its address is registered to.
+// One request: when it was answered and how, in how long (null: not timed), and whether it began a visit; a
+// visitor's request, of a person or a program, has the country its address is registered to, the lab's own none.
 public sealed record SiteRequestView(DateTimeOffset At, string Result, double? Milliseconds, string From, bool Visit, string? Country);
 
 public sealed record SiteCheckView(DateTimeOffset At, double? Milliseconds, SiteCheckParts? Parts, double? DirectMilliseconds);

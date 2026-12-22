@@ -113,7 +113,11 @@ export class WorldPanel {
         this.seen = Math.max(before, newest);
         if (!home || isStill()) return;
         const fresh = recent
-          .filter((item) => item.country && Date.parse(item.at) > before)
+          // The map is of where people come from: an arc for each new visit of a person, not each request.
+          .filter(
+            (item) =>
+              item.visit && item.from === 'person' && item.country && Date.parse(item.at) > before,
+          )
           .flatMap((item) => {
             const path = arcPath(item.country!, home);
             return path ? [{ id: this.next++, path }] : [];

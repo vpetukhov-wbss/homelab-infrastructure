@@ -183,9 +183,12 @@ different answers, so what decides between them is a security control:
 - **The visits** (since 2026-12-22, [runbook](../runbooks/pulse.md#sites-visits-and-the-map)). A stranger gets the
   counts of the two sites shown in full, Pulse and The Cunning Bears: requests by result, visits, people's
   countries and hours, and the requests of the last minutes (time, result, duration, whether a person, a program
-  or the lab asked, the country). Of the company's site nothing, and the recipients' portal is not counted at all. No address, link or
-  browser's name is in any of it; what is kept, and where the shortened line can land, is under the
-  [visits counter](#homelab-pulse-agents).
+  or the lab asked, the country). Since the globe (2026-12-22) every visitor's request has its country, a
+  program's too, where before only the first request of a person's visit had one: with the time to the
+  millisecond, a stranger can count the requests from one country in a minute, not tell who made them. Of the
+  company's site and of the recipients' portal (counted since 2026-12-22) nothing, on the globe as anywhere. No
+  address, link or browser's name is in any of it; what is kept, and where the shortened line can land, is under
+  the [visits counter](#homelab-pulse-agents).
 - **What is checked.** The `pulse_server` role asks as a stranger on every deploy and fails if a private name, or
   anything of the owner's about the company's two sites (the visits included, on its page and in its history), is
   in the list of sites. The page's own code holds no
