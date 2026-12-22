@@ -42,6 +42,8 @@ public sealed class SiteVisitsTests : IDisposable
             """{"at":"2026-12-21T11:59:30.25+00:00","result":"answered","milliseconds":12.5,"from":"person","visit":true,"country":"BG"}""",
             recent[0].GetRawText());
         Assert.Equal(JsonValueKind.Null, recent[1].GetProperty("milliseconds").ValueKind);
+        // A program's request has its country too, for the globe; it is no visit of a person.
+        Assert.Equal(("bot", false, "US"), (recent[1].GetProperty("from").GetString(), recent[1].GetProperty("visit").GetBoolean(), recent[1].GetProperty("country").GetString()));
         // A site that is counted and that nobody asked for: nobody, not nothing known.
         Assert.Equal("""{"answered":0,"moved":0,"missing":0,"failed":0}""", Site(snapshot, "firm").GetProperty("traffic").GetProperty("lastHour").GetRawText());
         Assert.Equal(3, Site(snapshot, "safe").GetProperty("traffic").GetProperty("lastHour").GetProperty("answered").GetInt32());
@@ -261,9 +263,9 @@ public sealed class SiteVisitsTests : IDisposable
     }
 
     [Theory]
-    // Only the visit of a person has a country; a count is never negative; a minute begins on the minute.
-    [InlineData("""{"requests":[{"at":"2026-12-21T11:59:59.000Z","result":"answered","from":"bot","visit":true,"country":"BG"}]}""")]
-    [InlineData("""{"requests":[{"at":"2026-12-21T11:59:59.000Z","result":"answered","from":"person","visit":false,"country":"BG"}]}""")]
+    // The lab's own request has no country; a count is never negative; a minute begins on the minute.
+    [InlineData("""{"requests":[{"at":"2026-12-21T11:59:59.000Z","result":"answered","from":"own","visit":false,"country":"BG"}]}""")]
+    [InlineData("""{"requests":[{"at":"2026-12-21T11:59:59.000Z","result":"answered","from":"person","visit":false,"country":"bg"}]}""")]
     [InlineData("""{"requests":[{"at":"2026-12-21T11:59:59.000Z","result":"teapot","from":"person","visit":false}]}""")]
     [InlineData("""{"requests":[{"at":"2026-12-21T11:59:59.000Z","result":"answered","from":"person","visit":false,"url":"/secret"}]}""")]
     [InlineData("""{"minutes":[{"at":"2026-12-21T11:59:30Z","answered":1,"moved":0,"missing":0,"failed":0,"people":0,"bots":0,"own":0}]}""")]
@@ -334,7 +336,7 @@ public sealed class SiteVisitsTests : IDisposable
             requests:
             [
                 Request(Now.AddSeconds(-29.75), visit: true, country: "BG"),
-                Request(Now.AddSeconds(-10), "missing", "bot", ms: null),
+                Request(Now.AddSeconds(-10), "missing", "bot", ms: null, country: "US"),
             ]),
         ["safe"] = Counted(minutes: [Minute(Now, answered: 3, own: 1)]),
     }), fromEdge: true);

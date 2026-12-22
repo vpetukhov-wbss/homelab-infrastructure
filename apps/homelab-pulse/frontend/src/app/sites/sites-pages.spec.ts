@@ -720,7 +720,7 @@ describe('The visits', () => {
           milliseconds: 3,
           from: 'bot',
           visit: false,
-          country: null,
+          country: 'US',
         },
       ],
       ...change,
@@ -864,21 +864,91 @@ describe('The visits', () => {
       expect(world().querySelectorAll('.arc')).toHaveLength(0);
 
       const came = traffic(15);
-      came.recent.push({
-        at: at(13),
-        result: 'answered',
-        milliseconds: 20,
-        from: 'person',
-        visit: true,
-        country: 'US',
-      });
+      came.recent.push(
+        {
+          at: at(12),
+          result: 'missing',
+          milliseconds: 4,
+          from: 'bot',
+          visit: true,
+          country: 'CN',
+        },
+        {
+          at: at(13),
+          result: 'answered',
+          milliseconds: 20,
+          from: 'person',
+          visit: true,
+          country: 'US',
+        },
+      );
       overview.push?.(owner(15, { first: { traffic: came } }));
       await settle();
       http.match(() => true);
+      // The map is of where people come from: the bot's request has a country, but no arc there.
       expect(world().querySelectorAll('.arc')).toHaveLength(1);
     } finally {
       delete (Element.prototype as Partial<Element>).animate;
     }
+  });
+
+  const globe = () => root().querySelector('app-globe-panel');
+  const onGlobe = () => all('app-globe-panel .rank li');
+
+  it('puts every visitor’s request on the globe half a minute after it came', async () => {
+    await open('/sites');
+    await answer(counting(), { recent: [], home: 'BG' });
+    // The person from Germany came 40 seconds ago, the bot 20: only the person has had its turn.
+    expect(onGlobe()).toEqual([
+      'Germany, First site · a person · answered, 13:59:20',
+      'Germany, Inner site · a person · answered, 13:59:20',
+    ]);
+    expect(globe()?.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe(
+      'A globe with 2 requests of visitors in the last five minutes, from one country; the latest came from Germany.',
+    );
+    expect(read(globe())).toContain('to a counted site');
+
+    await wait(5);
+    expect(onGlobe()).toEqual([
+      'United States, First site · a bot · not found, 13:59:40',
+      'United States, Inner site · a bot · not found, 13:59:40',
+      'Germany, First site · a person · answered, 13:59:20',
+      'Germany, Inner site · a person · answered, 13:59:20',
+    ]);
+  });
+
+  it('shows a stranger on the globe only the requests to the sites whose visits are open', async () => {
+    await open('/sites');
+    await answer(stranger(0, { first: { traffic: traffic() } }), { recent: [], home: 'BG' });
+    expect(onGlobe()).toEqual(['Germany, First site · a person · answered, 13:59:20']);
+    expect(read(globe())).toContain('to a site whose visits are open to all');
+    expect(read(globe())).not.toMatch(/Inner|Second/);
+  });
+
+  it('leaves the lab’s own requests off the globe', async () => {
+    const own = traffic(0, {
+      recent: [
+        {
+          at: at(-30),
+          result: 'answered',
+          milliseconds: 5,
+          from: 'own',
+          visit: true,
+          country: null,
+        },
+      ],
+    });
+    await open('/sites');
+    await answer(owner(0, { first: { traffic: own } }), { recent: [], home: 'BG' });
+    expect(onGlobe()).toEqual([]);
+    expect(read(globe())).toContain('No visitors’ requests in the last five minutes.');
+  });
+
+  it('has no globe while the lab’s country, where the arcs end, is not known', async () => {
+    await open('/sites');
+    await answer(counting());
+    expect(globe()).toBeNull();
+    expect(root().querySelector('app-lanes-panel')).not.toBeNull();
   });
 
   it('tells a stranger nothing of who comes to a site with only its state', async () => {

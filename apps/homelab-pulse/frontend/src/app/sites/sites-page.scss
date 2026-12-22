@@ -1,3 +1,9 @@
+/* The panels under the lanes are cards of their own, apart from the lanes and from each other. */
+app-globe-panel,
+app-attacks-panel {
+  display: block;
+  margin-top: 26px;
+}
 .edge-down {
   margin-bottom: 26px;
   padding: 12px 16px;

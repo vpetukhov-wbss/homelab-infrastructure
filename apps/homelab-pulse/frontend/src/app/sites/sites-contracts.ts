@@ -57,7 +57,7 @@ export interface SiteRequest {
   from: SiteVisitor;
   /** Whether it began a visit: the first request of one visitor after half an hour without any. */
   visit: boolean;
-  /** The country the address is registered to, only on the first request of a person's visit. */
+  /** The country the address is registered to: on every visitor's request, but not on the lab's own. */
   country: string | null;
 }
 

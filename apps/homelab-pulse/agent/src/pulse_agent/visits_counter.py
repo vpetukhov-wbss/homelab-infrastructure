@@ -144,11 +144,14 @@ class Visits:
         mark: dict[str, object] = {"at": when, "result": result, "from": kind, "visit": visit}
         if 0 <= duration * 1000 <= contract.MAX_MILLISECONDS:
             mark["ms"] = round(duration * 1000, 1)
+        # Every visitor's request has its country, for the arcs of the globe; the lab's own has none.
+        code = None if kind == "own" else (self.table.country(address) if self.table else None) or "ZZ"
+        if code:
+            mark["country"] = code
         if visit:
             row[VISITOR[kind]] += 1
+            # The countries of the day are people's visits only: where visitors come from, not what scans.
             if kind == "person":
-                code = (self.table.country(address) if self.table else None) or "ZZ"
-                mark["country"] = code
                 per_site = self.days.setdefault(_date(when), {}).setdefault(alias, {})
                 per_site[code] = per_site.get(code, 0) + 1
         self.requests.setdefault(alias, deque(maxlen=contract.MAX_REQUESTS * 4)).append(mark)

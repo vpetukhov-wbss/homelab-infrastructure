@@ -359,6 +359,17 @@ Step 2 of the Sites page. On top of the checks of step 1, for each counted site:
 - **When people come**: people's visits by weekday and hour over the last 4 weeks, in the browser's time;
 - **Records**: the busiest minute and the farthest visitor, next to the checks' records.
 
+**The globe** (on the Sites page, under the lanes; since 2026-12-22, the owner's request): every visitor's
+request to the counted sites the reader may see, as an arc from the country its address is registered to, over a
+globe, to the lab. An arc is a parabola over the shortest way, the higher the longer the way; the colour is how
+the site answered. Each arc comes 25 s after its request, at the pace the requests came: the count reaches the
+page within about 20 s. A request from the lab's own country rings there; one from no known country is listed
+without an arc; the lab's own requests are left out. The arcs end at the middle of the lab's country, not at the
+home: the page names no place finer than the country. Beside it, the last eight requests on it. The browser draws
+it on a canvas only while an arc is on its way and the globe is in sight, and drops the arcs it could not show; for
+a reader who asked that nothing move, the latest arcs stand still. The same day the map of bans under it got its
+card back: it had been drawn without one since it went live.
+
 The heat map of speed stays the lab's own checks. Step 3 (numbers from the sites themselves: orders,
 documents, commits) is not built, and waits for the owner's decision.
 
@@ -366,9 +377,9 @@ documents, commits) is not built, and waits for the owner's decision.
 
 | | A stranger | The owner |
 |---|---|---|
-| Pulse, The Cunning Bears | everything above | everything |
-| The company's site | "Visits to this site are not published." | everything |
-| The recipients' portal | "Visits to this site are not published." (counted since 2026-12-22, owner's „да, брой и портала“) | everything |
+| Pulse, The Cunning Bears | everything above, their requests on the globe included | everything |
+| The company's site | "Visits to this site are not published."; nothing on the globe | everything |
+| The recipients' portal | "Visits to this site are not published." (counted since 2026-12-22, owner's „да, брой и портала“); nothing on the globe | everything |
 | The private sites | nothing, as before | the requests and visits; no map and no week, as they come from the lab's own network |
 
 **How a visit is counted.** Caddy on node1 sends one line for each request to a counted name (`visits:
@@ -384,7 +395,7 @@ log, and it does not count them. On node1 `pulse-visits.service` reads the lines
 | result | 1xx and 2xx answered, 3xx moved, 4xx not found (or refused), 5xx failed. A 101, a live connection that has just ended, is not counted |
 | who | own: an address of the lab, the home or Docker (private ranges); a person: a browser's `User-Agent` without a program's word in it; a bot: everything else |
 | visit | one visitor's requests to one site with no pause longer than 30 minutes. A visitor is a digest of the site, the /24 and the browser's name, salted with a secret made at midnight (UTC) and never written: after midnight or a restart, nobody can tell whose a digest was |
-| country | of a person's visit only, from the table of countries (IPv4); an IPv6 address or one not in the table is "not known" |
+| country | of every visitor's request, a person's or a bot's, from the table of countries (IPv4); an IPv6 address or one not in the table is "not known". The lab's own requests have none. The countries of the day, for the map and the farthest visitor, are of people's visits only. Until the globe (2026-12-22) only the first request of a person's visit had one |
 
 Every 5 s the counter writes its counts to `/run/pulse-visits/visits.json`, which node1's agent sends with its
 sample every 15 s. Caddy keeps its connection open, and the checks pass through it every few seconds; while none

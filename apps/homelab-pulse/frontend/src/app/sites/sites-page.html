@@ -35,6 +35,9 @@
   } @else {
     <p class="panel empty">No sites are published.</p>
   }
+  @if (counted() && store.securityHome(); as home) {
+    <app-globe-panel [sites]="store.sites()" [home]="home" />
+  }
   <app-attacks-panel [bans]="store.bans()" [home]="store.securityHome()" />
   @for (group of groups(); track group.title) {
     <section class="site-group" [class.private]="group.icon === 'lock'">

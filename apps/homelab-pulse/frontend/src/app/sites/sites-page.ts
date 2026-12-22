@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
 import { AttacksPanel } from './attacks-panel';
+import { GlobePanel } from './globe-panel';
 import { LanesPanel } from './lanes-panel';
 import { SiteCard } from './site-card';
 import { SiteGlyph } from './site-glyph';
@@ -8,7 +9,7 @@ import { SitesStore } from './sites-store';
 
 @Component({
   selector: 'app-sites-page',
-  imports: [AttacksPanel, LanesPanel, SiteCard, SiteGlyph],
+  imports: [AttacksPanel, GlobePanel, LanesPanel, SiteCard, SiteGlyph],
   templateUrl: './sites-page.html',
   styleUrl: './sites-page.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -25,6 +26,8 @@ export class SitesPage {
     return ages.length ? formatAgo(Math.min(...ages)) : null;
   });
   protected readonly edge = computed(() => edgeOutage(this.store.sites()));
+  /** Whether the visitors' requests to any site reach this reader: the globe has nothing else. */
+  protected readonly counted = computed(() => this.store.sites().some((site) => site.traffic));
   /** A stranger's answer holds no private site, and then there is no group for them either. */
   protected readonly groups = computed(() =>
     [

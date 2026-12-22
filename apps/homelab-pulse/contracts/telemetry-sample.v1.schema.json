@@ -472,7 +472,7 @@
         "country": { "type": "string", "pattern": "^[A-Z]{2}$" }
       },
       "if": { "required": ["country"] },
-      "then": { "properties": { "visit": { "const": true }, "from": { "const": "person" } } }
+      "then": { "properties": { "from": { "enum": ["person", "bot"] } } }
     },
     "securityReading": {
       "type": "object",
