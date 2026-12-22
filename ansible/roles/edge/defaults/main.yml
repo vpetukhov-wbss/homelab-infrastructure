@@ -42,6 +42,9 @@ edge_homelab_private_sites:
   # answers an application route only to this node's overlay address, under exactly this name (its second
   # boundary, behind the overlay guard); its database publishes no port at all.
   - {name: studio, upstream: "http://{{ hostvars['node4-laptop'].wg_overlay_ip }}:{{ studio_port }}"}
+  # HomeLab Pulse's dashboard again, under the owner's own name (pulse_owner_prefix): the receiver gives this
+  # name the owner's view when the request comes over WireGuard; the public name above gives a stranger's.
+  - {name: "{{ pulse_owner_prefix }}", upstream: "http://{{ hostvars['node4-laptop'].wg_overlay_ip }}:{{ pulse_web_port }}"}
 
 # Public names: A records on the home address, kept current by homelab-ddns. A site
 # without an upstream answers 503 until its service is deployed.

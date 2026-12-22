@@ -7,6 +7,7 @@ read as `pulse-monitor` (role `pulse_monitoring`), and the company site's five c
 Since the same day node4 deploys the receiver and the dashboard by itself after a signed
 merge into `main` whose CI passed ([deploy after merge](deploy-after-merge.md)); the agents
 stay this manual run. The dashboard answers over WireGuard at
+`https://my.homelab.<domain>` (since 2026-12-22, the owner's own name: the owner's view) and at
 `http://10.44.0.4:8088`. The public name `pulse.homelab.<domain>` is served by Caddy on
 node1, and since 2026-12-07 the router forwards TCP 443 and 80 to node1, so it is
 **public**. Checked through that forward from inside the home; **not yet from a network
@@ -30,6 +31,7 @@ Pulse sends no alerts. Alerts to the phone stay with the `alerts` role
 | receiver, container `pulse-receiver` (.NET, SQLite) | node4, Compose project `pulse` in `/opt/homelab/pulse` | uid 1654 | `10.44.0.4:5080`: agents' ingest `/internal/v1/telemetry`, the API, `/health/*` |
 | dashboard, container `pulse-web` (Angular, served by nginx) | node4, same project | uid 101 | `10.44.0.4:8088`: `/`, `/api/`, `/hubs/` (SignalR); `/internal/*` and `/health/*` answer 404 |
 | public name `pulse.homelab.<domain>` | Caddy on node1, public listener (`edge_public_sites`) | — | proxies to `http://10.44.0.4:8088`, with HSTS |
+| the owner's name `my.homelab.<domain>` (`pulse_owner_prefix`) | Caddy on node1, private listener (`edge_homelab_private_sites`) | — | the same proxy, over WireGuard only; the receiver gives this name the owner's view (`Dashboard:OwnerNames`) |
 
 Both containers have a read-only root, `cap_drop: ALL`, `no-new-privileges`, memory
 limits (receiver 384 MB, nginx 64 MB), pids limits and health checks. Both ports are
@@ -261,9 +263,12 @@ This is what the Sites pages tell. The Services and Machines pages show everyone
 applications listed for them, Vault, RabbitMQ, Gitea and the company's among them: the owner decided on
 2026-12-21 to keep it so ([posture](../security/posture.md#exposure-map)).
 
-**The full view is at `http://10.44.0.4:8088/sites`, with WireGuard on.** The public name shows the
-stranger's view even then: it is served only on the edge's public listener, so the request does not
-arrive from the tunnel.
+**The full view is at `https://my.homelab.<domain>/sites`, with WireGuard on** (since 2026-12-22; also at
+`http://10.44.0.4:8088/sites`). The public name shows the stranger's view even then: it resolves to the
+home's address, which the tunnel does not carry, so the request arrives from the Internet. The owner's
+name is the same dashboard behind the edge's private listener: an A record on node1's overlay address
+under the wildcard certificate, served only to the overlay and the owner's devices, and none at all on the
+public listener (the edge role checks both, 443 and 80). The receiver counts it among the owner's names.
 
 The owner is a request from the WireGuard overlays (`10.44.0.0/24`, `10.44.1.0/24`). **The home's LAN
 is a stranger here**, unlike on the visitor counter. The request must also carry one of our own names or an
@@ -549,8 +554,8 @@ What is counted, and what is not:
   automated. They are listed and marked "bot", and they are not counted. An address becomes a
   person once a browser visits from it.
 - **Who sees what:** a visitor through the edge sees `a.b.x.x` (IPv6: the first 32 bits).
-  The owner's networks see full addresses. Open `http://10.44.0.4:8088` over WireGuard to
-  see them. Nobody sees their own address in the list.
+  The owner's networks see full addresses. Open `https://my.homelab.<domain>` (or
+  `http://10.44.0.4:8088`) over WireGuard to see them. Nobody sees their own address in the list.
 - **The home's address** is looked up again every 30 s until the first answer, and then every
   5 minutes. A row that came from it before the address was known is removed, and its count
   is taken off the total.

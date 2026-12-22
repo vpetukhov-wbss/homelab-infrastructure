@@ -72,6 +72,10 @@ Dashboard:
   OwnerNetworks:
     - {{ wg_overlay_cidr }}
     - {{ wg_remote_cidr | default('10.44.1.0/24') }}
+  # The owner's own name for the dashboard, on the edge's private listener: from those networks it gets
+  # the owner's view, as an IP address does. The public name gives a stranger's view to everyone.
+  OwnerNames:
+    - {{ pulse_owner_prefix }}.{{ homelab_names }}
   SiteChecker: {{ pulse_server_host }}
   # The visits are counted on the edge's node (role pulse_agent, visits); its agent is the one believed.
   SiteCounter: {{ groups['edge'] | first }}

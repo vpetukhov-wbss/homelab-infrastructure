@@ -276,6 +276,27 @@
         | reject('none') | list | length) > 0
   when: not ansible_check_mode
 
+# The owner's own name (the edge's private listener) gives the owner's view only to the owner's networks.
+# Asked without X-Forwarded-For, the request is node4's own overlay address, as nginx forwards it; with
+# one, it is the stranger that address names, as Caddy forwards a visitor.
+- name: Check that the owner's name gives the owner's view over WireGuard, and a stranger's otherwise
+  ansible.builtin.uri:
+    url: "http://{{ wg_overlay_ip }}:{{ pulse_web_port }}/api/v1/sites.json"
+    headers: "{{ {'Host': pulse_owner_prefix ~ '.' ~ homelab_names} | combine(item.headers) }}"
+    return_content: true
+    status_code: [200, 503]
+  register: pulse_owner_name
+  loop:
+    - {who: the overlay, headers: {}, owner: true}
+    - {who: a stranger, headers: {X-Forwarded-For: 192.0.2.1}, owner: false}
+  loop_control:
+    label: "{{ item.who }}"
+  until: pulse_owner_name.status == 200
+  retries: 10
+  delay: 2
+  failed_when: pulse_owner_name.status != 200 or pulse_owner_name.json.owner != item.owner
+  when: not ansible_check_mode
+
 # The dashboard's nginx keeps no log of the visitors (the owner's decision, 2026-12-22). The checks
 # above came as 192.0.2.1, the way a visitor comes through the edge: nginx must have written that
 # address nowhere.

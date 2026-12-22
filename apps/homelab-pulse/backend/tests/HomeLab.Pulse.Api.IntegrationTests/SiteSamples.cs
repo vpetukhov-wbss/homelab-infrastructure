@@ -24,6 +24,7 @@ internal static class SiteSamples
         ["Dashboard:PublicNodes:demo-b:Alias"] = "edge",
         ["Dashboard:OwnerNetworks:0"] = "10.44.0.0/24",
         ["Dashboard:OwnerNetworks:1"] = "10.44.1.0/24",
+        ["Dashboard:OwnerNames:0"] = "mine.example.test",
         ["Dashboard:SiteChecker"] = "demo-a",
         ["Dashboard:SiteCounter"] = "demo-b",
         ["Dashboard:SiteHome"] = "BG",

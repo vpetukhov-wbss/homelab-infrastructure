@@ -130,6 +130,11 @@ public sealed class SitesTests : IDisposable
     [InlineData("::ffff:10.44.1.5", "10.44.0.4", null, true)]
     // The dashboard's own public name, should it ever be asked for over WireGuard.
     [InlineData("10.44.1.5", "shop.example.test", "https://shop.example.test", true)]
+    // The owner's own name for the dashboard, from WireGuard only.
+    [InlineData("10.44.1.5", "mine.example.test", "https://mine.example.test", true)]
+    [InlineData("10.44.1.5", "MINE.example.test", null, true)]
+    [InlineData("198.51.100.7", "mine.example.test", "https://mine.example.test", false)]
+    [InlineData("192.168.0.35", "mine.example.test", null, false)]
     // The home's LAN, Docker, the machine itself, the Internet, and the next network over.
     [InlineData("192.168.0.35", "10.44.0.4", null, false)]
     [InlineData("172.18.0.1", "10.44.0.4", null, false)]
@@ -717,6 +722,11 @@ public sealed class SitesTests : IDisposable
     [InlineData("Dashboard:OwnerNetworks:0", "10.0.0.0/7")]
     [InlineData("Dashboard:OwnerNetworks:0", "198.51.100.0/24")]
     [InlineData("Dashboard:OwnerNetworks:0", "everybody")]
+    // The owner's names are full host names: a bare word or an address is a mistake, not a name.
+    [InlineData("Dashboard:OwnerNames:0", "mine")]
+    [InlineData("Dashboard:OwnerNames:0", "10.44.0.4")]
+    [InlineData("Dashboard:OwnerNames:0", "not a name")]
+    [InlineData("Dashboard:OwnerNames:0", "")]
     public async Task AnInvalidCatalogStopsTheReceiver(string key, string? value)
     {
         var catalog = Catalog();
