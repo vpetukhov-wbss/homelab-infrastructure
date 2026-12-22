@@ -489,8 +489,9 @@ log on node1 (*Caddy's logs*, below), and Pulse's nginx on node4 keeps none (*Wh
   name, method and protocol, the status, the size, the duration, the /24 and the `User-Agent`. The lab's own
   checks go to the counter only, never to a site's own access log; it does not count them, but they keep Caddy
   connected, and while it is not, the count says it is unavailable rather than show zeros nobody counted. Every
-  public name sends but the recipients' portal, whose addresses hold invitation tokens and whose visitors are
-  invited people; on the private listener every name sends.
+  public name sends, the recipients' portal included since 2026-12-22 (the owner's „да, брой и портала“): its
+  addresses hold invitation tokens, but the line's link is already stripped for every site above, so counting it
+  too names no invitation. On the private listener every name sends.
 - **The way.** A Unix socket, `0600` and the counter's own, in a `0700` directory that is the only thing of the
   counter mounted into Caddy's container (Caddy runs as root there). No port, nothing on disk.
 - **The counter.** An account of its own (`pulse-visits`), no network at all (`PrivateNetwork=true`, Unix sockets
