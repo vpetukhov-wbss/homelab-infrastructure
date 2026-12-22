@@ -17,7 +17,13 @@ internal sealed class SiteAudience
                 ? network
                 : throw new InvalidOperationException("Dashboard owner networks must be private networks."))
             .ToArray();
-        _ownNames = catalog.Sites.Select(site => site.Url?.Host).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
+        // The owner's own names for the dashboard, on the edge's private listener, beside the sites' names.
+        var ownerNames = configuration.GetSection("Dashboard:OwnerNames").GetChildren()
+            .Select(item => item.Value is { } name && Uri.CheckHostName(name) == UriHostNameType.Dns && name.Contains('.')
+                ? name
+                : throw new InvalidOperationException("Dashboard owner names must be host names."));
+        _ownNames = catalog.Sites.Select(site => site.Url?.Host).OfType<string>().Concat(ownerNames)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
     }
 
     public bool IsOwner(HttpContext context) =>

@@ -471,6 +471,10 @@ Each service goes through `/service-onboard`, which produces:
     only. Checked live end to end with a safe, reversible test ban (`1.1.1.1`, unbanned at once): jail, country
     and time came through correctly on all four nodes and reached `GET /api/v1/security.json` after node4's
     redeploy (`797fc3f`), the same for the owner and a stranger, and nothing else named the address.
+  - [x] The owner's own name for the dashboard, `my.homelab.<domain>` (2026-12-22, the owner's request for an address
+    easier than `10.44.0.4:8088`): a name of node1's private listener, so it answers over WireGuard only, and one of
+    the receiver's owner names (`Dashboard:OwnerNames`), so over the tunnel it gives the owner's view. The public
+    name keeps giving everyone a stranger's ([runbook](runbooks/pulse.md#sites)).
   - [ ] Sites page, **step 3**: numbers from the sites themselves (orders, documents, commits). It needs read-only
     accounts in the sites. Not started; waits for the owner's own decision.
   - [ ] Collectors for backup age, Vault's seal, quorum and replication lag, and a RabbitMQ

@@ -32,6 +32,11 @@
 pulse_server_host: node4-laptop      # in the controller group: the receiver and dashboard
 pulse_ingest_port: 5080              # the receiver, overlay only: agents post here
 pulse_web_port: 8088                 # the dashboard (nginx), overlay only: Caddy proxies here
+# The owner's own name for the dashboard, <prefix>.<homelab_names>: a name of the edge's private
+# listener (role edge), so it answers over WireGuard only, and one of the receiver's owner hosts. Over
+# WireGuard it gives the owner's view, as 10.44.0.4:8088 does. The public name pulse.<homelab_names>
+# always gives a stranger's: it resolves to the home address, which the tunnel does not carry.
+pulse_owner_prefix: my
 
 pulse_nodes:
   node1-gateway:

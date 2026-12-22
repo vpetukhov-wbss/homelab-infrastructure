@@ -206,6 +206,7 @@ WireGuard → node1 10.44.0.1:443 (private listener; overlay and devices only)
                       ├── bulgaria.homelab.<domain>         → 10.44.0.4:8095 (TheBulgariaWeLost's own Caddy)
                       ├── seq.homelab.<domain>              → 10.44.0.4:8097 (Seq, the platform's log server; since 2026-12-15)
                       ├── studio.homelab.<domain>           → 10.44.0.4:5187 (Content Studio; since 2026-12-22)
+                      ├── my.homelab.<domain>               → 10.44.0.4:8088 (Pulse, the owner's view; since 2026-12-22)
                       └── cunningbears-seq.homelab.<domain> → 10.44.0.4:8096 (The Cunning Bears' Seq, through its Caddy)
 ```
 

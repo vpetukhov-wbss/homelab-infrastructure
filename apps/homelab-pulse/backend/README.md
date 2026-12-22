@@ -372,6 +372,7 @@ is private configuration, a list of at most 16 entries with at most 12 container
 ```sh
 export Dashboard__SiteChecker=demo-edge             # the node whose agent asks the sites
 export Dashboard__OwnerNetworks__0=10.0.0.0/24      # who is the owner; private networks only
+export Dashboard__OwnerNames__0=mine.example.invalid # optional: the owner's own names for the dashboard
 export Dashboard__Sites__0__Alias=shop
 export Dashboard__Sites__0__Name=Shop
 export Dashboard__Sites__0__About="The demo shop"
@@ -388,7 +389,8 @@ export Dashboard__Sites__0__Containers__0__Main=true              # its version 
 
 **Who sees what.** The answer differs by caller, so every one is `no-store`. The owner is a
 request whose address (after the trusted proxies) is inside `OwnerNetworks`, whose `Host` is
-an IP address or the name of a site in the catalog, and whose `Origin`, when sent, is the
+an IP address, the name of a site in the catalog or one of `OwnerNames` (the owner's own
+names for the dashboard, on the edge's private listener), and whose `Origin`, when sent, is the
 same host. The last two stop a stranger's page in the owner's own browser. Anyone else is
 a stranger, the home's LAN included. `SitePublicView` alone decides what a stranger is told,
 for the routes and the hub: a connection joins the group `owner` or `public` when it opens.
