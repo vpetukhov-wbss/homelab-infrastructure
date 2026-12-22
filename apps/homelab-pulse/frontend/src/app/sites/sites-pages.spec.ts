@@ -7,7 +7,16 @@ import { RouterTestingHarness } from '@angular/router/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { routes } from '../app.routes';
 import { OverviewStore } from '../pulse/overview-store';
-import { Site, SiteDetail, SiteHistory, SiteWindow, Sites } from './sites-contracts';
+import {
+  Site,
+  SiteDetail,
+  SiteHistory,
+  SiteRequestCounts,
+  SiteTraffic,
+  SiteVisits,
+  SiteWindow,
+  Sites,
+} from './sites-contracts';
 
 /** Stands for the header's connection: the pages listen on it and read whether it is live. */
 class FakeOverview {
@@ -57,6 +66,7 @@ function owner(now = 0, change: Change = {}): Sites {
     memory: { usedBytes: 268_435_456, limitBytes: 805_306_368 },
     runningSince: at(now - 6 * DAY),
     version: { name: 'abc1234', installedAt: at(-6 * DAY) },
+    traffic: null,
   };
   const second: Site = {
     ...site,
@@ -81,6 +91,7 @@ function owner(now = 0, change: Change = {}): Sites {
     generatedAt: at(now),
     owner: true,
     everySeconds: 15,
+    countedAt: at(now - 3),
     sites: [
       { ...site, ...change.first },
       { ...second, ...change.second },
@@ -99,6 +110,7 @@ function stranger(now = 0, change: Change = {}): Sites {
     memory: null,
     runningSince: null,
     version: null,
+    traffic: null,
   };
   return {
     ...full,
@@ -161,13 +173,25 @@ function detail(alias: string, change: Partial<SiteDetail> = {}): SiteDetail {
       slowest: { milliseconds: 1240, at: at(-DAY - 60) },
       longestRun: { startedAt: at(-2 * DAY), endedAt: null },
     },
+    visits: null,
     ...change,
   };
 }
 
-function history(alias: string, window: SiteWindow = '1h'): SiteHistory {
-  const answered = { checks: 4, failed: 1, steps: [0, 0, 3, 0, 0], median: 45, p90: 47 };
-  const nobody = { checks: 0, failed: 0, steps: [0, 0, 0, 0, 0], median: null, p90: null };
+function history(
+  alias: string,
+  window: SiteWindow = '1h',
+  requests: SiteRequestCounts | null = null,
+): SiteHistory {
+  const answered = { checks: 4, failed: 1, steps: [0, 0, 3, 0, 0], median: 45, p90: 47, requests };
+  const nobody = {
+    checks: 0,
+    failed: 0,
+    steps: [0, 0, 0, 0, 0],
+    median: null,
+    p90: null,
+    requests: null,
+  };
   return {
     schemaVersion: 1,
     generatedAt: at(0),
@@ -397,7 +421,7 @@ describe('The page with every site', () => {
     expect(first?.querySelectorAll('.day-bar.none')).toHaveLength(30);
     expect(first?.querySelector('app-spark-line')).toBeNull();
     expect(all('app-lanes-panel .lane')[0]).toContain('no checks in the last five minutes');
-    expect(all('app-lanes-panel .lane')[0]).toContain('no checks this hour');
+    expect(all('app-lanes-panel .lane')[0]).toContain('requests not counted');
   });
 
   it('says so when the first answer does not come, and asks again on request', async () => {
@@ -628,5 +652,239 @@ describe('The page of one site', () => {
       '19 Dec: 99.98% up, 5759 of 5760 checks answered',
     );
     expect(await press('Last 90 days', 'ArrowLeft')).toBe('18 Dec: no checks');
+  });
+});
+
+describe('The visits', () => {
+  const some: SiteRequestCounts = { answered: 3, moved: 0, missing: 1, failed: 0 };
+
+  function traffic(now = 0, change: Partial<SiteTraffic> = {}): SiteTraffic {
+    return {
+      lastHour: { answered: 120, moved: 4, missing: 10, failed: 1 },
+      lastDay: { people: 12, bots: 30, own: 2 },
+      recent: [
+        {
+          at: at(now - 40),
+          result: 'answered',
+          milliseconds: 12,
+          from: 'person',
+          visit: true,
+          country: 'DE',
+        },
+        {
+          at: at(now - 20),
+          result: 'missing',
+          milliseconds: 3,
+          from: 'bot',
+          visit: false,
+          country: null,
+        },
+      ],
+      ...change,
+    };
+  }
+
+  /** Counted for 18 days: the hours before are not counted, and so are no quiet ones. */
+  function visits(change: Partial<SiteVisits> = {}): SiteVisits {
+    const hours: (number | null)[] = Array.from({ length: 672 }, (_, hour) =>
+      hour < 420 ? null : 0,
+    );
+    hours[671] = 5; // Monday 12:00 UTC, the hour that goes on now
+    hours[647] = 2; // Sunday 12:00 UTC
+    return {
+      countingSince: at(-18 * DAY).slice(0, 10),
+      countries: [
+        { country: 'BG', people: 8 },
+        { country: 'DE', people: 3 },
+        { country: 'US', people: 1 },
+      ],
+      hoursFrom: at(-671 * 3600),
+      hours,
+      busiest: { requests: 42, at: at(-DAY) },
+      seen: [
+        { country: 'BG', lastDay: at(0).slice(0, 10) },
+        { country: 'US', lastDay: at(-3 * DAY).slice(0, 10) },
+        { country: 'DE', lastDay: at(-DAY).slice(0, 10) },
+      ],
+      home: 'BG',
+      ...change,
+    };
+  }
+
+  const counting = (now = 0) =>
+    owner(now, { first: { traffic: traffic(now) }, inner: { traffic: traffic(now) } });
+
+  async function readings(alias: string, change: Partial<SiteDetail> = {}): Promise<void> {
+    http.expectOne(`/api/v1/sites/${alias}.json`).flush(detail(alias, change));
+    http.expectOne(`/api/v1/sites/${alias}/1h.json`).flush(history(alias, '1h', some));
+    await settle();
+  }
+
+  /** A panel by the name of its element: a tile can have the same heading. */
+  const part = (name: string) => root().querySelector(name);
+  const press = async (name: string, key: string) => {
+    part(name)!
+      .querySelector('.plot')!
+      .dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+    await settle();
+    return read(part(name)!.querySelector('[role="status"]'));
+  };
+
+  it('puts every request on its site’s lane, and counts those of the last hour', async () => {
+    await open('/sites');
+    await answer(counting());
+
+    const lanes = all('app-lanes-panel .lane');
+    expect(lanes[0]).toContain(
+      '2 requests in the last five minutes: 1 answered, 1 not found; 3 checks in the last five minutes, all answered',
+    );
+    expect(lanes[0]).toContain('135 requests in the last hour');
+    expect(lanes[1]).toContain('requests not counted');
+    expect(all('app-lanes-panel .site-legend li')).toEqual([
+      'Answered',
+      'Moved',
+      'Not found',
+      'Failed',
+      'Check',
+      'Failed check',
+    ]);
+    expect(read(card('First site'))).toContain('Visits in 24 h44');
+    expect(read(card('First site'))).not.toContain('No outage for');
+    expect(read(card('Second site'))).toContain('No outage for2 days');
+  });
+
+  it('says nothing of requests where none are counted', async () => {
+    await open('/sites');
+    await answer(owner());
+    expect(text()).toContain('Each tick is one of the lab’s own checks.');
+    expect(all('app-lanes-panel .site-legend li')).toEqual(['Check', 'Failed check']);
+  });
+
+  it('shows the owner who came to a public site, from where and when', async () => {
+    await open('/sites/first');
+    await answer(counting());
+    await readings('first', { visits: visits() });
+
+    expect(all('.tiles .stat')).toEqual([
+      'Answers in45 msthe last check, 8 s ago',
+      'Straight to the app12 msthe same page without the edge',
+      'Visits in 24 h4412 people, 30 bots, 2 from your devices',
+      'Requests135in the last hour, 4 moved, 10 not found, 1 failed',
+      'Uptime99.99%Counting since 19 Dec',
+      'Certificate61 daysleft, until 20 Feb',
+    ]);
+    expect(text()).not.toMatch(/not published|not counted\./);
+
+    const requests = 'app-requests-panel';
+    expect(await press(requests, 'ArrowLeft')).toBe('13:59: 4 requests, 3 answered, 1 not found');
+    expect(await press(requests, 'ArrowLeft')).toBe('13:58: not counted');
+    expect(all('app-requests-panel .site-legend li')).toContain('Not counted');
+
+    const world = part('app-world-panel')!;
+    expect(read(world)).toContain('Last 7 days, people only, by the country each address');
+    expect(Array.from(world.querySelectorAll('.rank li'), read)).toEqual([
+      'Bulgaria8',
+      'Germany3',
+      'United States1',
+    ]);
+    expect(world.querySelectorAll('circle.country')).toHaveLength(3);
+    expect(world.querySelectorAll('circle.home')).toHaveLength(1);
+
+    const week = part('app-week-panel')!;
+    expect(read(week)).toContain('Since 3 Dec, people’s visits by weekday and hour');
+    expect(week.querySelectorAll('.hour')).toHaveLength(168);
+    const hours = 'app-week-panel';
+    expect(await press(hours, 'ArrowRight')).toBe('Monday 14:00: 5 visits in 2 weeks');
+    expect(await press(hours, 'ArrowDown')).toBe('Tuesday 14:00: 0 visits in one week');
+    expect(await press(hours, 'ArrowLeft')).toBe('Tuesday 13:00: 0 visits in one week');
+
+    expect(Array.from(panel('Records')!.querySelectorAll('li'), read)).toEqual([
+      'Fastest answer 31 ms 20 Dec, 14:00',
+      'Slowest answer 1,240 ms 20 Dec, 13:59',
+      'Busiest minute 42 requests 20 Dec, 14:00',
+      'Longest run without an outage 2 days and still going',
+      'Farthest visitor United States, 9,200 km last on 18 Dec',
+      'Counting since 19 Dec, 14:00',
+    ]);
+  });
+
+  it('draws an arc for a person who comes while the page is open', async () => {
+    // A browser that animates: what moves on the page is let go at once.
+    const animate = vi.fn(() => ({ cancel: () => undefined }));
+    Object.defineProperty(Element.prototype, 'animate', { value: animate, configurable: true });
+    try {
+      await open('/sites/first');
+      await answer(counting());
+      await readings('first', { visits: visits() });
+      const world = () => part('app-world-panel')!;
+      // What was there when the page opened has not just come.
+      expect(world().querySelectorAll('.arc')).toHaveLength(0);
+
+      const came = traffic(15);
+      came.recent.push({
+        at: at(13),
+        result: 'answered',
+        milliseconds: 20,
+        from: 'person',
+        visit: true,
+        country: 'US',
+      });
+      overview.push?.(owner(15, { first: { traffic: came } }));
+      await settle();
+      http.match(() => true);
+      expect(world().querySelectorAll('.arc')).toHaveLength(1);
+    } finally {
+      delete (Element.prototype as Partial<Element>).animate;
+    }
+  });
+
+  it('tells a stranger nothing of who comes to a site with only its state', async () => {
+    await open('/sites/second');
+    await answer(stranger(0, { first: { traffic: traffic() } }));
+    await readings('second', { containers: null });
+
+    expect(text()).toContain('Visits to this site are not published.');
+    expect(all('.tiles h2')).toContain('In the last hour');
+    for (const name of ['app-requests-panel', 'app-world-panel', 'app-week-panel']) {
+      expect(root().querySelector(name)).toBeNull();
+    }
+    expect(text()).not.toMatch(/Visits in|Busiest|Farthest/);
+  });
+
+  it('shows a stranger who comes to an open site, and calls the owner’s devices the lab', async () => {
+    await open('/sites/first');
+    await answer(stranger(0, { first: { traffic: traffic() } }));
+    await readings('first', { visits: visits() });
+    expect(all('.tiles .stat')[2]).toBe(
+      'Visits in 24 h4412 people, 30 bots, 2 from the lab itself',
+    );
+    expect(part('app-world-panel')).not.toBeNull();
+  });
+
+  it('shows the owner the requests of a private site, but no map of where they came from', async () => {
+    await open('/sites/inner');
+    await answer(counting());
+    await readings('inner', { visits: visits({ countries: [], seen: [] }) });
+
+    expect(part('app-requests-panel')).not.toBeNull();
+    expect(part('app-world-panel')).toBeNull();
+    expect(part('app-week-panel')).toBeNull();
+    expect(read(panel('Records'))).not.toContain('Farthest visitor');
+  });
+
+  it('says why a site has no visits on its page', async () => {
+    await open('/sites/first');
+    await answer(owner());
+    await readings('first');
+    expect(text()).toContain('Visits to this site are not counted.');
+
+    await wait(15);
+    await answer(owner(15));
+    http.expectOne('/api/v1/sites/first.json').flush(detail('first', { visits: visits() }));
+    await settle();
+    expect(text()).toContain('The count of the visits has not come for a while.');
+    expect(all('.tiles h2')).toContain('In the last hour');
+    // What was counted before is still there.
+    expect(part('app-world-panel')).not.toBeNull();
   });
 });

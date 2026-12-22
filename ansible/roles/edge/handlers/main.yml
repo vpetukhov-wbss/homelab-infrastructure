@@ -3,10 +3,12 @@
 # (it posts to localhost:2019). And `docker compose up -d` does not recreate a
 # container when only a bind-mounted file changed. Without this handler, Caddyfile
 # edits are templated to disk and silently never take effect.
+# Not when the deploy has just made a new container: that one read the new file already.
 - name: Restart caddy
   ansible.builtin.command:
     cmd: docker restart caddy
   changed_when: true
+  when: compose_up.stderr | default('') is not search('Container caddy\\s+Recreated')
 
 # Never restart Vault from a handler: a restart re-seals it until the owner unseals it
 # with the paper key. SIGHUP re-reads what Vault can reload without that.

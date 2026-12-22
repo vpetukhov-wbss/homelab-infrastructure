@@ -55,6 +55,15 @@
     pulse_agent_sites_public_edge: "{{ hostvars[groups['edge'] | first].lan_address.split('/') | first }}"
     pulse_agent_sites_private_edge: "{{ hostvars[groups['edge'] | first].wg_overlay_ip }}"
     pulse_agent_sites_authority_container: "{{ pulse_sites_authority_container }}"
+    # The edge's node counts the visits: Caddy there sends its counter a short line for each request
+    # to a counted site, under any of the site's names (role edge, edge_visits). Name -> alias.
+    pulse_visits_sites: "{{ pulse_sites | selectattr('visits', 'equalto', 'counted') | list }}"
+    pulse_visits_other_names: "{{ pulse_visits_sites | subelements('other_names', skip_missing=true) }}"
+    pulse_agent_visits: >-
+      {{ {} if inventory_hostname != groups['edge'] | first else
+         dict(pulse_visits_sites | map(attribute='fqdn') | zip(pulse_visits_sites | map(attribute='alias')))
+         | combine(dict(pulse_visits_other_names | map(attribute='1')
+                        | zip(pulse_visits_other_names | map(attribute='0.alias')))) }}
     pulse_agent_tls_host: "{{ pulse_node.tls.host | default('') }}"
     pulse_agent_tls_server_name: "{{ pulse_node.tls.server_name | default('') }}"
     pulse_agent_gitea_health_url: "{{ pulse_node.gitea.url | default('') }}"
@@ -236,3 +245,18 @@
       retries: 36
       delay: 5
       when: not ansible_check_mode
+
+    # The counter writes every 5 s and the edge's agent reports every 15 s. Only when the edge's node
+    # was in this run: the counter is installed there (role pulse_agent, visits).
+    - name: Wait until the count of the visits reaches the dashboard
+      ansible.builtin.uri:
+        url: "http://{{ wg_overlay_ip }}:{{ pulse_web_port }}/api/v1/sites.json"
+        return_content: true
+        status_code: [200, 503]
+      register: pulse_sites_counted
+      until: pulse_sites_counted.status == 200 and pulse_sites_counted.json.countedAt is not none
+      retries: 24
+      delay: 5
+      when: >-
+        not ansible_check_mode
+        and hostvars[groups['edge'] | first].pulse_agent_visits_counting | default(false)

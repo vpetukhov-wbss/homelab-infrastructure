@@ -20,6 +20,10 @@ internal sealed record ApprovedSite
     // Of a public site with this set, a stranger learns only whether it works and how fast.
     public required bool IsStatusOnly { get; init; }
 
+    // The edge counts the requests to it. Of a site that is not counted nothing is shown in the visits' place: not
+    // a zero.
+    public required bool IsCounted { get; init; }
+
     public required Uri? Url { get; init; }
 
     // The public alias of the machine it runs on.
@@ -43,9 +47,14 @@ internal sealed class SiteCatalog
         // In the order they are listed, which is the order they are shown in.
         Sites = entries.Select(entry => ReadSite(entry, agents)).ToArray();
         Checker = configuration["Dashboard:SiteChecker"];
+        Counter = configuration["Dashboard:SiteCounter"];
+        Home = configuration["Dashboard:SiteHome"];
         if (entries.Length > MaxSites
             || Sites.Select(site => site.Alias).Distinct(StringComparer.Ordinal).Count() != Sites.Count
-            || (Sites.Count > 0 && !agents.ContainsValue(Checker ?? "")))
+            || (Sites.Count > 0 && !agents.ContainsValue(Checker ?? ""))
+            || (Counter is not null && !agents.ContainsValue(Counter))
+            || (Counter is null && Sites.Any(site => site.IsCounted))
+            || (Home is not null && (Home.Length != 2 || !Home.All(char.IsAsciiLetterUpper))))
         {
             throw InvalidCatalog();
         }
@@ -55,6 +64,12 @@ internal sealed class SiteCatalog
 
     // The one agent whose checks are believed.
     public string? Checker { get; }
+
+    // The one agent whose count of the visits is believed: the edge's. Without one nothing is counted.
+    public string? Counter { get; }
+
+    // The country the lab is in, as a code of two letters: where the map's visitors come to.
+    public string? Home { get; }
 
     public ApprovedSite? Find(string alias) => Sites.FirstOrDefault(site => site.Alias == alias);
 
@@ -84,6 +99,7 @@ internal sealed class SiteCatalog
             Icon = entry["Icon"]!,
             IsPublic = Choice(entry["Access"], "public", "private"),
             IsStatusOnly = Choice(entry["Detail"], "status", "full"),
+            IsCounted = Choice(entry["Visits"] ?? "none", "counted", "none"),
             Url = url,
             Node = node,
             Containers = containers,
@@ -103,5 +119,5 @@ internal sealed class SiteCatalog
         value == whenTrue || (value == whenFalse ? false : throw InvalidCatalog());
 
     private static InvalidOperationException InvalidCatalog() =>
-        new("Dashboard sites require unique aliases, a name, an icon, an approved node, an access and a detail level, and a checker.");
+        new("Dashboard sites require unique aliases, a name, an icon, an approved node, an access and a detail level, and a checker; counted visits require a counter, which must be an approved node, and a home is a country code.");
 }

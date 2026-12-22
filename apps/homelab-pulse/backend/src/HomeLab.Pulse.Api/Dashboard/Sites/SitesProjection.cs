@@ -3,34 +3,43 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HomeLab.Pulse.Api.Dashboard.Sites;
 
-// FreshUntil is when it has to be made again although no check has come.
-internal sealed record SitesProjectionResult(IReadOnlyList<SiteView> Sites, DateTimeOffset FreshUntil);
+// FreshUntil is when it has to be made again although no check has come. CountedAt is when the edge's count of the
+// visits last came, while it is believed.
+internal sealed record SitesProjectionResult(IReadOnlyList<SiteView> Sites, DateTimeOffset FreshUntil, DateTimeOffset? CountedAt = null);
 
 // The list of the sites as the owner sees it.
 internal sealed class SitesProjection(SiteCatalog catalog, SiteReadings readings, TelemetryDbContext database)
 {
     private const int ListedDays = 30;
     private const long HourSeconds = 3600;
+    private const long DaySeconds = 24 * HourSeconds;
+    // As many as a lane can tell apart; more are thinned out evenly.
+    private const int ListedRequests = 150;
+    private static readonly TimeSpan RecentRequests = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan Freshness = HostTelemetry.Freshness;
     // The last hour and the days move on by themselves, and the containers' readings age.
     private static readonly TimeSpan LongestHold = TimeSpan.FromMinutes(1);
 
     public async Task<SitesProjectionResult> ReadAsync(DateTimeOffset now, CancellationToken cancellationToken)
     {
+        // The edge's count is believed while it keeps coming: a count that stopped would read as nobody coming.
+        var countedAt = readings.CountedAt is { } counted && now - counted < Freshness ? counted : (DateTimeOffset?)null;
         var views = new List<SiteView>(catalog.Sites.Count);
         foreach (var site in catalog.Sites)
         {
-            views.Add(await ViewAsync(site, now, cancellationToken));
+            views.Add(await ViewAsync(site, now, countedAt is not null, cancellationToken));
         }
 
-        // The checks come together and grow old together. Nothing of a single site is waited for here: when the
-        // list is sent again is seen by strangers too, and must not tell of a site that they do not see.
-        var checksUntil = views.Max(view => view.LastCheck?.At) + Freshness;
+        // The checks come together and grow old together, and so do the counts of all the sites. Nothing of a single
+        // site is waited for here: when the list is sent again is seen by strangers too, and must not tell of a site
+        // that they do not see.
         var latest = now + LongestHold;
-        return new SitesProjectionResult(views, checksUntil > now && checksUntil < latest ? checksUntil.Value : latest);
+        var freshUntil = new[] { views.Max(view => view.LastCheck?.At) + Freshness, countedAt + Freshness }
+            .Where(until => until > now && until < latest).Min() ?? latest;
+        return new SitesProjectionResult(views, freshUntil, countedAt);
     }
 
-    private async Task<SiteView> ViewAsync(ApprovedSite site, DateTimeOffset now, CancellationToken cancellationToken)
+    private async Task<SiteView> ViewAsync(ApprovedSite site, DateTimeOffset now, bool isCounting, CancellationToken cancellationToken)
     {
         var second = now.ToUnixTimeSeconds();
         var ofSite = database.SiteChecks.AsNoTracking().Where(check => check.Site == site.Alias && check.At <= second);
@@ -80,7 +89,24 @@ internal sealed class SitesProjection(SiteCatalog catalog, SiteReadings readings
             Memory = Memory(containers.Select(item => item.Reading).ToArray()),
             RunningSince = main is { State: "running" } ? main.StartedAt : null,
             Version = main?.Version is { } version ? new SiteVersion(version, main.CreatedAt) : null,
+            Traffic = site.IsCounted && isCounting ? await TrafficAsync(site.Alias, now, cancellationToken) : null,
         };
+    }
+
+    private async Task<SiteTrafficView> TrafficAsync(string alias, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        var second = now.ToUnixTimeSeconds();
+        var day = await database.SiteTraffic.AsNoTracking()
+            .Where(item => item.Site == alias && item.Minute > second - DaySeconds && item.Minute <= second)
+            .ToListAsync(cancellationToken);
+        var hour = day.Where(item => item.Minute > second - HourSeconds).ToArray();
+        var recent = readings.Requests(alias, now - RecentRequests);
+        return new SiteTrafficView(
+            new SiteRequestCounts(hour.Sum(item => item.Answered), hour.Sum(item => item.Moved),
+                hour.Sum(item => item.Missing), hour.Sum(item => item.Failed)),
+            new SiteVisitCounts(day.Sum(item => item.People), day.Sum(item => item.Bots), day.Sum(item => item.Own)),
+            recent.Count <= ListedRequests ? recent
+                : Enumerable.Range(0, ListedRequests).Select(index => recent[index * recent.Count / ListedRequests]).ToArray());
     }
 
     internal static string? CauseOf(SiteFailure failure) => failure switch

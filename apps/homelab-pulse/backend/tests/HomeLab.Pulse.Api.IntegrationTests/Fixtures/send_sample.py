@@ -2,9 +2,12 @@
 
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+import ipaddress
+import json
 import os
 from pathlib import Path
 import sys
+import time
 
 from pulse_agent.models import Sample
 from pulse_agent.transport import Outcome, Transport
@@ -20,7 +23,8 @@ values = {
     "temperaturesCelsius": {},
 }
 if directory := os.environ.get("PULSE_TEST_FILES"):
-    from pulse_agent.collectors import docker, pipelines, releases, site_containers, sites
+    from pulse_agent import countries, visits_counter
+    from pulse_agent.collectors import docker, pipelines, releases, site_containers, sites, visits
     from pulse_agent.snapshots import write_snapshot
 
     root = Path(directory)
@@ -65,6 +69,26 @@ if directory := os.environ.get("PULSE_TEST_FILES"):
     })
     values["sites"] = sites.collect(str(root / "sites.json"))
     values["siteContainers"] = site_containers.collect(str(root / "site-containers.json"), None)
+    # The edge's lines as Caddy sends them, already shortened to the first three parts of the address: a
+    # person who is answered and then not found, a program, and the lab's own network.
+    moment = time.time()
+    first = int(ipaddress.ip_address("198.51.100.0"))
+    counter = visits_counter.Visits({"shop.example.test": "shop"}, countries.Table([(first, first + 255, "BG")]), moment)
+    browser = "Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0"
+    for address, agent, status in (
+        ("198.51.100.0", browser, 200), ("198.51.100.0", browser, 404), ("203.0.113.0", "curl/8.5.0", 200),
+        ("10.44.1.0", browser, 301),
+    ):
+        line = {
+            "level": "info", "ts": moment, "logger": "http.log.access.visits", "msg": "handled request",
+            "request": {"remote_ip": address, "client_ip": address, "proto": "HTTP/2.0", "method": "GET",
+                        "host": "shop.example.test"},
+            "bytes_read": 0, "duration": 0.0125, "size": 10, "status": status, "ua": agent,
+        }
+        if not counter.count(json.dumps(line).encode(), moment):
+            raise SystemExit("The counter did not count a line of the edge.")
+    write_snapshot(root / "visits.json", counter.snapshot(moment))
+    values["visits"] = visits.collect(str(root / "visits.json"))
 sample = Sample.host(values)
 if len(sys.argv) > 2:
     sample = replace(sample, observed_at=datetime.fromisoformat(sys.argv[2]))

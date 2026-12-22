@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Site, Sites } from './sites-contracts';
+import { Site, SiteRequest, SiteTraffic, Sites } from './sites-contracts';
 import {
   certificateDays,
   certificateText,
@@ -51,12 +51,35 @@ function site(extra: Partial<Site> = {}): Site {
     memory: { usedBytes: 100, limitBytes: 200 },
     runningSince: '2026-12-19T12:00:00+00:00',
     version: { name: 'abc1234', installedAt: null },
+    traffic: null,
     ...extra,
   };
 }
 
+const request: SiteRequest = {
+  at: '2026-12-21T11:59:58.125Z',
+  result: 'missing',
+  milliseconds: 3,
+  from: 'person',
+  visit: true,
+  country: 'BG',
+};
+const traffic: SiteTraffic = {
+  lastHour: { answered: 10, moved: 1, missing: 2, failed: 0 },
+  lastDay: { people: 3, bots: 4, own: 1 },
+  recent: [request],
+};
+
 function snapshot(publishedAt = now, generatedAt = publishedAt, sites = [site()]): Sites {
-  return { schemaVersion: 1, publishedAt, generatedAt, owner: true, everySeconds: 15, sites };
+  return {
+    schemaVersion: 1,
+    publishedAt,
+    generatedAt,
+    owner: true,
+    everySeconds: 15,
+    countedAt: null,
+    sites,
+  };
 }
 
 afterEach(() => vi.unstubAllEnvs());
@@ -96,6 +119,26 @@ describe('A snapshot of the sites', () => {
       { ...current, sites: [site({ lastHour: { checks: 1, answered: 2 } })] },
       { ...current, sites: [site({ days: null as unknown as [] })] },
       { ...current, sites: [site({ recent: { at: now, secondsBefore: [0], milliseconds: [] } })] },
+      { ...current, countedAt: 'whenever' },
+      {
+        ...current,
+        sites: [site({ traffic: { ...traffic, lastHour: { answered: 1 } } as never })],
+      },
+      {
+        ...current,
+        sites: [site({ traffic: { ...traffic, lastDay: { people: -1, bots: 0, own: 0 } } })],
+      },
+      { ...current, sites: [site({ traffic: { ...traffic, recent: null as never } })] },
+      ...[
+        { result: 'lost' },
+        { from: 'someone' },
+        { at: 'now' },
+        { visit: 'yes' },
+        { milliseconds: -1 },
+      ].map((change) => ({
+        ...current,
+        sites: [site({ traffic: { ...traffic, recent: [{ ...request, ...change } as never] } })],
+      })),
     ];
     for (const next of broken) {
       expect(validSites(next)).toBe(false);
@@ -103,6 +146,15 @@ describe('A snapshot of the sites', () => {
     }
     expect(validSites(current)).toBe(true);
     expect(validSites(snapshot(now, now, [site({ lastCheck: null, recent: null })]))).toBe(true);
+    expect(validSites({ ...snapshot(now, now, [site({ traffic })]), countedAt: now })).toBe(true);
+    // An answer made before the visits were counted has none.
+    const older = structuredClone(snapshot()) as unknown as {
+      countedAt?: string;
+      sites: { traffic?: unknown }[];
+    };
+    delete older.countedAt;
+    delete older.sites[0].traffic;
+    expect(validSites(older)).toBe(true);
   });
 });
 
@@ -139,12 +191,14 @@ describe('The state of the sites', () => {
     expect(stateText({ ...unknown, lastCheck: null }).text).toBe('Not checked yet');
   });
 
-  it('knows of no site how it is once nothing has been heard for long', () => {
+  it('knows of no site how it is or who asks for it once nothing has been heard for long', () => {
     expect(sitesNow([up, down], false)).toEqual([up, down]);
     expect(sitesNow([up, down], true)).toEqual([
       { ...up, state: 'unknown', since: null },
       { ...down, state: 'unknown', since: null, cause: null },
     ]);
+    expect(sitesNow([site({ traffic })], false)[0].traffic).toBe(traffic);
+    expect(sitesNow([site({ traffic })], true)[0].traffic).toBeNull();
   });
 
   it('blames the edge server only when nothing else is known to be broken', () => {

@@ -25,6 +25,10 @@ services:
 {% endif %}
       - caddy_data:/data
       - caddy_config:/config
+{% if edge_visits %}
+      # The socket of the count of the visits (role pulse_agent): only it, not the counts.
+      - /run/pulse-visits/in:/run/pulse-visits
+{% endif %}
 
   vault:
     image: {{ image_vault }}

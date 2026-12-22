@@ -1,0 +1,91 @@
+.world {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 190px;
+  gap: 20px;
+  align-items: center;
+}
+.map {
+  position: relative;
+}
+svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.land {
+  fill: none;
+  stroke: #30445c;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+}
+.country {
+  fill: rgb(100 230 199 / 0.28);
+  stroke: var(--mint);
+  stroke-width: 0.8;
+}
+.home {
+  fill: var(--text);
+}
+.arc {
+  fill: none;
+  stroke: var(--mint);
+  stroke-width: 1.3;
+  stroke-linecap: round;
+  stroke-dasharray: 1 1;
+  animation: shoot 3.2s ease-in-out forwards;
+}
+@keyframes shoot {
+  from {
+    stroke-dashoffset: 1;
+  }
+  45% {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+    opacity: 0;
+  }
+}
+.map .chart-tooltip {
+  margin-top: 8px;
+}
+.rank {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--sub);
+  font-size: 13px;
+}
+.rank li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 3px 8px;
+  margin-top: 9px;
+}
+.rank li:first-child {
+  margin-top: 0;
+}
+.rank b {
+  color: var(--text);
+  font: 500 13px var(--mono);
+}
+.rank i {
+  grid-column: 1 / -1;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--quiet);
+}
+.rank i::before {
+  content: '';
+  display: block;
+  width: var(--share);
+  height: 100%;
+  border-radius: 2px;
+  background: var(--mint);
+}
+@media (max-width: 760px) {
+  .world {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

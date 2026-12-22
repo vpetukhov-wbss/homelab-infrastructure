@@ -4,10 +4,15 @@ using Microsoft.EntityFrameworkCore;
 namespace HomeLab.Pulse.Api.Dashboard.Sites;
 
 // What only a site's own screen shows, as the owner sees it.
-internal sealed class SiteDetails(SiteReadings readings, TelemetryDbContext database, TimeProvider clock)
+internal sealed class SiteDetails(SiteCatalog catalog, SiteReadings readings, TelemetryDbContext database, TimeProvider clock)
 {
     private const int ListedDays = 90;
     private const int ListedOutages = 10;
+    private const long HourSeconds = 3600;
+    // Four whole weeks: every hour of every day of the week four times.
+    private const int ListedHours = 28 * 24;
+    private const int CountryDays = 7;
+    private static readonly int Epoch = DateOnly.FromDateTime(DateTime.UnixEpoch).DayNumber;
 
     // The borders of the steps the answer times are counted in, in milliseconds: each about half as much again as
     // the one before, so that a page of 5 ms and one of 2 s can be read on the same drawing.
@@ -41,8 +46,66 @@ internal sealed class SiteDetails(SiteReadings readings, TelemetryDbContext data
                 Record(days.Where(day => day.FastestAt is not null).MinBy(day => day.FastestMicroseconds), day => (day.FastestMicroseconds, day.FastestAt)),
                 Record(days.Where(day => day.SlowestAt is not null).MaxBy(day => day.SlowestMicroseconds), day => (day.SlowestMicroseconds, day.SlowestAt)),
                 days.Count > 0 && last is { } newest ? LongestRun(days[0].FirstAt, breaks, newest, now) : null),
+            Visits = site.IsCounted ? await VisitsAsync(site.Alias, now, cancellationToken) : null,
         };
     }
+
+    private async Task<SiteVisitsDetail> VisitsAsync(string alias, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        var second = now.ToUnixTimeSeconds();
+        var today = SiteDay.Of(second);
+        var countries = database.SiteVisitCountries.AsNoTracking().Where(item => item.Site == alias && item.Day <= today);
+        var week = await countries.Where(item => item.Day > today - CountryDays).ToListAsync(cancellationToken);
+        var seen = await countries.GroupBy(item => item.Country)
+            .Select(group => new { Country = group.Key, Day = group.Max(item => item.Day) })
+            .ToListAsync(cancellationToken);
+
+        // The last hour is the one that is still going on. An hour in which the edge's count never came is not one
+        // in which nobody came.
+        var hoursFrom = (second / HourSeconds - (ListedHours - 1)) * HourSeconds;
+        var hours = new int?[ListedHours];
+        var marked = await database.SiteCountedMinutes.AsNoTracking()
+            .Where(item => item.Minute >= hoursFrom && item.Minute <= second)
+            .Select(item => (item.Minute - hoursFrom) / HourSeconds).Distinct()
+            .ToListAsync(cancellationToken);
+        foreach (var hour in marked)
+        {
+            hours[hour] = 0;
+        }
+
+        var minutes = database.SiteTraffic.AsNoTracking()
+            .Where(item => item.Site == alias && item.Minute >= hoursFrom && item.Minute <= second)
+            .Select(item => new { item.Minute, item.People });
+        await foreach (var minute in minutes.AsAsyncEnumerable().WithCancellation(cancellationToken))
+        {
+            var hour = (minute.Minute - hoursFrom) / HourSeconds;
+            hours[hour] = (hours[hour] ?? 0) + minute.People;
+        }
+
+        var busiest = await database.SiteTrafficDays.AsNoTracking()
+            .Where(day => day.Site == alias && day.Day <= today && day.BusiestRequests > 0)
+            .OrderByDescending(day => day.BusiestRequests).ThenBy(day => day.Day)
+            .Select(day => new { day.BusiestRequests, day.BusiestMinute })
+            .FirstOrDefaultAsync(cancellationToken);
+        // The edge counts all the sites at once: since it began, a site nobody asked for is one with no visits.
+        var firstMinute = await database.SiteCountedMinutes.MinAsync(item => (long?)item.Minute, cancellationToken);
+        var firstDay = await database.SiteTrafficDays.MinAsync(day => (int?)day.Day, cancellationToken);
+        var since = new[] { firstMinute is { } minuteAt ? SiteDay.Of(minuteAt) : null, firstDay }.Min();
+        return new SiteVisitsDetail(
+            since is { } day ? Date(day) : null,
+            week.GroupBy(item => item.Country, StringComparer.Ordinal)
+                .Select(group => new SiteCountryCount(group.Key, group.Sum(item => item.People)))
+                .OrderByDescending(item => item.People).ThenBy(item => item.Country, StringComparer.Ordinal)
+                .ToArray(),
+            SiteTime.At(hoursFrom),
+            hours,
+            busiest is null ? null : new SiteBusiest(busiest.BusiestRequests, SiteTime.At(busiest.BusiestMinute)),
+            seen.OrderBy(item => item.Country, StringComparer.Ordinal)
+                .Select(item => new SiteCountrySeen(item.Country, Date(item.Day))).ToArray(),
+            catalog.Home);
+    }
+
+    private static DateOnly Date(int day) => DateOnly.FromDayNumber(Epoch + day);
 
     public async Task<SiteHistory> ReadAsync(ApprovedSite site, SiteWindow window, CancellationToken cancellationToken)
     {
@@ -68,6 +131,7 @@ internal sealed class SiteDetails(SiteReadings readings, TelemetryDbContext data
             }
         }
 
+        var requests = site.IsCounted ? await RequestsAsync(site.Alias, window, first, second, cancellationToken) : null;
         return new SiteHistory
         {
             SchemaVersion = 1,
@@ -77,8 +141,46 @@ internal sealed class SiteDetails(SiteReadings readings, TelemetryDbContext data
             BucketSeconds = window.BucketSeconds,
             Edges = Edges,
             Buckets = taken.Select((answers, index) =>
-                Bucket(SiteTime.At(first + (long)index * window.BucketSeconds), answers, failed[index])).ToArray(),
+                Bucket(SiteTime.At(first + (long)index * window.BucketSeconds), answers, failed[index]) with
+                {
+                    Requests = requests?[index],
+                }).ToArray(),
         };
+    }
+
+    // What visitors asked for in each part, by how it was answered; nothing of a part in which the edge's count never
+    // came.
+    private async Task<SiteRequestCounts?[]> RequestsAsync(
+        string alias, SiteWindow window, long first, long second, CancellationToken cancellationToken)
+    {
+        var counted = new bool[window.Buckets];
+        var marked = await database.SiteCountedMinutes.AsNoTracking()
+            .Where(item => item.Minute >= first && item.Minute <= second)
+            .Select(item => (item.Minute - first) / window.BucketSeconds).Distinct()
+            .ToListAsync(cancellationToken);
+        foreach (var bucket in marked)
+        {
+            counted[bucket] = true;
+        }
+
+        var sums = new int[window.Buckets, 4];
+        var minutes = database.SiteTraffic.AsNoTracking()
+            .Where(item => item.Site == alias && item.Minute >= first && item.Minute <= second)
+            .Select(item => new { item.Minute, item.Answered, item.Moved, item.Missing, item.Failed });
+        await foreach (var minute in minutes.AsAsyncEnumerable().WithCancellation(cancellationToken))
+        {
+            var bucket = (int)((minute.Minute - first) / window.BucketSeconds);
+            counted[bucket] = true;
+            sums[bucket, 0] += minute.Answered;
+            sums[bucket, 1] += minute.Moved;
+            sums[bucket, 2] += minute.Missing;
+            sums[bucket, 3] += minute.Failed;
+        }
+
+        return Enumerable.Range(0, window.Buckets)
+            .Select(bucket => counted[bucket]
+                ? new SiteRequestCounts(sums[bucket, 0], sums[bucket, 1], sums[bucket, 2], sums[bucket, 3]) : null)
+            .ToArray();
     }
 
     private static SiteBucket Bucket(DateTimeOffset startedAt, List<int> answers, int failed)

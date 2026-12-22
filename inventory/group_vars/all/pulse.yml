@@ -118,7 +118,14 @@ pulse_nodes:
 #               Without `direct` a failure cannot be told between the edge and the app
 #   containers  as shown -> container name; the first is the site's own program, whose version and
 #               start are the site's
+#   visits      counted  the edge sends a short line for each request to it to the counter on its own node
+#                        (role pulse_agent): no link, no header but the browser's name, the address cut to
+#                        its network part. The counter keeps counts and nothing that points at a person
+#               none     nothing is sent or counted
+#   other_names  more of the edge's names for the same site; their visits are the site's
 pulse_sites_authority_container: wbss-production-proxy-1
+# The country the lab is in, as two letters: where the arcs on the map of visitors end.
+pulse_sites_home: BG
 pulse_sites:
   - alias: company-site
     name: Company site
@@ -129,6 +136,8 @@ pulse_sites:
     fqdn: "{{ homelab_domain }}"
     path: /
     status: 200
+    visits: counted
+    other_names: ["www.{{ homelab_domain }}"]
     node: node4-laptop
     direct: {port: 443, own_authority: true}
     containers:
@@ -144,6 +153,8 @@ pulse_sites:
     fqdn: "portal.{{ homelab_domain }}"
     path: /
     status: 404          # its own page for somebody without an invitation
+    # Its visitors are invited people: not even counts of them are kept.
+    visits: none
     node: node4-laptop
     direct: {port: 443, own_authority: true}
     containers:
@@ -159,6 +170,7 @@ pulse_sites:
     fqdn: "pulse.{{ homelab_names }}"
     path: /api/v1/overview.json
     status: 200
+    visits: counted
     node: node4-laptop
     direct: {port: "{{ pulse_web_port }}"}
     containers:
@@ -173,6 +185,8 @@ pulse_sites:
     fqdn: "cunningbears.{{ homelab_names }}"
     path: /
     status: 200
+    visits: counted
+    other_names: ["cunningbears-api.{{ homelab_names }}"]
     node: node4-laptop
     direct: {port: 8096}
     containers:
@@ -189,6 +203,7 @@ pulse_sites:
     fqdn: "admin.{{ homelab_names }}"
     path: /
     status: 302          # to its sign-in page
+    visits: counted
     node: node4-laptop
     direct: {port: 443, own_authority: true}
     containers:
@@ -204,6 +219,7 @@ pulse_sites:
     fqdn: "bulgaria.{{ homelab_names }}"
     path: /
     status: 200
+    visits: counted
     node: node4-laptop
     direct: {port: 8095}
     containers:
@@ -223,6 +239,7 @@ pulse_sites:
     fqdn: "git.{{ homelab_names }}"
     path: /api/healthz
     status: 200
+    visits: counted
     node: node3-data
     direct: {port: 3000}
     containers:
@@ -237,6 +254,7 @@ pulse_sites:
     fqdn: "seq.{{ homelab_names }}"
     path: /health
     status: 200
+    visits: counted
     node: node4-laptop
     direct: {port: "{{ seq_ui_port }}"}
     containers:
@@ -250,6 +268,7 @@ pulse_sites:
     fqdn: "cunningbears-seq.{{ homelab_names }}"
     path: /health
     status: 200
+    visits: counted
     node: node4-laptop
     direct: {port: 8096}
     containers:
@@ -263,6 +282,7 @@ pulse_sites:
     fqdn: "vault.{{ homelab_names }}"
     path: /v1/sys/health
     status: 200          # 503 while it is sealed: then nothing can be read from it, so it is down
+    visits: counted
     node: node1-gateway
     containers:
       - {name: Vault, container: vault}
@@ -275,6 +295,7 @@ pulse_sites:
     fqdn: "rabbitmq.{{ homelab_names }}"
     path: /
     status: 200
+    visits: counted
     node: node1-gateway
     direct: {port: 15672}
     containers:

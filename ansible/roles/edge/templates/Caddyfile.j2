@@ -28,7 +28,8 @@
 	}
 	# Caddy's own messages, a failed request among them, carry no address: the company's
 	# invitation and document addresses hold their tokens. The access logs below are
-	# separate loggers, and the company's sites have none.
+	# separate loggers. The company's sites have none but the count of the visits, whose
+	# line has no address either.
 	log {
 		format filter {
 			wrap console
@@ -53,6 +54,37 @@
 	header_up X-Forwarded-For {remote_host}
 	header_up X-Forwarded-Proto {scheme}
 }
+{% if edge_visits %}
+
+# The count of the visits (HomeLab Pulse): a short line for each request to the counter on this
+# node, cut down here. No link, no header but the browser's name, the address cut to its network
+# part. One logger for every site that imports this. The lab's own site checks are left out of
+# every access log of such a site.
+(visits) {
+	@pulse_check header User-Agent "{{ edge_visits_check_agent }}"
+	log_skip @pulse_check
+	log_append ua {http.request.header.User-Agent}
+	log visits {
+		output net unix//run/pulse-visits/caddy.sock {
+			dial_timeout 1s
+			# Caddy starts without the counter and writes these lines to its own log until it is back.
+			soft_start
+		}
+		format filter {
+			fields {
+				request>uri delete
+				request>headers delete
+				request>tls delete
+				request>remote_port delete
+				resp_headers delete
+				user_id delete
+				request>remote_ip ip_mask 24 48
+				request>client_ip ip_mask 24 48
+			}
+		}
+	}
+}
+{% endif %}
 {% if edge_company_site %}
 
 # To the company's own Caddy, under the name asked for: it serves each name with a
@@ -107,6 +139,10 @@
 	# "?" sets it only when the upstream sent none: Gitea sends its own, and the company's
 	# administration a stricter DENY, which this must not loosen.
 	header ?X-Frame-Options "SAMEORIGIN"
+{% if edge_visits and (edge_private_sites | map(attribute='name') | map('regex_replace', '$', '.' ~ homelab_names)
+                       | intersect(edge_visits_names) | length > 0) %}
+	import visits
+{% endif %}
 }
 
 http://:8080 {
@@ -134,14 +170,20 @@ http://:8080 {
 {% if site.redirect is defined %}
 {{ site.fqdn }} {
 	redir https://{{ site.redirect }}{uri} 308
+{% if edge_visits and site.fqdn in edge_visits_names %}
+	import visits
+{% endif %}
 }
 
 {% elif site.company | default(false) %}
-# The company's proxy sends its own security headers and compresses; it is not logged
-# here (see the global log).
+# The company's proxy sends its own security headers and compresses. It has no access log here
+# (see the global log); a counted one sends only the shortened line of the visits.
 {{ site.fqdn }} {
 	header -Server
 	import company_upstream {{ site.fqdn }}
+{% if edge_visits and site.fqdn in edge_visits_names %}
+	import visits
+{% endif %}
 }
 
 {% else %}
@@ -161,6 +203,9 @@ http://:8080 {
 		output stdout
 		format console
 	}
+{% if edge_visits and site.fqdn in edge_visits_names %}
+	import visits
+{% endif %}
 }
 
 {% endif %}

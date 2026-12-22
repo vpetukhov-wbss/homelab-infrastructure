@@ -1,5 +1,13 @@
 import { formatDate } from '@angular/common';
-import { Site, SiteCause, Sites, SiteState } from './sites-contracts';
+import {
+  Site,
+  SiteCause,
+  SiteRequest,
+  SiteRequestCounts,
+  Sites,
+  SiteState,
+  siteResults,
+} from './sites-contracts';
 
 /** What the browser holds without hearing from the receiver is no longer a live reading. */
 export const HOLD_LIMIT_MS = 90_000;
@@ -28,6 +36,51 @@ function validRecent(recent: Site['recent']): boolean {
   );
 }
 
+function amount(value: unknown): value is number {
+  return Number.isSafeInteger(value) && (value as number) >= 0;
+}
+
+/** How many requests were answered in each way. */
+export function validCounts(value: unknown): value is SiteRequestCounts {
+  const counts = value as SiteRequestCounts | null;
+  return (
+    typeof counts === 'object' &&
+    counts !== null &&
+    siteResults.every((result) => amount(counts[result]))
+  );
+}
+
+function validRequest(value: unknown): value is SiteRequest {
+  const request = value as SiteRequest | null;
+  return (
+    typeof request === 'object' &&
+    request !== null &&
+    time(request.at) &&
+    siteResults.includes(request.result) &&
+    (request.from === 'person' || request.from === 'bot' || request.from === 'own') &&
+    typeof request.visit === 'boolean' &&
+    (request.milliseconds === null ||
+      (Number.isFinite(request.milliseconds) && request.milliseconds >= 0)) &&
+    (request.country === null || typeof request.country === 'string')
+  );
+}
+
+/** No traffic is a site without it: so is one of an answer made before the visits were counted. */
+function validTraffic(traffic: Site['traffic'] | undefined): boolean {
+  if (traffic == null) return true;
+  const day = traffic.lastDay;
+  return (
+    validCounts(traffic.lastHour) &&
+    typeof day === 'object' &&
+    day !== null &&
+    amount(day.people) &&
+    amount(day.bots) &&
+    amount(day.own) &&
+    Array.isArray(traffic.recent) &&
+    traffic.recent.every(validRequest)
+  );
+}
+
 function validSite(value: unknown): value is Site {
   const site = value as Site | null;
   return (
@@ -41,7 +94,8 @@ function validSite(value: unknown): value is Site {
     validRecent(site.recent) &&
     counted(site.lastHour) &&
     counted(site.uptime) &&
-    Array.isArray(site.days)
+    Array.isArray(site.days) &&
+    validTraffic(site.traffic)
   );
 }
 
@@ -55,6 +109,7 @@ export function validSites(value: unknown): value is Sites {
     time(snapshot.publishedAt) &&
     time(snapshot.generatedAt) &&
     typeof snapshot.owner === 'boolean' &&
+    (snapshot.countedAt == null || time(snapshot.countedAt)) &&
     Array.isArray(snapshot.sites) &&
     snapshot.sites.every(validSite)
   );
@@ -73,10 +128,19 @@ export function newerSites(current: Sites | undefined, next: Sites): Sites | und
   return Date.parse(next.generatedAt) >= Date.parse(current.generatedAt) ? next : current;
 }
 
-/** The sites as they are now: once nothing has been heard for a while, nobody knows whether they work. */
+/**
+ * The sites as they are now: once nothing has been heard for a while, nobody knows whether they work
+ * or who is asking for them.
+ */
 export function sitesNow(sites: readonly Site[], stale: boolean): readonly Site[] {
   return stale
-    ? sites.map((site) => ({ ...site, state: 'unknown' as const, since: null, cause: null }))
+    ? sites.map((site) => ({
+        ...site,
+        state: 'unknown' as const,
+        since: null,
+        cause: null,
+        traffic: null,
+      }))
     : sites;
 }
 

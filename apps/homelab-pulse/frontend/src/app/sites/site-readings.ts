@@ -1,5 +1,6 @@
 import { httpResource } from '@angular/common/http';
 import { Signal, computed, effect, linkedSignal, untracked } from '@angular/core';
+import { validCounts } from './sites';
 import { SiteDetail, SiteHistory, SiteWindow } from './sites-contracts';
 
 /**
@@ -31,6 +32,28 @@ export function dueAgain(
   return failed || (check !== asked.check && now - asked.at >= keeps);
 }
 
+function moment(value: unknown): boolean {
+  return typeof value === 'string' && Number.isFinite(Date.parse(value));
+}
+
+/** No visits are a site without them: so are those of an answer made before they were counted. */
+function validVisits(visits: SiteDetail['visits'] | undefined): boolean {
+  if (visits == null) return true;
+  const { countries, hours, seen, busiest } = visits;
+  return (
+    Array.isArray(countries) &&
+    countries.every(
+      (item) => typeof item?.country === 'string' && Number.isSafeInteger(item.people),
+    ) &&
+    moment(visits.hoursFrom) &&
+    Array.isArray(hours) &&
+    hours.every((hour) => hour === null || Number.isSafeInteger(hour)) &&
+    Array.isArray(seen) &&
+    seen.every((item) => typeof item?.country === 'string' && moment(item.lastDay)) &&
+    (busiest === null || (Number.isSafeInteger(busiest?.requests) && moment(busiest.at)))
+  );
+}
+
 export function validDetail(detail: SiteDetail, alias: string): boolean {
   return (
     detail.schemaVersion === 1 &&
@@ -39,7 +62,8 @@ export function validDetail(detail: SiteDetail, alias: string): boolean {
     Array.isArray(detail.days) &&
     Array.isArray(detail.outages) &&
     typeof detail.records === 'object' &&
-    detail.records !== null
+    detail.records !== null &&
+    validVisits(detail.visits)
   );
 }
 
@@ -52,7 +76,11 @@ export function validHistory(history: SiteHistory, alias: string, window: SiteWi
     history.edges.length > 1 &&
     history.edges.every((edge, index) => edge > (history.edges[index - 1] ?? 0)) &&
     Array.isArray(history.buckets) &&
-    history.buckets.every((bucket) => bucket.steps?.length === history.edges.length + 1)
+    history.buckets.every(
+      (bucket) =>
+        bucket.steps?.length === history.edges.length + 1 &&
+        (bucket.requests == null || validCounts(bucket.requests)),
+    )
   );
 }
 

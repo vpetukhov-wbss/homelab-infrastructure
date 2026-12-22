@@ -1,0 +1,91 @@
+<div class="panel-heading">
+  <div>
+    <h2>Where visitors come from</h2>
+    <p>
+      {{ span() }}, people only, by the country each address is registered to.
+      @if (recent()) {
+        An arc is someone opening the site right now.
+      }
+    </p>
+  </div>
+</div>
+<div class="world">
+  <div
+    class="map"
+    role="img"
+    [attr.aria-label]="words()"
+    (pointerdown)="point($event)"
+    (pointermove)="point($event)"
+    (pointerleave)="hovered.set(null)"
+  >
+    <svg [attr.viewBox]="'0 0 ' + width + ' ' + height" aria-hidden="true">
+      <path class="land" [attr.d]="land" />
+      @for (mark of marks(); track mark.country) {
+        <circle class="country" [attr.cx]="mark.x" [attr.cy]="mark.y" [attr.r]="mark.radius" />
+      }
+      @for (arc of arcs(); track arc.id) {
+        <path class="arc" pathLength="1" [attr.d]="arc.path" />
+      }
+      @if (home(); as at) {
+        <circle class="home" [attr.cx]="at.x" [attr.cy]="at.y" r="1.7" />
+      }
+    </svg>
+    @if (tip(); as at) {
+      <div
+        class="chart-tooltip"
+        [class.flip]="at.left > 55"
+        [style.--at]="at.left + '%'"
+        [style.top.%]="at.top"
+      >
+        <strong>{{ at.name }}</strong>
+        <ul>
+          <li>
+            Visits<b>{{ count(at.people) }}</b>
+          </li>
+          @if (at.away) {
+            <li>
+              From the lab<b>{{ at.away }}</b>
+            </li>
+          }
+        </ul>
+      </div>
+    }
+  </div>
+  @if (listed().length) {
+    <ol class="rank">
+      @for (item of listed(); track item.country) {
+        <li>
+          {{ item.name }}<b>{{ count(item.people) }}</b
+          ><i aria-hidden="true" [style.--share.%]="item.share"></i>
+        </li>
+      }
+    </ol>
+  } @else {
+    <p class="rank" role="status">No visits by people yet.</p>
+  }
+</div>
+@if (all().length > listed().length) {
+  <details class="chart-table" (toggle)="table.set($any($event.target).open)">
+    <summary>Show all {{ all().length }} countries</summary>
+    @if (table()) {
+      <div>
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Country</th>
+              <th scope="col">Visits</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (item of all(); track item.country) {
+              <tr>
+                <th scope="row">{{ item.name }}</th>
+                <td>{{ count(item.people) }}</td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    }
+  </details>
+}

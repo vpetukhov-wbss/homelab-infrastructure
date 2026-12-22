@@ -49,16 +49,29 @@
         </article>
       }
     }
-    <article class="panel stat">
-      <h2>In the last hour</h2>
-      @if (now.lastHour.checks) {
-        <strong>{{ now.lastHour.answered }}/{{ now.lastHour.checks }}</strong>
-        <p>checks answered, one every {{ everySeconds() }} seconds</p>
-      } @else {
-        <strong class="silent">No checks</strong>
-        <p>one is due every {{ everySeconds() }} seconds</p>
-      }
-    </article>
+    @if (traffic(); as counted) {
+      <article class="panel stat">
+        <h2>Visits in 24 h</h2>
+        <strong>{{ counted.visits }}</strong>
+        <p>{{ counted.who }}</p>
+      </article>
+      <article class="panel stat">
+        <h2>Requests</h2>
+        <strong>{{ counted.requests }}</strong>
+        <p>{{ counted.how }}</p>
+      </article>
+    } @else {
+      <article class="panel stat">
+        <h2>In the last hour</h2>
+        @if (now.lastHour.checks) {
+          <strong>{{ now.lastHour.answered }}/{{ now.lastHour.checks }}</strong>
+          <p>checks answered, one every {{ everySeconds() }} seconds</p>
+        } @else {
+          <strong class="silent">No checks</strong>
+          <p>one is due every {{ everySeconds() }} seconds</p>
+        }
+      </article>
+    }
     <article class="panel stat">
       <h2>Uptime</h2>
       @if (uptime(); as text) {
@@ -88,6 +101,20 @@
       [failed]="history.failed()"
       [(window)]="window"
     />
+    @if (untold(); as words) {
+      <p class="wide untold">{{ words }}</p>
+    }
+    @if (visits(); as seen) {
+      <app-requests-panel class="wide" [history]="history.value()" [failed]="history.failed()" />
+      @if (now.access === 'public') {
+        <app-world-panel
+          [visits]="seen"
+          [recent]="now.traffic?.recent ?? null"
+          [generatedAt]="generatedAt()"
+        />
+        <app-week-panel class="side" [visits]="seen" [generatedAt]="generatedAt()" />
+      }
+    }
     @if (detail.value(); as more) {
       @if (more.containers; as containers) {
         <app-containers-panel [containers]="containers" />

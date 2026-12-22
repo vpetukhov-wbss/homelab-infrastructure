@@ -16,7 +16,8 @@ internal static class SiteSamples
     private static readonly int[] Loads = [0, 0, 0];
     private static readonly string[] CpuCounters = ["user", "nice", "system", "idle", "iowait", "irq", "softirq", "steal"];
 
-    // Three sites: one open to all, one whose detail is the owner's, one that is private.
+    // Three sites: one open to all, one whose detail is the owner's, one that is private. The edge counts the
+    // requests to all three.
     public static Dictionary<string, string?> Catalog() => new(StringComparer.Ordinal)
     {
         ["Dashboard:PublicNodes:demo-a:Alias"] = "controller",
@@ -24,6 +25,8 @@ internal static class SiteSamples
         ["Dashboard:OwnerNetworks:0"] = "10.44.0.0/24",
         ["Dashboard:OwnerNetworks:1"] = "10.44.1.0/24",
         ["Dashboard:SiteChecker"] = "demo-a",
+        ["Dashboard:SiteCounter"] = "demo-b",
+        ["Dashboard:SiteHome"] = "BG",
         ["Dashboard:Sites:0:Alias"] = "shop",
         ["Dashboard:Sites:0:Name"] = "Open shop",
         ["Dashboard:Sites:0:About"] = "Sells things",
@@ -32,6 +35,7 @@ internal static class SiteSamples
         ["Dashboard:Sites:0:Detail"] = "full",
         ["Dashboard:Sites:0:Url"] = "https://shop.example.test/",
         ["Dashboard:Sites:0:Node"] = "controller",
+        ["Dashboard:Sites:0:Visits"] = "counted",
         ["Dashboard:Sites:0:Containers:0:Name"] = "Web",
         ["Dashboard:Sites:0:Containers:0:Node"] = "controller",
         ["Dashboard:Sites:0:Containers:0:Source"] = "k-shop-web",
@@ -47,6 +51,7 @@ internal static class SiteSamples
         ["Dashboard:Sites:1:Detail"] = "status",
         ["Dashboard:Sites:1:Url"] = "https://firm.example.test/",
         ["Dashboard:Sites:1:Node"] = "controller",
+        ["Dashboard:Sites:1:Visits"] = "counted",
         ["Dashboard:Sites:1:Containers:0:Name"] = "Firm web",
         ["Dashboard:Sites:1:Containers:0:Node"] = "controller",
         ["Dashboard:Sites:1:Containers:0:Source"] = "k-firm-web",
@@ -59,6 +64,7 @@ internal static class SiteSamples
         ["Dashboard:Sites:2:Detail"] = "full",
         ["Dashboard:Sites:2:Url"] = "https://safe.example.test/",
         ["Dashboard:Sites:2:Node"] = "edge",
+        ["Dashboard:Sites:2:Visits"] = "counted",
         ["Dashboard:Sites:2:Containers:0:Name"] = "Keeper",
         ["Dashboard:Sites:2:Containers:0:Node"] = "edge",
         ["Dashboard:Sites:2:Containers:0:Source"] = "k-safe",
@@ -117,7 +123,59 @@ internal static class SiteSamples
         return container;
     }
 
-    public static string Sample(DateTimeOffset at, JsonObject? sites = null, JsonObject? containers = null)
+    // What the edge counted of each site: its minutes, its days and its last requests.
+    public static JsonObject Counted(JsonObject[]? minutes = null, JsonObject[]? days = null, JsonObject[]? requests = null)
+    {
+        var site = new JsonObject();
+        foreach (var (name, items) in new[] { ("minutes", minutes), ("days", days), ("requests", requests) })
+        {
+            if (items is not null)
+            {
+                site[name] = new JsonArray(items.Select(item => (JsonNode)item).ToArray());
+            }
+        }
+
+        return site;
+    }
+
+    public static JsonObject Minute(
+        DateTimeOffset at, int answered = 0, int moved = 0, int missing = 0, int failed = 0, int people = 0, int bots = 0, int own = 0) =>
+        new()
+        {
+            ["at"] = Stamp(at.AddSeconds(-at.Second)), ["answered"] = answered, ["moved"] = moved, ["missing"] = missing,
+            ["failed"] = failed, ["people"] = people, ["bots"] = bots, ["own"] = own,
+        };
+
+    public static JsonObject Day(DateTimeOffset at, params (string Country, int People)[] countries) => new()
+    {
+        ["date"] = at.UtcDateTime.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
+        ["countries"] = new JsonObject(countries.Select(item => KeyValuePair.Create(item.Country, (JsonNode?)item.People))),
+    };
+
+    public static JsonObject Request(
+        DateTimeOffset at, string result = "answered", string from = "person", bool visit = false, double? ms = 12.5, string? country = null)
+    {
+        var request = new JsonObject
+        {
+            ["at"] = at.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", System.Globalization.CultureInfo.InvariantCulture),
+            ["result"] = result,
+            ["from"] = from,
+            ["visit"] = visit,
+        };
+        if (ms is { } taken)
+        {
+            request["ms"] = taken;
+        }
+
+        if (country is not null)
+        {
+            request["country"] = country;
+        }
+
+        return request;
+    }
+
+    public static string Sample(DateTimeOffset at, JsonObject? sites = null, JsonObject? containers = null, JsonObject? visits = null)
     {
         var values = new JsonObject
         {
@@ -141,6 +199,11 @@ internal static class SiteSamples
         if (containers is not null)
         {
             values["siteContainers"] = new JsonObject { ["status"] = "available", ["observedAt"] = Stamp(at), ["containers"] = containers.DeepClone() };
+        }
+
+        if (visits is not null)
+        {
+            values["visits"] = new JsonObject { ["status"] = "available", ["observedAt"] = Stamp(at), ["sites"] = visits.DeepClone() };
         }
 
         return new JsonObject

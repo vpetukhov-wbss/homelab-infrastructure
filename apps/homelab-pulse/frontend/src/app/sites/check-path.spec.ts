@@ -24,6 +24,7 @@ function site(extra: Partial<Site> = {}): Site {
     memory: null,
     runningSince: null,
     version: null,
+    traffic: null,
     ...extra,
   };
 }

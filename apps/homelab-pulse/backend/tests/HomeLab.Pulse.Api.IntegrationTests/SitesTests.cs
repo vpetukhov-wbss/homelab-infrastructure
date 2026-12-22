@@ -652,14 +652,18 @@ public sealed class SitesTests : IDisposable
     [Fact]
     public async Task WhatTheAgentsOwnCollectorsReadIsAccepted()
     {
-        await using var app = new PulseApiFactory(DatabasePath, dashboard: Catalog());
+        var catalog = Catalog();
+        catalog["Dashboard:SiteCounter"] = "demo-a";
+        await using var app = new PulseApiFactory(DatabasePath, dashboard: catalog);
         app.UseKestrel(0);
         using var client = app.CreateClient();
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         await PythonAgentFixture.SendAsync(client.BaseAddress!, deadline.Token, applicationsDirectory: Path.Combine(_temporary.FullName, "agent-files"));
 
         await using var owner = Listen(client, Owner);
-        var shop = Site(await WaitAsync(client, Owner, root => State(root, "shop") == "up"), "shop");
+        // The count of the visits is taken out of the sample after the checks.
+        var shop = Site(await WaitAsync(client, Owner, root => State(root, "shop") == "up"
+            && Site(root, "shop").GetProperty("traffic").ValueKind == JsonValueKind.Object), "shop");
         Assert.Equal(12, shop.GetProperty("lastCheck").GetProperty("milliseconds").GetDouble());
         Assert.Equal(1.5, shop.GetProperty("lastCheck").GetProperty("parts").GetProperty("lookup").GetDouble());
         Assert.Equal(2099, shop.GetProperty("certificateExpiresAt").GetDateTimeOffset().Year);
@@ -667,6 +671,16 @@ public sealed class SitesTests : IDisposable
         Assert.Equal(JsonValueKind.Null, shop.GetProperty("memory").ValueKind);
         Assert.Equal(JsonValueKind.Null, shop.GetProperty("runningSince").ValueKind);
         Assert.Equal("abcdef1", shop.GetProperty("version").GetProperty("name").GetString());
+        // As the agent's own counter counted the edge's lines.
+        var traffic = shop.GetProperty("traffic");
+        Assert.Equal("""{"answered":2,"moved":1,"missing":1,"failed":0}""", traffic.GetProperty("lastHour").GetRawText());
+        Assert.Equal("""{"people":1,"bots":1,"own":1}""", traffic.GetProperty("lastDay").GetRawText());
+        var recent = traffic.GetProperty("recent").EnumerateArray().ToArray();
+        Assert.Equal(4, recent.Length);
+        Assert.Equal(["BG", null, null, null], recent.Select(request => request.GetProperty("country").GetString()));
+        Assert.Equal(12.5, recent[0].GetProperty("milliseconds").GetDouble());
+        var (_, detail) = await GetAsync(client, "/api/v1/sites/shop.json", Owner);
+        Assert.Equal("""[{"country":"BG","people":1}]""", detail.GetProperty("visits").GetProperty("countries").GetRawText());
     }
 
     [Fact]
@@ -693,6 +707,12 @@ public sealed class SitesTests : IDisposable
     [InlineData("Dashboard:Sites:0:Containers:1:Main", "true")]
     [InlineData("Dashboard:SiteChecker", null)]
     [InlineData("Dashboard:SiteChecker", "nobody")]
+    // Visits counted without the edge that counts them would be zeros nobody counted.
+    [InlineData("Dashboard:SiteCounter", null)]
+    [InlineData("Dashboard:SiteCounter", "nobody")]
+    [InlineData("Dashboard:Sites:0:Visits", "yes")]
+    [InlineData("Dashboard:SiteHome", "bg")]
+    [InlineData("Dashboard:SiteHome", "BGR")]
     [InlineData("Dashboard:OwnerNetworks:0", "0.0.0.0/0")]
     [InlineData("Dashboard:OwnerNetworks:0", "10.0.0.0/7")]
     [InlineData("Dashboard:OwnerNetworks:0", "198.51.100.0/24")]

@@ -14,12 +14,15 @@
     <Content Include="../../../agent/src/pulse_agent/models.py" Link="Fixtures/pulse_agent/models.py" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../../agent/src/pulse_agent/transport.py" Link="Fixtures/pulse_agent/transport.py" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../../agent/src/pulse_agent/snapshots.py" Link="Fixtures/pulse_agent/snapshots.py" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../../agent/src/pulse_agent/countries.py" Link="Fixtures/pulse_agent/countries.py" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../../agent/src/pulse_agent/visits_counter.py" Link="Fixtures/pulse_agent/visits_counter.py" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../../agent/src/pulse_agent/collectors/__init__.py" Link="Fixtures/pulse_agent/collectors/__init__.py" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../../agent/src/pulse_agent/collectors/docker.py" Link="Fixtures/pulse_agent/collectors/docker.py" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../../agent/src/pulse_agent/collectors/releases.py" Link="Fixtures/pulse_agent/collectors/releases.py" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../../agent/src/pulse_agent/collectors/pipelines.py" Link="Fixtures/pulse_agent/collectors/pipelines.py" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../../agent/src/pulse_agent/collectors/sites.py" Link="Fixtures/pulse_agent/collectors/sites.py" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../../agent/src/pulse_agent/collectors/site_containers.py" Link="Fixtures/pulse_agent/collectors/site_containers.py" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../../agent/src/pulse_agent/collectors/visits.py" Link="Fixtures/pulse_agent/collectors/visits.py" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="../../src/HomeLab.Pulse.Api/HomeLab.Pulse.Api.csproj" />
   </ItemGroup>
 </Project>

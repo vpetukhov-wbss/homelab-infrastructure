@@ -22,6 +22,7 @@ function bucket(counts: Record<number, number>, median: number | null, failed = 
     steps,
     median,
     p90: median,
+    requests: null,
   };
 }
 

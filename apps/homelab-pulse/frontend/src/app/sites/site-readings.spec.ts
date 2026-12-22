@@ -11,6 +11,7 @@ const detail: SiteDetail = {
   days: [],
   outages: [],
   records: { countingSince: null, fastest: null, slowest: null, longestRun: null },
+  visits: null,
 };
 
 const history: SiteHistory = {
@@ -28,6 +29,7 @@ const history: SiteHistory = {
       steps: [0, 0, 0],
       median: null,
       p90: null,
+      requests: null,
     },
   ],
 };
@@ -72,6 +74,44 @@ describe('An answer about one site', () => {
     expect(validHistory({ ...history, edges: [5] }, 'first', '1h')).toBe(false);
     const short = [{ ...history.buckets[0], steps: [0, 0] }];
     expect(validHistory({ ...history, buckets: short }, 'first', '1h')).toBe(false);
+  });
+
+  it('is read with the visits where they are counted, and refused when they are broken', () => {
+    const visits: NonNullable<SiteDetail['visits']> = {
+      countingSince: '2026-12-20',
+      countries: [{ country: 'BG', people: 3 }],
+      hoursFrom: '2026-11-23T13:00:00Z',
+      hours: [null, 0, 2],
+      busiest: { requests: 14, at: '2026-12-21T10:31:00Z' },
+      seen: [{ country: 'BG', lastDay: '2026-12-21' }],
+      home: 'BG',
+    };
+    expect(validDetail({ ...detail, visits }, 'first')).toBe(true);
+    expect(validDetail({ ...detail, visits: { ...visits, busiest: null } }, 'first')).toBe(true);
+    for (const change of [
+      { countries: null },
+      { countries: [{ country: 'BG' }] },
+      { hoursFrom: 'then' },
+      { hours: ['2'] },
+      { busiest: { requests: 1.5, at: '2026-12-21T10:31:00Z' } },
+      { seen: [{ country: 'BG', lastDay: 'today' }] },
+    ]) {
+      expect(validDetail({ ...detail, visits: { ...visits, ...change } as never }, 'first')).toBe(
+        false,
+      );
+    }
+    const counted = { answered: 3, moved: 0, missing: 1, failed: 0 };
+    const bucket = history.buckets[0];
+    expect(
+      validHistory({ ...history, buckets: [{ ...bucket, requests: counted }] }, 'first', '1h'),
+    ).toBe(true);
+    expect(
+      validHistory(
+        { ...history, buckets: [{ ...bucket, requests: { ...counted, failed: -1 } }] },
+        'first',
+        '1h',
+      ),
+    ).toBe(false);
   });
 });
 

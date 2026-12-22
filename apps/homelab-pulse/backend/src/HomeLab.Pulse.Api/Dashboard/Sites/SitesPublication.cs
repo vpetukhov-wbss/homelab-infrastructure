@@ -25,6 +25,7 @@ internal sealed class SitesPublication(SiteCatalog catalog, PulseBroadcastWorker
             GeneratedAt = now,
             Owner = true,
             EverySeconds = CheckSeconds,
+            CountedAt = projection.CountedAt,
             Sites = projection.Sites,
         };
         // Held a little longer than it is true, for the worker to replace it; if it cannot, there is no answer.

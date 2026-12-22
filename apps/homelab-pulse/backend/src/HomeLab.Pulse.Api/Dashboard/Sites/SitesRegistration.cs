@@ -10,6 +10,7 @@ internal static class SitesRegistration
         services.AddSingleton<SiteAnswers>();
         services.AddSingleton<SitesPublication>();
         services.AddScoped<SiteRecorder>();
+        services.AddScoped<SiteTrafficRecorder>();
         services.AddScoped<SitesProjection>();
         services.AddScoped<SiteDetails>();
         services.AddScoped<SiteRetention>();

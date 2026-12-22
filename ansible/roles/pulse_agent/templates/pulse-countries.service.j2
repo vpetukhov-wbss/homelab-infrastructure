@@ -1,0 +1,53 @@
+[Unit]
+Description=Rebuild the table of countries for HomeLab Pulse's count of the visits
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=pulse-visits
+Group=pulse-agent
+WorkingDirectory=/opt/pulse-agent
+# Downloads the five registries' public lists (about 30 MB) and writes the table next to the
+# counter's counts; the counter reads it again within five minutes. A failed or thin download leaves
+# the table from before in place.
+ExecStart={{ pulse_agent_python_path }} -B -m pulse_agent.countries /var/lib/pulse-visits
+StateDirectory=pulse-visits
+StateDirectoryMode=0750
+UMask=0027
+TimeoutStartSec=15min
+MemoryMax=256M
+TasksMax=16
+Nice=10
+IOSchedulingClass=idle
+CapabilityBoundingSet=
+NoNewPrivileges=true
+# It reaches the registries' public servers and nothing private, so a flaw in reading their lists
+# cannot be turned on this machine, its overlay or its LAN. Only the resolver's stub
+# (systemd-resolved, 127.0.0.53) is let through. IPAddressAllow wins over IPAddressDeny.
+# IPv4 only: the deny list below cannot name every global IPv6 prefix, and the name is resolved by the stub.
+RestrictAddressFamilies=AF_INET
+IPAddressDeny=0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 192.168.0.0/16 224.0.0.0/3 ::/128 ::1/128 fc00::/7 fe80::/10 ff00::/8
+IPAddressAllow=127.0.0.53
+PrivateDevices=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectProc=invisible
+ProcSubset=pid
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+InaccessiblePaths=-/etc/pulse-agent -/var/lib/pulse-agent -/run/docker.sock -/run/pulse-smart -/run/pulse-docker -/run/pulse-actions -/run/pulse-volume -/run/pulse-pipelines -/run/pulse-sites -/run/pulse-visits -/srv -/opt/homelab -/var/lib/homelab-deploy

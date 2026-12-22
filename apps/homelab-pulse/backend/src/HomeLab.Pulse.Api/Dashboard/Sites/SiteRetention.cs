@@ -4,7 +4,8 @@ using Microsoft.EntityFrameworkCore;
 
 namespace HomeLab.Pulse.Api.Dashboard.Sites;
 
-// Each check for 35 days, enough for the longest window; the days and the outages for 400.
+// Each check, and each minute of the visits, for 35 days, enough for the longest window; the days, the outages and
+// the countries for 400.
 internal sealed partial class SiteRetention(TelemetryDbContext database, TimeProvider clock, ILogger<SiteRetention> logger)
 {
     private const int CheckDays = 35;
@@ -29,6 +30,15 @@ internal sealed partial class SiteRetention(TelemetryDbContext database, TimePro
             // Whole days, of both: an outage of a day that is still counted would be missing from its longest run.
             await database.SiteDays.Where(day => day.Day < oldestDay).ExecuteDeleteAsync(cancellationToken);
             await database.SiteBreaks.Where(item => item.EndedAt < oldestDay * SiteDay.Seconds).ExecuteDeleteAsync(cancellationToken);
+            // By site, as the key goes: each delete reads only what it deletes.
+            foreach (var site in await database.SiteTrafficDays.Select(day => day.Site).Distinct().ToListAsync(cancellationToken))
+            {
+                await database.SiteTraffic.Where(item => item.Site == site && item.Minute < checks).ExecuteDeleteAsync(cancellationToken);
+            }
+
+            await database.SiteCountedMinutes.Where(item => item.Minute < checks).ExecuteDeleteAsync(cancellationToken);
+            await database.SiteTrafficDays.Where(day => day.Day < oldestDay).ExecuteDeleteAsync(cancellationToken);
+            await database.SiteVisitCountries.Where(day => day.Day < oldestDay).ExecuteDeleteAsync(cancellationToken);
         }
         catch (SqliteException exception)
         {

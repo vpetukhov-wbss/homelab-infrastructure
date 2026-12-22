@@ -5,11 +5,13 @@ import {
   dotScale,
   dotsInWindow,
   laneDots,
+  laneRequests,
   laneText,
   laneX,
   nearestDot,
+  requestsText,
 } from './lanes';
-import { SiteRecent } from './sites-contracts';
+import { SiteRecent, SiteRequest, SiteTraffic } from './sites-contracts';
 
 const recent: SiteRecent = {
   at: '2026-12-21T11:59:50Z',
@@ -63,5 +65,51 @@ describe('The lanes', () => {
     expect(laneText(dots, 0)).toBe('3 checks in the last five minutes, 1 failed');
     expect(laneText(dots.slice(-1), 0)).toBe('1 check in the last five minutes, all answered');
     expect(laneText(dots, 400)).toBe('no checks in the last five minutes');
+  });
+});
+
+describe('The requests on the lanes', () => {
+  const request = (at: string, change: Partial<SiteRequest> = {}): SiteRequest => ({
+    at,
+    result: 'answered',
+    milliseconds: 12.5,
+    from: 'person',
+    visit: false,
+    country: null,
+    ...change,
+  });
+  const traffic: SiteTraffic = {
+    lastHour: { answered: 3, moved: 1, missing: 1, failed: 0 },
+    lastDay: { people: 1, bots: 1, own: 0 },
+    recent: [
+      request('2026-12-21T11:54:00.000Z'),
+      request('2026-12-21T11:59:40.250Z', { result: 'missing', from: 'bot', milliseconds: null }),
+      request('2026-12-21T11:59:50.500Z', { visit: true, country: 'BG' }),
+      // The edge's clock runs a little ahead of the receiver's.
+      request('2026-12-21T12:00:01.000Z', { result: 'moved' }),
+    ],
+  };
+  const requests = laneRequests(traffic, '2026-12-21T12:00:00Z');
+
+  it('ages every request by the edge’s clock, and none below nothing', () => {
+    expect(requests.map((item) => item.age)).toEqual([360, 19.75, 9.5, 0]);
+    expect(requests[2]).toMatchObject({ result: 'answered', visit: true, country: 'BG' });
+    expect(requests[1].milliseconds).toBeNull();
+    expect(laneRequests(null, '2026-12-21T12:00:00Z')).toEqual([]);
+  });
+
+  it('finds a request under the pointer as it finds a check', () => {
+    const x = laneX(9.5, 510);
+    expect(nearestDot(requests, x + 3, 510, 0)?.country).toBe('BG');
+  });
+
+  it('says how many came and how they were answered', () => {
+    expect(requestsText(requests, 0)).toBe(
+      '3 requests in the last five minutes: 1 answered, 1 moved, 1 not found',
+    );
+    expect(requestsText(requests.slice(2, 3), 0)).toBe(
+      '1 request in the last five minutes, all answered',
+    );
+    expect(requestsText(requests, 400)).toBe('no requests in the last five minutes');
   });
 });

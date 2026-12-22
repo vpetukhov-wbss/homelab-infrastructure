@@ -251,8 +251,29 @@
        != (pulse_sites | selectattr('access', 'equalto', 'public') | map(attribute='alias') | list)
     or (private_words | select('in', pulse_public_sites.content) | list | length) > 0
     or (status_only | map('dict2items') | sum(start=[])
-        | selectattr('key', 'in', ['url', 'node', 'cause', 'memory', 'runningSince', 'version'])
+        | selectattr('key', 'in', ['url', 'node', 'cause', 'memory', 'runningSince', 'version', 'traffic'])
         | rejectattr('value', 'none') | list | length) > 0
+  when: not ansible_check_mode
+
+# Of a site that tells a stranger only whether it works, not its visitors either: neither on its page
+# nor in its history.
+- name: Check that a stranger is not told the visits to a site that shows only its status
+  ansible.builtin.uri:
+    url: "http://{{ wg_overlay_ip }}:{{ pulse_web_port }}/api/v1/sites/{{ item.0.alias }}{{ item.1 }}.json"
+    headers:
+      X-Forwarded-For: 192.0.2.1
+    return_content: true
+  register: pulse_public_site_visits
+  loop: >-
+    {{ pulse_sites | selectattr('access', 'equalto', 'public') | selectattr('detail', 'equalto', 'status')
+       | product(['', '/24h']) | list }}
+  loop_control:
+    label: "{{ item.0.alias }}{{ item.1 }}"
+  failed_when: >-
+    pulse_public_site_visits.status != 200
+    or pulse_public_site_visits.json.visits | default(none) is not none
+    or (pulse_public_site_visits.json.buckets | default([]) | map(attribute='requests', default=none)
+        | reject('none') | list | length) > 0
   when: not ansible_check_mode
 
 # The agents queue their samples while the receiver starts; within a minute every node

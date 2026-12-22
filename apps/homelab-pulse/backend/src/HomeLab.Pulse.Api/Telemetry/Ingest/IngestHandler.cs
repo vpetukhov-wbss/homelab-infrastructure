@@ -6,7 +6,7 @@ using HomeLab.Pulse.Api.Telemetry.Persistence;
 namespace HomeLab.Pulse.Api.Telemetry.Ingest;
 
 internal sealed class IngestHandler(
-    TelemetryValidator validator, ITelemetryStore store, SiteRecorder sites, TimeProvider clock)
+    TelemetryValidator validator, ITelemetryStore store, SiteRecorder sites, SiteTrafficRecorder visits, TimeProvider clock)
 {
     private static readonly JsonDocumentOptions JsonOptions = new()
     {
@@ -41,26 +41,33 @@ internal sealed class IngestHandler(
                 return IngestResult.StorageUnavailable;
             }
 
-            await sites.RecordAsync(
-                new SiteSample(agentId, observedAt, receivedAt, document.RootElement.GetProperty("values")), cancellationToken);
+            var accepted = new SiteSample(agentId, observedAt, receivedAt, document.RootElement.GetProperty("values"));
+            await sites.RecordAsync(accepted, cancellationToken);
+            await visits.RecordAsync(accepted, cancellationToken);
             return IngestResult.Accepted;
         }
     }
 
     // The site sections have tables of their own. Kept in every raw sample for a week as well, with each check
-    // four times, they would take half as much again as everything else.
+    // four times and each minute of the visits ten, they would take half as much again as everything else.
+    private static readonly string[] SiteSections =
+        [SiteRecorder.ChecksSection, SiteRecorder.ContainersSection, SiteTrafficRecorder.Section];
+
     private static string WithoutSites(JsonElement root)
     {
         var values = root.GetProperty("values");
-        if (!values.TryGetProperty(SiteRecorder.ChecksSection, out _) && !values.TryGetProperty(SiteRecorder.ContainersSection, out _))
+        if (!Array.Exists(SiteSections, section => values.TryGetProperty(section, out _)))
         {
             return root.GetRawText();
         }
 
         var sample = JsonObject.Create(root)!;
         var kept = sample["values"]!.AsObject();
-        kept.Remove(SiteRecorder.ChecksSection);
-        kept.Remove(SiteRecorder.ContainersSection);
+        foreach (var section in SiteSections)
+        {
+            kept.Remove(section);
+        }
+
         return sample.ToJsonString();
     }
 }
