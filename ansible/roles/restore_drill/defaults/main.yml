@@ -32,5 +32,7 @@ restore_drill_seq: "{{ vault_seq_secret_key is defined }}"
 
 # WBSS Content Studio's data and keys: its own copies on node3 (role studio_backup), restored into a
 # throwaway PostgreSQL and a throwaway app of the live one's image, on a network that leads nowhere, and
-# asked what the owner's browser asks. Runs once Studio is deployed.
-restore_drill_studio: "{{ deploy_studio_repo is defined }}"
+# asked what the owner's browser asks. Runs once Studio is commissioned: deployed, backed up and enrolled
+# in the deployer (deploy_studio_enabled in inventory/hosts.yml), the same switch as the alert on its
+# backup's age and the copies on the USB sticks.
+restore_drill_studio: "{{ deploy_studio_enabled | default(false) | bool }}"

@@ -233,6 +233,15 @@ owner can unseal it. Checked live:
 This was step 1 of the page: the checks and the containers. Step 2, the visits and the map, is
 [below](#sites-visits-and-the-map).
 
+**Content Studio, the twelfth site** (2026-12-22): `studio`, access `private`, so a stranger's list has the same four sites
+and its page answers 404, as for Vault and Gitea. It is asked through the edge only (`/health/ready`, expecting 200) and has no
+`direct` check: the app admits node1's Caddy and no other peer, so Pulse cannot ask it past the edge. Its visits are `none` (it is
+not on the map). The page lists both containers, the app against its 2048 MiB ceiling and the database against 512. Applied with
+`playbooks/pulse.yml --limit node4-laptop` (the deployer's timer stopped around it): the run's own waits for the applications,
+releases, pipelines and sites passed, and the owner's view showed 12 sites with `studio` up. Its application (`studio`, two
+containers), release and pipeline card are public like the company site's, with successful releases only: the three lines
+that remove them are in `pulse.yml` ([posture](../security/posture.md#content-studio)).
+
 The Sites screen (`/sites`) has a section for every portal and site, and `/sites/<alias>` a screen
 for one: whether it works and since when, how fast it answered (now, and over an hour, a day, a week
 and 30 days), the days with and without outages, the outages and where each one broke, the
@@ -314,7 +323,7 @@ start are the site's. The page's own code does not change.
 **Check** (the role checks the second on every run):
 ~~~bash
 curl -s http://10.44.0.4:8088/api/v1/sites.json | jq '.owner, [.sites[] | {alias, state, cause}]'
-# Expect: true and 11 sites
+# Expect: true and 12 sites (11 before Content Studio, 2026-12-22)
 curl -s -H 'X-Forwarded-For: 192.0.2.1' http://10.44.0.4:8088/api/v1/sites.json | jq '.owner, [.sites[].alias]'
 # Expect: false and company-site, recipients-portal, pulse, cunning-bears
 ~~~
@@ -662,7 +671,8 @@ the dashboard. The receiver restarts when the catalog or a hardware profile chan
   name: the receiver compares them without case and refuses to start.
 - Containers: at most eight per node, public alias to exact container name.
 - Applications: at most eight per node, public alias to `{project, containers}`: the Compose
-  project name and how many containers it runs when healthy.
+  project name and how many containers it runs when healthy. On node4: the company site, the
+  archive, MongoDB, Pulse and (since 2026-12-22) `studio`.
 - Releases: public alias to `{app, detail, pipeline}`: an app of the deployer on that node, `detail`
   `releases` or `all`, and `pipeline: true` to give it a card on the Pipelines screen. Use the
   application's alias to show the release beside it.

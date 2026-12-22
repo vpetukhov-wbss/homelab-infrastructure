@@ -4,7 +4,7 @@
 > its password lives. No secret is written here. Owned together with the service catalog in
 > [architecture/overview.md](architecture/overview.md); update both when a service moves.
 
-Обновено: **2026-12-15**.
+Обновено: **2026-12-22**.
 
 Всичко е само през **WireGuard**: включи тунела на устройството си. Без него нищо от
 това не отговаря, а от интернет и от локалната мрежа не отговаря никога. Между самите
@@ -51,6 +51,7 @@ MongoDB е в друг файл: в командата горе напиши `mo
 | The Cunning Bears (тестово копие) | публично `https://cunningbears.homelab.<домейна>` (от 2026-12-13); Seq `https://cunningbears-seq.homelab.<домейна>`, само през WireGuard | администратор: точка 15 в [owner-checklist.md](owner-checklist.md); Seq: `admin` | в `first-sign-in.txt` на node4 |
 | LocalStack (AWS за разработка) | `http://10.44.0.4:4566` | ключове `test` / `test` (приема всякакви) | — |
 | Seq (сървър за логове) | интерфейс и REST API: `https://seq.homelab.<домейна>` (от 2026-12-15; в браузър само с `https://`) или `http://10.44.0.4:8097`; за пращане на логове: `http://10.44.0.4:5341`; само през WireGuard (точка 16 в [owner-checklist.md](owner-checklist.md)) | `admin` | паролата и ключовете по източници: `scripts/show-passwords.sh`, в твой терминал на node4 |
+| WBSS Content Studio (видео студио) | `https://studio.homelab.<домейна>/produce` (от 2026-12-22), само през WireGuard и само по името | един код за достъп, без име и регистрация | редът в `/srv/studio/login.env` на node4: в твой терминал, не през Claude (точка 18 в [owner-checklist.md](owner-checklist.md)) |
 | Pulse (табло за наблюдение) | `http://10.44.0.4:8088`; публично `https://pulse.homelab.<домейна>` (от 2026-12-07) | — (само за четене) | — |
 | Сайтът на фирмата | публично `https://<домейна>` и порталът за получатели `https://portal.<домейна>` (от 2026-12-07); `https://www.<домейна>` пренасочва към `https://<домейна>` | — | — |
 | Сайтът на фирмата, администрация | `https://admin.homelab.<домейна>`, само през WireGuard | още няма акаунт (правите го заедно с Claude) | — |
@@ -95,6 +96,15 @@ Claude я сменя с ключа от хартията.
 Bears има свой собствен Seq (`https://cunningbears-seq.homelab.<домейна>`): той е отделен
 от този и остава, докато копието не се премести на новия (решено на 2026-12-15, още не е
 направено). Ключовете и новите източници: [runbook](runbooks/seq.md#sources-and-keys).
+
+**WBSS Content Studio:** видео студиото на проекта ти, пуснато на 2026-12-22 на node4 (версия
+`cc19596` на частното repo). Отваря се само през WireGuard и само по името. По адреса на node4
+(`http://10.44.0.4:5187`) не се отваря, нарочно: този порт отговаря само на Caddy на node1.
+Входът е един код за достъп; редът с него четеш сам в терминал на node4. Засега работи само в
+режим на симулация: пробните видеа се правят с локалния глас на проекта, без поръчки в магазин и
+без кредити в ElevenLabs. Реалният запис иска твоите стъпки
+([runbook](runbooks/studio.md#real-recording)). Данните, видеата и ключовете на сесиите се
+копират всяка нощ, криптирани, на node3 и на флашките, 14 дни ([runbook](runbooks/studio.md#backup)).
 
 **Pulse:** от 2026-12-07 показва и четирите машини (с имена `gateway`, `data-1`,
 `data-2`, `controller`) и 19 услуги. Не праща аларми: те идват както досега, от ntfy.

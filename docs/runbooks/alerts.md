@@ -34,6 +34,7 @@ numbers, never a path in a home directory, a journal line or a user name.
 | Vault | node1 | sealed, or not answering |
 | Backup age | node1; node3 | the newest archive (node1), copy or export (node3) older than 26 h |
 | Seq copy age | node3, only where the Seq secrets exist (`vault_seq_secret_key` is defined) | the newest `seq-config-*.seqbac.enc` in `/srv/company-backups` older than 26 h |
+| Studio copy age | node3, only once Content Studio is switched on (`deploy_studio_enabled`) | the newest `studio-data-*.tar.enc` in `/srv/company-backups` older than 26 h. The container check also covers Studio's two containers; one that falls inside the few seconds of the app's nightly pause (23:00 UTC) is reported as **paused**, and then as recovered ([studio](studio.md#backup)) |
 
 **Not covered:** silence from the whole house (power, Internet). That needs an outside
 heartbeat such as healthchecks.io, which the owner has not decided on (plan R2.1).
@@ -91,8 +92,9 @@ Two real problems were sent at once: Vault sealed on node1, and node3's
 
 Not provoked: SMART not PASSED, no standby streaming, no Redis replica online, Sentinel
 quorum lost, Vault not answering, `wg1` down, a container unhealthy. Each would need a
-real fault. The Seq copy check (2026-12-15) is not in the tests above, and an alert from it has
-not been verified.
+real fault. The Seq copy check (2026-12-15) and the Studio copy check (2026-12-22) are not in the tests above, and
+an alert from either has not been verified; the Studio one was installed with no problem open (the newest
+copy was that day's).
 
 ## Rotate the topic
 

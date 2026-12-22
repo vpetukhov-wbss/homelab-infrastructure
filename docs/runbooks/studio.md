@@ -1,0 +1,323 @@
+# Runbook: WBSS Content Studio
+
+**State:** installed on node4 on 2026-12-22 (roles `studio` and `studio_backup`, playbooks `studio.yml` and
+`studio-backup.yml`) at the release `cc19596` of the private repository (its REL-00, #131). It answers at
+`https://studio.homelab.<domain>/produce`, only from the overlay and the owner's devices. Checked along the owner's
+path on the same day: sign-in, a saved project and four test videos in simulation mode, the files and the session
+surviving a recreate, an encrypted backup restored by the drill, and the way back of a failed release (below,
+[Tested](#tested-2026-12-22)). **Not tested:** a reboot of node4, and a release that goes through GitHub (the owner has
+not yet added the key that signs it, [Releasing](#releasing)). **Not done:** the real recording (ElevenLabs and
+CakeShop settings, [Real recording](#real-recording)).
+
+The owner's brief was a real deployment with no real CakeShop order and no ElevenLabs credit. None was made: every
+run so far was in simulation mode with the project's local voice.
+
+## What it is and where it runs
+
+The private repository has the backend (ASP.NET Core) and the Angular client (a public repository at a commit pinned in
+the backend's `infra/homelab/web-ref.txt`). They are one program on port 8080 in the container, with a Playwright and
+FFmpeg video runner inside it, and its own PostgreSQL 17. One owner, one worker; the project's own
+`docs/operations/pilot.md` is the contract this deployment follows.
+
+It runs on node4 because that is the only machine with the memory and an SSD for it: the three servers have 2 cores,
+about 3 GB and spinning disks, and a Chromium render does not fit there ([PROJECT-CONTEXT §2](../PROJECT-CONTEXT.md)).
+node4 is a laptop on Wi-Fi, so while it is down Studio is down; there is no standby and no HA is claimed.
+
+| Part | Where | Notes |
+|---|---|---|
+| app, container `wbss-content-studio-studio-1` | node4, Compose project `wbss-content-studio` in `/srv/studio` | image `wbss-content-studio:git-<commit>`, built on node4; user `app` (not root), `cap_drop: ALL`, `no-new-privileges`, 2 CPUs, 2048 MiB with swap off, 1024 pids, no core dump |
+| database, `wbss-content-studio-db-1` | same project | PostgreSQL 17.12 (the official image, digest-pinned by the project); 1 CPU, 512 MiB with swap off, 256 pids. It publishes **no port**. The project's compose file gives it no `cap_drop` or `no-new-privileges` ([Known gaps](#known-gaps)) |
+| volumes | Docker volumes of that project | `studio-data` (PostgreSQL), `studio-media` (the videos, `/var/lib/wbss`), `studio-keys` (the ASP.NET Data Protection keys: they open every session) |
+| settings | `/srv/studio` (root, 0700): `.env`, `db.env`, `login.env`, `private/` | made once by the project's own `init.sh`; the access code and the database password are in `login.env` and `db.env` and nowhere else. **Nothing reads `login.env` but the owner** |
+| clean checkout | `/srv/deploy/studio`, root's clone through a read-only deploy key | what the deployer moves; the build and the compose file come from it |
+| tools | `/usr/local/sbin/studio-build`, `studio-deploy`, `studio-acceptance`; ceilings in `/etc/studio/compose.override.yaml` and `buildkitd.toml` | all from the role |
+| state | `/var/lib/studio`: `releases` (the journal), `lock`, `pre-upgrade/` (the last 3 dumps), `last-up.log`, `last-failure.log` | root, 0700 |
+| the name | `studio.homelab.<domain>` → node1's Caddy, private listener | `edge_homelab_private_sites`; not on the public listener, not on port 80 |
+
+Image and tag: `wbss-content-studio:git-<full commit>` is the project's own convention. Pulse's Docker probe reads
+only a hexadecimal tag or a numeric one, so the App container's own version field stays empty on its page; the commit
+is shown by the release record (below) instead.
+
+## Reaching it
+
+| Source | Destination | Purpose | Protocol | Scope |
+|---|---|---|---|---|
+| the owner's browser on a device on `wg1` (`10.44.1.0/24`) or a server | node1 `10.44.0.1:443`, name `studio.homelab.<domain>` | the sign-in page and the API | HTTPS, certificate of the private wildcard | the private listener serves the overlay only; the public listener aborts the name |
+| node1's Caddy `10.44.0.1` | node4 `10.44.0.4:5187` → container 8080 | the proxied request | HTTP over `wg1` | **overlay guard**: every other source on `wg1` is dropped for this port (`overlay_guard_port_sources`); the app itself admits only that peer and only the exact `Host` (its second boundary) |
+| the app | `db:5432` | its database | PostgreSQL on the project's own Compose network | nothing is published |
+| node4 (root) | `github.com:22` | the read-only fetch of the private repository | SSH, host keys pinned for root | outbound only |
+| node4 (the builder) | package registries, GitHub (the public client) | a build downloads packages | HTTPS | outbound only, while a build runs |
+| node4 (`studio-backup`) | node3 `10.44.0.3`, the company drop box | the nightly copy | rsync over SSH | the box that already exists; no new port |
+
+No ufw rule was added: Docker's publishing bypasses ufw, so what keeps the port private is the bind address and the
+guard. Along the attacker's path (2026-12-22): node3 asking `10.44.0.4:5187` over `wg1` got no answer while its control,
+`:8095`, answered 200; a LAN route from node3 to node4 got no answer for both ports, and the guard's drop counter rose
+from 6 to 9; node1 asking the bare overlay address got 400 (the second boundary), and by name through Caddy, 200.
+`security.yml` ran on node4 only, after arming the 20-minute `homelab-firewall-rollback` timer, which was cancelled
+once the checks passed; ufw and Fail2Ban were active and `sshd -T` unchanged.
+
+`scripts/probe-as-device.sh` from `10.44.1.250` (a device range address) passed 25 of 25, among them "studio by name:
+certificate valid, 200". The edge role also checked the name resolves to `10.44.0.1`, answers over the overlay and is
+not served on the public listener's 443 or 80.
+
+## Cost
+
+Measured on node4 on 2026-12-22, against [PROJECT-CONTEXT §2](../PROJECT-CONTEXT.md):
+
+| | |
+|---|---|
+| idle | app about 95 MiB and 0.03 core, database about 26 MiB (121 MiB together, as Pulse shows); nothing resident for the builder |
+| a render (four 45-second videos in simulation mode, 102 s) | app peak 769 MiB of its 2048, database peak 83 MiB of 512; about a second of CPU throttling; no swap, no OOM |
+| the image | 1.26 GB on disk; BuildKit's own cache stays on disk in the builder's volume: 3.7 GB (kept to at most 6 GB) |
+| a build | about 5 minutes the first time, in a BuildKit of its own that has a ceiling (2500 MiB, low CPU weight, a quota of two CPUs, one build step at a time, no swap); its peak was 1.7 GB and the other services stayed healthy. The builder stops when the build ends |
+| data | the media volume 4.8 MB, the database 47 MB, the keys 8 KB after the first test run; node4's root had 172 GB free of 231 GB |
+| the nightly copy | 4 to 5 s; 5.0 MB for the data file and 31 KB for the keys file |
+
+The first video render is what to watch: every run adds about 5 MB of media, and the copy refuses to send a data file
+over 1 GiB ([Backup](#backup)).
+
+## Deploy
+
+**First installation** (done 2026-12-22), in this order:
+
+1. `playbooks/deploy-after-merge.yml` once, so that root's SSH knows GitHub's host keys.
+2. `playbooks/studio.yml`. The first run makes root's deploy key and **stops** until GitHub accepts it: the owner adds
+   the printed public key in the browser at the private repository's Settings, Deploy keys, **without** write access.
+   The next run clones the pinned release, builds the image (about five minutes), runs the project's `init.sh` and starts the
+   stack.
+3. `playbooks/security.yml --limit node4-laptop` for the guard's rule, with the firewall rollback timer armed first
+   ([firewall-with-rollback](firewall-with-rollback.md)); `playbooks/edge.yml` for the name (it restarts Caddy, so every
+   name drops for a few seconds; the owner's go-ahead first); `playbooks/company-backup.yml` (the intake must accept
+   Studio's file names) and `playbooks/studio-backup.yml`; the drill below.
+4. Set `deploy_studio_enabled: true` in `inventory/hosts.yml` once a release and a rollback have been shown to work,
+   then `playbooks/deploy-after-merge.yml`: the deployer starts to look at the private repository's `main`. It is the same
+   switch that adds Studio's backup to the alerts, to the USB sticks and to the monthly drill.
+
+A machine built from scratch follows `playbooks/site.yml`: Studio before the edge (the edge checks each private name through
+its upstream) with its own check through the edge off, and again after it, with the check on.
+
+**What `studio-deploy` does** for the first installation and every later release (the same program, run by the playbook and by
+the deployer; see its header):
+
+1. builds the image of the checkout's commit if node4 has none (`studio-build`: the project's `build-image.sh` from Git,
+   under the ceiling; no Node.js or .NET SDK on the host), and checks the image carries that commit as its revision label;
+2. refuses a compose file that is not the reviewed one (`studio_compose_sha256` in `inventory/group_vars/all/studio.yml`);
+3. waits until no run is going (20 minutes at most);
+4. stops the app, dumps the database (`pg_dump -Fc`), reads the dump back (`pg_restore --list`), keeps the last 3;
+5. starts the new image and waits for the app to be healthy, for the running image to carry the commit, for
+   `/health/ready` inside the container and for the way through node1's Caddy;
+6. on a failure puts the old files and image back; when the new release had changed the database (the migrations
+   differ) and the old release is not healthy on it, it restores the dump. It always ends with an error, so the deployer
+   refuses the commit.
+
+Every outcome is a line in `/var/lib/studio/releases`. The journal also holds three lines of 2026-12-22 07:22 to 07:25 from
+the rollback tests below, with commits that were never in the repository.
+
+**A release that changes `infra/homelab/compose.yaml`** is refused until the owner has read the change: it decides what is
+published and with what restrictions. `git -C /srv/deploy/studio diff <old>..<new> -- infra/homelab/compose.yaml`, then
+set the new `sha256sum` in `studio_compose_sha256` and run `playbooks/studio.yml`; the deployer takes the commit again on its
+next look after `sudo rm /var/lib/homelab-deploy/studio/refused`.
+
+**By hand** (the deployer's timer is the other caller; stop it for the run, `systemctl stop homelab-deploy@studio.timer`):
+
+~~~bash
+sudo bash -c 'cd /srv/deploy/studio && git fetch -q && git checkout --detach <full commit> && /usr/local/sbin/studio-deploy'
+~~~
+
+**Check the running app along the owner's path**, from node4: `studio-acceptance begin --demo` (sign in through the edge,
+save a project, run the simulation, download the files) and later `studio-acceptance reopen` (the session, the project and
+the files are still there). They read the access code from `login.env` themselves and print none.
+
+## Releasing
+
+The deployer takes a commit of the private repository's `main` only if it descends from the one running, carries an SSH
+signature of the release key, and its two workflows (`server.yml`, `homelab.yml`) have a green push run for that exact
+commit ([deploy-after-merge](deploy-after-merge.md#what-a-commit-must-be)). The repository's own merges are made in
+GitHub's page, which signs them itself, and the deployer refuses those. So a release is a **signed commit with the tree of
+`main`'s tip on top of it**, pushed to `main`, and then CI runs on it again:
+
+~~~bash
+cd ~/Projects/homelab-infrastructure
+scripts/studio-release.sh setup      # once: makes ~/.ssh/github-studio-release, prints its PUBLIC half
+# in the browser, not the terminal: add that key to the private repository (Settings, Deploy keys), with write access
+scripts/studio-release.sh release    # shows what goes live, asks, signs, checks the signature, pushes
+~~~
+
+The script reads the repository's name from the deployer's own settings, so it is in no file of this repository. It refuses a
+tip that does not descend from the running commit and never pushes with force. Tested against a local origin with the real
+release key (it signs, the deployer's `allowed_signers` accepts the commit, a tip that is already signed is left alone, a
+running commit that is not an ancestor is refused, a bad name is refused); **not yet against GitHub**, because the owner
+has not added the write key.
+
+Then, within about five minutes of CI turning green, node4 builds the image (about six minutes, even for a commit with the
+same tree: the revision label is the commit), waits for an idle moment, dumps the database and switches.
+
+~~~bash
+systemctl list-timers 'homelab-deploy@studio*'
+journalctl -u homelab-deploy@studio -n 20 --no-pager
+cat /var/lib/homelab-deploy/studio/status
+tail -5 /var/lib/studio/releases
+~~~
+
+The write key lets whoever holds it push to the private repository's `main`; the release key still has to sign the
+commit, and CI has to pass, before anything deploys. Both keys are in the owner's account on node4, without a
+passphrase, as the release key already is: any process of that account can sign and push, which is no more than that
+account can do already ([posture](../security/posture.md#content-studio)).
+
+## Backup
+
+`studio-backup.timer` runs at 23:00 UTC on node4 (the first of its jobs, before the company's at 23:20). It takes the same lock
+as `studio-deploy`, waits until no run is going (30 minutes at most, then fails), **pauses the app** for the seconds it takes
+to dump the database and copy the two volumes, and lets it go. Two files go through the company backup's drop box to node3,
+encrypted with that backup's passphrase, each decrypted again and compared before it is sent:
+
+| File | Holds |
+|---|---|
+| `studio-data-<UTC>.tar.enc` | the database (`pg_dump -Fc`) and the media volume (the videos) |
+| `studio-keys-<UTC>.tar.enc` | the Data Protection keys and the settings: `.env`, `db.env`, `login.env`, the compose files, `private/production.json` when it exists. **Never** `private/storage-state.json`: that is the shop's short-lived session |
+
+The keys and settings are apart from the data on purpose: they open the rest. node3 keeps both 14 days in
+`/srv/company-backups` (root, out of node4's reach), and every USB stick holds the same copies in `company/`
+(`usb_backup`, since 2026-12-22). A data file over `studio_backup_max_data_mib` (1024) is not sent and the job fails: the
+store and every stick keep 14 days of them. An alert fires when the newest `studio-data-*` is over 26 hours old, and a failed
+`studio-backup.service` is a failed unit. The container check of the alerts also reports the app **paused** if its five-minute
+sample falls inside the few seconds of the nightly pause, and then "recovered"; TheBulgariaWeLost's copy does the same.
+
+A copy is not a backup until it is restored. **The monthly drill** (`restore-drill.yml`, `--tags studio` alone) decrypts the
+newest pair, checks that a wrong passphrase opens nothing, and restores them into a throwaway PostgreSQL and a throwaway app
+of the live image on a Docker network that leads nowhere (`--internal`, `10.99.77.0/24`). It signs in with the restored
+access code, lists the projects and downloads every finished run's files, comparing them with the restored files on disk; the
+key ring must be one the live one holds, and the tables and migrations must equal the live ones. It cleans everything up.
+First run 2026-12-22: 12 s; four migrations; the counts equal; the restored app admitted the restored code; one project, one
+run, eight files byte for byte; nothing left behind.
+
+**Restoring for real** (rehearsed by the drill on throwaway containers; **not run on the live data**, which would be a
+reset: the owner's go-ahead first, with the impact stated, and the app stopped):
+
+~~~bash
+# as root on node4; the pair of one stamp from node3's /srv/company-backups or a stick's company/
+cd /srv/studio && docker compose stop studio
+w=$(mktemp -d /var/tmp/studio-restore.XXXXXX) && cd "$w"
+for f in studio-data-<UTC> studio-keys-<UTC>; do
+  openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass file:/etc/homelab-company-backup/passphrase -in "$f.tar.enc" | tar -x
+done                                            # studio.dump media.tar keys.tar config.tar
+docker exec wbss-content-studio-db-1 dropdb -U studio --force --if-exists studio
+docker exec wbss-content-studio-db-1 createdb -U studio studio
+docker exec -i wbss-content-studio-db-1 pg_restore -U studio -d studio --no-owner --exit-on-error < studio.dump
+# media and keys: into the volumes' directories (docker volume inspect), keeping numeric owners
+tar --numeric-owner -xf media.tar -C "$(docker volume inspect -f '{{.Mountpoint}}' wbss-content-studio_studio-media)"
+tar --numeric-owner -xf keys.tar  -C "$(docker volume inspect -f '{{.Mountpoint}}' wbss-content-studio_studio-keys)"
+# config.tar holds the settings of that day; unpack it into /srv/studio only if they are lost
+cd /srv/studio && docker compose up -d --wait && studio-acceptance reopen
+~~~
+
+If node4 is lost, the passphrase is in the owner's recovery bundle and vault ([secrets-management](../security/secrets-management.md));
+the installation is `studio.yml` again, and then this restore over the fresh installation (same project name and volumes).
+
+## First login
+
+Over WireGuard, open `https://studio.homelab.<domain>/produce`. The access code is the generated line of `/srv/studio/login.env`:
+**the owner reads it in their own terminal** (`sudo cat /srv/studio/login.env`), never through an AI tool, a log or a chat. Copy the
+whole line into "Код за достъп" and press "Влез в студиото". There is no sign-up and no second account. The code is the only
+credential, so it is stored only in `login.env` and, encrypted, in the keys file of the backup.
+
+Simulation mode needs nothing else: "Симулация → Създай пробни видеа" makes the four test videos (BG and EN, 16:9 and 9:16)
+with the project's local voice, and the downloads are in "Резултати".
+
+## Real recording
+
+**Not done, and not needed to accept the infrastructure.** What it takes, from the project's `infra/local/START-BG.md` and
+`docs/operations/pilot.md`, is the owner's, in this order:
+
+1. A separate test shop for CakeShop Commerce, isolated from real customers, payments, messages and production, with a test
+   shopkeeper account that has the role **Shopkeeper** only and a second factor. The project's guide section 2 is for the
+   shop's administrator.
+2. In ElevenLabs a restricted API key (Text to Speech and Voices read, with a credit limit) and one voice ID for BG and one for
+   EN (the same voice may serve both).
+3. On a trusted computer with a browser: the same commit of the private repository, Python 3.12 and Playwright 1.62.0 in a
+   virtual environment, then `python -I -B infra/homelab/prepare-connect.py /absolute/path/to/a-new-private-folder`. It opens
+   the browser for the shop sign-in and its second factor and for the voice consent, and writes `production.json` and
+   `storage-state.json`.
+4. Only those two files go to `/srv/studio/private/` on node4 over SSH or SFTP; the folder on the computer is deleted
+   afterwards. Then the app's user gets read access, and Studio alone restarts:
+   `uid=$(docker compose exec -T studio id -u); setfacl -m "u:$uid:r" private/production.json private/storage-state.json;
+   docker compose restart studio`, in `/srv/studio`, with no run going.
+5. The shop session is short-lived: sign out of the test account when done, and do not keep `storage-state.json`. The backup
+   leaves it out on purpose and keeps `production.json` (which holds the ElevenLabs key) encrypted in the keys file.
+
+The first paid capture is the owner's decision at the page ("Запиши и озвучи"): it confirms a test order and speech
+credits. Nothing in this deployment starts one.
+
+## Pulse and alerts
+
+HomeLab Pulse shows Studio (since 2026-12-22; [pulse](pulse.md)): an application with its two containers (memory, CPU,
+restarts), a release record (the commit running and since when; only successful releases are public, as for the company's
+site), a pipeline card (its two workflows' runs, success only in public, and the deploy), and a private site, checked every 15 s
+through the edge by its name (there is no `direct` check: the app admits only the edge, so Pulse cannot ask it past Caddy).
+Its page lists both containers with memory against the ceiling. A stranger sees the application, release and pipeline entries on
+the Services and Pipelines pages, as for the company's site, and **nothing** on the Sites pages: the owner decided on 2026-12-21 that
+private applications may be listed there. Removing those entries is three lines in `pulse.yml`.
+
+The alerts to the phone are the existing ones: a container with a restart policy that is not running or is unhealthy, a failed
+unit, the root filesystem above 80 %, and the age of the backup above.
+
+## Tested (2026-12-22)
+
+On node4, along the owner's path unless stated. None of these used a real shop, a real voice or a credit.
+
+- **Installation**: the first build about five minutes, then `init.sh` and the stack healthy; a second run of the playbook
+  changed nothing; the role asserts the effective state: the app published on `10.44.0.4` only and the database nowhere,
+  not privileged, the ceilings and no swap, `cap_drop: ALL` and `no-new-privileges`, a non-root process with no capability
+  in effect, and the bare overlay address answering 400.
+- **Acceptance** (`studio-acceptance begin --demo`): ready, the page, an anonymous request refused (401), the CSRF token, sign-in
+  (204) with `Secure` cookies, a project saved, read back and listed, subtitles, a cross-origin write refused (403), the order
+  plan, and a simulation run that reached `review` after 102 s with four MP4 files and their subtitles downloaded.
+- **Persistence**: `docker compose up -d --force-recreate --wait`, then `studio-acceptance reopen`: the session survived, the
+  project and the four MP4 files were byte for byte the same, sign-out gave 204 and the next request 401.
+- **Backup and drill**: the first two copies stored whole on node3 and on all four sticks with equal checksums; the drill 12 s,
+  as above.
+- **Rollback of `studio-deploy`**, with fake local commits and images that were all removed: (A) an unreviewed compose file is
+  refused before anything is touched; (B) a release that crashes goes back to the old image by itself, `.env` and the files
+  back, a dump kept, the journal line "refused", exit 1, twice (the second time after a fix that stopped the staging copies from
+  staying behind); (C) a good upgrade took 9 s and a repeat said "already running"; (D) moving the checkout back to an older
+  commit stepped back in 9 s. The restoring chain (`dropdb --force`, `createdb`, `pg_restore`) ran on a throwaway
+  PostgreSQL and restored. It has not run on the live database.
+- **Enrolment**: the deployer reads the private repository through the read-only key and the Actions token (HTTP 200), `server.yml`
+  and `homelab.yml` are green for `cc19596`, the status reads `current`, and Pulse shows the release.
+- **Pulse**: all four listings above as the owner and as a stranger (a forged public address): the Sites list gives the four
+  public sites without Studio, and `/api/v1/sites/studio.json` answers 404 to the stranger and 200 to the owner.
+
+## Known gaps
+
+- **A reboot of node4 has not been tried.** Both containers have `restart: unless-stopped`, Docker and containerd are enabled,
+  and the app waits for the database's health check; whether the stack is back by itself is shown only by a reboot, which the
+  owner has to allow.
+- **No release has gone through GitHub yet**: the write key for the signed commit is the owner's one step
+  ([Releasing](#releasing)). Until then the deployer reports `current` for `cc19596`.
+- **The restore on the live data has not run**, only on throwaway copies.
+- **The database container has the project's compose settings only**: no `cap_drop`, no `no-new-privileges` (the official image's
+  entrypoint starts as root and drops to `postgres`). It publishes nothing and has a private network. Adding them is a change
+  to the reviewed compose file or to the override, and a test of the entrypoint.
+- **The containers reach the overlay, the LAN and the Internet.** A plain TCP connect from inside the app container on
+  2026-12-22 opened node3's PostgreSQL and Gitea, node2's Redis, Seq, the Pulse receiver and node4's sshd over the overlay,
+  the router and the Internet (LocalStack and MongoDB did not answer): only their passwords and logins stand in the way, as for
+  every container on node4. It matters before the real recording, when the browser inside loads the shop's pages: rules in
+  `DOCKER-USER` for the project's network are the fix ([posture](../security/posture.md#known-gaps), plan R4.8).
+- **The deployer's GitHub token is wider than these pages said**: it reads Actions on all 31 repositories of the owner's account,
+  not on the three it serves ([posture](../security/posture.md#known-gaps)). Re-issuing it for the chosen repositories is the
+  owner's step in the browser.
+- **One machine, a laptop on Wi-Fi**, and nothing else to take over.
+- **No disk figure of its own in Pulse** for the volumes: the volume probe is not wired to Studio. The root disk, SMART and the
+  media size in the backup's size check are what cover it.
+- **The app container's version in Pulse is empty**: the project's tag form `git-<commit>` is not one Pulse reads. The release
+  record shows the commit.
+- **The monthly drill is the only restore of the media files**; a run's size is not limited by the app.
+
+## Rollback of the deployment
+
+Take it apart in the reverse order, none of it touching the data: remove `studio` from `edge_homelab_private_sites` and run
+`edge.yml` (delete the Cloudflare record `studio.homelab.<domain>` by hand: the role only creates records); `deploy_studio_enabled: false`
+and `systemctl disable --now homelab-deploy@studio.timer`; `systemctl disable --now studio-backup.timer`; `docker compose stop` in
+`/srv/studio` (never `down -v`: the volumes hold the data; the node3 copies expire after 14 days); remove the entry from
+`overlay_guard_port_sources` and run `security.yml --limit node4-laptop` under the firewall rollback timer; remove the three
+lines from `pulse.yml`; delete the deploy key (and the write key, if made) in GitHub and the key files.

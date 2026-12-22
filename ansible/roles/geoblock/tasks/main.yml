@@ -49,11 +49,17 @@
       if hit:
           sys.exit("WireGuard peer(s) on a geoblock list, refusing to cut them off: " + ", ".join(hit))
 
+# /etc/homelab is shared with the roles backup and usb_backup, which keep it 0700 because the
+# archive passphrase and the stick's key are in it. The three must agree: this role set 0755 and
+# flipped it on every run (found 2026-12-22, all four nodes). The ruleset is loaded by a root
+# unit, so it needs no wider directory.
 - name: Create the directory of the rules file
   ansible.builtin.file:
     path: "{{ geoblock_dir }}"
     state: directory
-    mode: "0755"
+    owner: root
+    group: root
+    mode: "0700"
   become: true
 
 - name: Install the ruleset

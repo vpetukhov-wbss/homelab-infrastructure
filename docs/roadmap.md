@@ -29,7 +29,7 @@ One owner, four machines:
 | node1 | Caddy, Vault, SFTP, RabbitMQ, Sentinel, backup job | + TLS at the edge |
 | node2 | PostgreSQL primary, Redis, Sentinel | unchanged |
 | node3 | PostgreSQL standby, Redis, Sentinel, app host, Gitea + runner, SFTP mirror, backup copy | unchanged |
-| node4 | reinstalled headless 2026-11-22: controller on Wi-Fi, firewall, Fail2Ban and `wg1` since 2026-11-24; LocalStack since 2026-12-06; HomeLab Pulse, the company's site (behind the edge), MongoDB 8 and TheBulgariaWeLost (private) since 2026-12-07; a test copy of The Cunning Bears (public) since 2026-12-13; Seq (private) since 2026-12-15 | headless server on `wg1` (10.44.0.4): controller + MongoDB 8, Vaultwarden, LocalStack, Seq, monitoring |
+| node4 | reinstalled headless 2026-11-22: controller on Wi-Fi, firewall, Fail2Ban and `wg1` since 2026-11-24; LocalStack since 2026-12-06; HomeLab Pulse, the company's site (behind the edge), MongoDB 8 and TheBulgariaWeLost (private) since 2026-12-07; a test copy of The Cunning Bears (public) since 2026-12-13; Seq (private) since 2026-12-15; WBSS Content Studio (private) since 2026-12-22 | headless server on `wg1` (10.44.0.4): controller + MongoDB 8, Vaultwarden, LocalStack, Seq, Content Studio, monitoring |
 
 Every node is also a WireGuard endpoint for the owner's devices (M4).
 
@@ -50,8 +50,9 @@ Vaultwarden running: 2.8 GB of 7.3 available.
 | The company's site (its own kit, five containers; ~330 MB measured as the development server) | ~0.35 GB |
 | The Cunning Bears' test copy (five containers, ceilings add up to 2 GB; ~320 MB just after the start on 2026-12-13) | ~0.35 GB |
 | Seq (capped at 768 MiB; 60 to 85 MiB idle on 2026-12-15) | ~0.1 GB |
+| WBSS Content Studio (app and PostgreSQL, ceilings 2 GiB + 512 MiB; 121 MiB idle on 2026-12-22, a four-video render peaked at 852 MiB for under two minutes) | ~0.15 GB |
 | OS, Docker, Claude Code, Ansible | ~1.5 GB |
-| **Headroom** | **~0.7 GB** |
+| **Headroom** | **~0.55 GB** (about 3.5 GB were available on 2026-12-22, and a render takes up to ~0.85 GB of it) |
 
 ## Order agreed with the owner (2026-12-06)
 
@@ -352,6 +353,25 @@ Each service goes through `/service-onboard`, which produces:
   - [ ] A reboot of node4, and a restore into the live instance's own data directory. The
     drill restores into a throwaway directory, and the restart was proved with
     `docker restart seq`.
+- [x] **WBSS Content Studio** (the owner's ask, 2026-12-22): the video studio of their private project, an
+  ASP.NET Core backend with an Angular client and a Playwright and FFmpeg runner, one owner, one worker, its own
+  PostgreSQL 17. Release `cc19596` of the private repository (its REL-00), built on node4 from Git (no Node.js or .NET SDK
+  on the host) and run by the project's own Compose file under ceilings: role `studio`, `playbooks/studio.yml`, installed
+  and verified the same day. Private: `studio.homelab.<domain>` behind node1's Caddy; its port `10.44.0.4:5187` answers
+  node1 only (the overlay guard learned a source per port) and the app admits that peer and its own name only. Checked along the
+  owner's path: sign-in, a saved project, four test videos in simulation mode (102 s), the session and the files after a
+  recreate. A nightly copy, encrypted, goes to node3 and the four sticks, and the drill restored it (12 s, eight files byte for
+  byte, a wrong passphrase opens nothing). `studio-deploy` backs up, switches and, on a failure, goes back (four cases
+  tested), and the deployer takes signed, green commits of the repository's `main`. It is in Pulse as an application,
+  a release, a pipeline and a private site (the twelfth), and in the alerts, the sticks and the monthly drill
+  ([runbook](runbooks/studio.md)). Not done:
+  - [ ] A reboot of node4 (the owner's go-ahead) and a restore into the live database.
+  - [ ] The first release through GitHub: the owner adds the write key that `scripts/studio-release.sh setup` makes.
+  - [ ] The real recording: a test shop's account and the restricted ElevenLabs key, in the owner's hands
+    ([runbook](runbooks/studio.md#real-recording)). Before it, rules in `DOCKER-USER` for what its container may reach
+    (the overlay, the LAN and the Internet answered a plain connect on 2026-12-22; [posture](security/posture.md#known-gaps)).
+  - [ ] The deployer's GitHub token limited to the three repositories it serves (it reads Actions on all 31 of the
+    owner's; [posture](security/posture.md#known-gaps)).
 - [x] **LocalStack**: decided 2026-12-06: the last community image, pinned by digest and
   frozen (no auth token, no updates). Its state is disposable and not backed up. Deployed
   the same day: 4.14.0 (2026-02-26; `community-archive` is a later dev build), overlay
@@ -563,7 +583,7 @@ been drilled.
 **Done when** the whole platform can be restored from the off-site copy and the paper
 password alone.
 
-## M9 — Deploy after merge (live for Pulse and the company site since 2026-12-07)
+## M9 — Deploy after merge (live for Pulse and the company site since 2026-12-07; WBSS Content Studio enrolled 2026-12-22)
 
 The owner's ask: once a change is merged and GitHub has built and tested it, it goes live
 by itself. Their decisions the same day: the company's site and HomeLab Pulse; the site
@@ -584,6 +604,7 @@ five minutes at each app's live branch. For a new commit it:
 |---|---|---|---|
 | Company site | its repository's `main` | any new commit; CI `Build` and `Validate setup` passed | the kit's `scripts/deploy.sh` (dump first, migrations, its own check), then `scripts/check.sh`; on failure `scripts/rollback.sh` (the database is not rolled back: the kit's rule is that a migration leaves the previous version working) |
 | HomeLab Pulse | this repository's `main` | the commit changes what the receiver and the dashboard are built from; `.github/workflows/pulse.yml` passed on push | `playbooks/pulse-server.yml` (node4 only; the agents on the four nodes stay a manual run), whose role asserts health; on failure the same at the previous commit |
+| WBSS Content Studio | its private repository's `main` | any new commit; `server.yml` and `homelab.yml` passed on push | `studio-deploy` (builds the image, dumps the database, switches, checks inside and through the edge); on failure it puts the old image, files and, if needed, the dump back ([runbook](runbooks/studio.md#deploy)). Enrolled at `cc19596`; **no release has gone through it yet**: the repository's merges are signed by GitHub and refused, so a release needs the write key the owner has not added |
 
 **Why the signature.** The deploy runs code from the repository as root on node4, the
 controller that holds every secret. Without the check, anyone who got into the GitHub
@@ -592,9 +613,10 @@ With it they also need node4's key. Merges into `main` are made and signed on no
 in GitHub's web page is not deployed, and the journal says why. The company repository
 takes pull requests into `dev` in GitHub; its releases into `main` are made on node4.
 
-**Credentials, all on node4.** A fine-grained GitHub token, Actions read-only, on the two
-repositories only, one year (ansible-vault, then `/etc/homelab-deploy/`, root 0600). A
-read-only deploy key for the company repository, root's, apart from the working key. The
+**Credentials, all on node4.** A fine-grained GitHub token, Actions read-only, meant for
+the repositories served and one year (ansible-vault, then `/etc/homelab-deploy/`, root 0600;
+found on 2026-12-22 to reach all of the owner's repositories, [posture](security/posture.md#known-gaps)). A
+read-only deploy key for the company repository and another for Studio's, root's, apart from the working key. The
 release signing key in the owner's account; its public half in the allowed-signers file
 and, for GitHub's "Verified" mark, on the owner's GitHub account.
 
@@ -674,6 +696,9 @@ The audit added more, with recommendations, in
 | ~~Seq's private name~~ | decided 2026-12-15: `seq.homelab.<domain>`. Live the same day, after the owner's go-ahead for `edge.yml` (it restarted Caddy on node1, so every name dropped for a few seconds) | — |
 | ~~The Cunning Bears' Seq~~ | decided 2026-12-15: the test copy moves to the platform's Seq once that one is proven. Not done | — |
 | Host logs in Seq | decided 2026-12-15: they come later, as a separate decision (journald and Docker, for example through Fluent Bit) | nothing today |
+| ~~Where Content Studio runs~~ | decided 2026-12-22 (the brief left it to the survey): node4, the only machine with the memory and an SSD for a Chromium render; the servers have about 3 GB and spinning disks. One machine on Wi-Fi: no standby, no HA claimed | — |
+| ~~How Content Studio is built~~ | decided 2026-12-22: on node4 from the private repository, with the project's own `build-image.sh` under a ceiling (the brief's fallback). GitHub's registry would need a package-read credential on node4 that does not exist today, and a manual run of `homelab.yml` with `publish` for every release; CI still builds and tests each commit there, and the deployer waits for it | — |
+| Content Studio's release key | proposed 2026-12-22: a write deploy key for that one repository in the owner's account on node4, so that a release can be a signed commit pushed by `scripts/studio-release.sh`; the alternative is to sign nothing there and deploy by hand | the first release through the deployer |
 | Caddy's overlay lock on the private listener | found 2026-12-15 ([posture](security/posture.md#known-gaps)): the `remote_ip` abort never runs, because Caddy sorts `abort` after `handle`. The fix is a first `handle @outside_overlay { abort }` in the private block. It restarts Caddy once, and node1's own processes and containers would be refused too, so the owner decides whether to do it and whether anything on node1 must still reach the private names | the second lock the docs describe |
 
 ## Not doing
