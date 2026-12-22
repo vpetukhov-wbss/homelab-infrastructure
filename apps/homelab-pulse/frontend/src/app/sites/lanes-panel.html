@@ -1,15 +1,26 @@
 <div class="caption">
   <div>
     <h2 id="lanes-title">Right now</h2>
-    <p>The last five minutes. Each dot is one check, and a bigger dot took longer.</p>
+    @if (counted()) {
+      <p>
+        The last five minutes. Each dot is a visitor’s request, and a bigger dot took longer; the
+        ticks are the lab’s own checks. On the right, the requests of the last hour.
+      </p>
+    } @else {
+      <p>The last five minutes. Each tick is one of the lab’s own checks.</p>
+    }
   </div>
   <ul class="site-legend">
-    <li><span class="key" aria-hidden="true"></span>Answered</li>
-    <li>
-      <svg class="key-cross" viewBox="0 0 12 12" aria-hidden="true">
-        <path d="M2 2l8 8M10 2l-8 8" /></svg
-      >Failed
-    </li>
+    @if (counted()) {
+      @for (result of results; track result) {
+        <li>
+          <span class="key" [style.background]="colour[result]" aria-hidden="true"></span
+          >{{ word[result] }}
+        </li>
+      }
+    }
+    <li><span class="tick" aria-hidden="true"></span>Check</li>
+    <li><span class="tick failed" aria-hidden="true"></span>Failed check</li>
   </ul>
 </div>
 <div class="lanes">
@@ -19,18 +30,16 @@
         <a [routerLink]="['/sites', lane.site.alias]"
           ><app-site-glyph [name]="lane.site.icon" /><span>{{ lane.site.name }}</span></a
         >
-        <span class="sr-only">{{ words(lane.dots) }}</span>
-        @if (lane.site.lastHour; as hour) {
-          @if (hour.checks) {
-            <b [class.missed]="hour.answered < hour.checks">
-              <span aria-hidden="true">{{ hour.answered }}/{{ hour.checks }}</span>
-              <span class="sr-only"
-                >{{ hour.answered }} of {{ hour.checks }} checks answered in the last hour</span
-              >
-            </b>
-          } @else {
-            <b><span aria-hidden="true">–</span><span class="sr-only">no checks this hour</span></b>
-          }
+        <span class="sr-only">{{ words(lane) }}</span>
+        @if (lane.site.traffic; as traffic) {
+          <b>
+            <span aria-hidden="true">{{ total(traffic.lastHour) }}</span>
+            <span class="sr-only">{{ total(traffic.lastHour) }} requests in the last hour</span>
+          </b>
+        } @else {
+          <b class="untold"
+            ><span aria-hidden="true">–</span><span class="sr-only">requests not counted</span></b
+          >
         }
       </li>
     }
@@ -40,7 +49,7 @@
     class="plot"
     tabindex="0"
     role="img"
-    aria-label="The checks of each site in the last five minutes. The arrow keys go from one to the next."
+    aria-label="The requests and checks of each site in the last five minutes. The arrow keys go from one to the next."
     (pointerdown)="point($event)"
     (pointermove)="point($event)"
     (pointerleave)="leave($event)"
@@ -59,14 +68,30 @@
       >
         <strong>{{ at.name }}</strong>
         <ul>
-          <li>
-            {{ at.answer === null ? 'Failed' : 'Answered in' }}
-            @if (at.answer !== null) {
-              <b>{{ ms(at.answer) }}</b>
+          @if (at.request; as request) {
+            <li>
+              <span class="key" [style.background]="colour[request.result]"></span
+              >{{ word[request.result] }}
+              @if (at.answer !== null) {
+                <b>{{ ms(at.answer) }}</b>
+              }
+            </li>
+            <li>{{ at.who }}</li>
+            @if (at.country) {
+              <li>
+                Registered in<b>{{ at.country }}</b>
+              </li>
             }
-          </li>
+          } @else {
+            <li>
+              {{ at.answer === null ? 'The check failed' : 'Checked, answered in' }}
+              @if (at.answer !== null) {
+                <b>{{ ms(at.answer) }}</b>
+              }
+            </li>
+          }
           <li>
-            Checked at<b>{{ at.time | date: 'HH:mm:ss' }}</b>
+            At<b>{{ at.time | date: 'HH:mm:ss' }}</b>
           </li>
         </ul>
       </div>

@@ -80,6 +80,22 @@ edge_cunning_bears_public_sites:
 edge_cunning_bears_private_sites:
   - {name: cunningbears-seq, upstream: "{{ edge_cunning_bears_upstream }}"}
 
+# The count of the visits (HomeLab Pulse, since 2026-12-22). Each name whose visits are counted
+# (pulse_sites with `visits: counted`, and their other_names) sends a short line for each request to
+# the counter on this node (role pulse_agent), through its socket in /run/pulse-visits/in, mounted
+# into Caddy's container. Cut down where it is made: no link, no header but the browser's name, the
+# address cut to its /24 (IPv4) or /48 (IPv6). The lab's own site checks go there too, and nowhere
+# else: not counted, they keep Caddy connected, and the counter says the count is unavailable while
+# it is not. While the counter is away the same lines go to Caddy's own log. With it false, nothing
+# is sent and nothing is mounted (the rollback); a change restarts Caddy.
+edge_visits: true
+edge_visits_names: >-
+  {{ pulse_sites | default([]) | selectattr('visits', 'equalto', 'counted') | map(attribute='fqdn') | list
+     + pulse_sites | default([]) | selectattr('visits', 'equalto', 'counted')
+       | map(attribute='other_names', default=[]) | sum(start=[]) }}
+# What the site checks call themselves (role pulse_agent, sites_probe).
+edge_visits_check_agent: HomeLab-Pulse-check/1
+
 # Only Let's Encrypt may issue for names under homelab_names (CAA).
 edge_caa_issuer: letsencrypt.org
 # Set to the staging directory to test issuance without touching the production limits.

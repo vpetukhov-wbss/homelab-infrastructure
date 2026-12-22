@@ -22,8 +22,10 @@ Pulse sends no alerts. Alerts to the phone stay with the `alerts` role
 | `pulse-agent.timer`: host metrics, and the TLS, Gitea, SQLite, PostgreSQL and Redis checks where listed; on node4 also the deployer's release records, read-only, and the producer's pipeline snapshots | every node, every 15 s | `pulse-agent`, unprivileged; starts only while `wg1` and the overlay guard are active | nothing; it posts to node4 |
 | `pulse-smart.timer`: SMART of the system disk | every node, every 60 s | root, no network, only the listed disk | nothing |
 | `pulse-docker.timer`: the listed containers and Compose projects | every node, every 60 s | `pulse-docker`, with the `docker` group while it runs; no network | nothing |
-| `pulse-pipelines.timer`: the GitHub Actions runs of the apps the deployer gates on ([Pipelines](#pipelines)) | node4 only, every 15 s | `pulse-pipelines`, which holds the deployer's read-only token as a credential; **the only Pulse unit with Internet egress**, to GitHub, with every private address cut off | nothing |
+| `pulse-pipelines.timer`: the GitHub Actions runs of the apps the deployer gates on ([Pipelines](#pipelines)) | node4 only, every 15 s | `pulse-pipelines`, which holds the deployer's read-only token as a credential; **one of the two Pulse units with Internet egress**, to GitHub, with every private address cut off | nothing |
 | `pulse-sites.timer`: asks every portal and site for one page, through the edge and straight from the application ([Sites](#sites)) | node4 only, every 15 s | `pulse-sites`, no secret; its IP filter reaches only the edge, the applications and Docker's ranges | nothing |
+| `pulse-visits.service`: counts the visits to the sites from Caddy's shortened lines ([visits](#sites-visits-and-the-map)) | node1 only, always running, started before Docker | `pulse-visits`, no secret, no network at all | a Unix socket, `/run/pulse-visits/in/caddy.sock`, for Caddy only |
+| `pulse-countries.timer`: rebuilds the counter's table of countries from the five registries' public lists | node1 only, once a month | `pulse-visits`; **the other Pulse unit with Internet egress**, to the registries, with every private address cut off | nothing |
 | receiver, container `pulse-receiver` (.NET, SQLite) | node4, Compose project `pulse` in `/opt/homelab/pulse` | uid 1654 | `10.44.0.4:5080`: agents' ingest `/internal/v1/telemetry`, the API, `/health/*` |
 | dashboard, container `pulse-web` (Angular, served by nginx) | node4, same project | uid 101 | `10.44.0.4:8088`: `/`, `/api/`, `/hubs/` (SignalR); `/internal/*` and `/health/*` answer 404 |
 | public name `pulse.homelab.<domain>` | Caddy on node1, public listener (`edge_public_sites`) | — | proxies to `http://10.44.0.4:8088`, with HSTS |
@@ -228,8 +230,8 @@ owner can unseal it. Checked live:
   settings and state, the other producers' output, the Docker socket, `/srv`, `/opt/homelab` and the
   deployer's token are refused.
 
-This is step 1 of the page: the checks and the containers. Visits, the map and the requests by result are
-not built, and the page does not mention them.
+This was step 1 of the page: the checks and the containers. Step 2, the visits and the map, is
+[below](#sites-visits-and-the-map).
 
 The Sites screen (`/sites`) has a section for every portal and site, and `/sites/<alias>` a screen
 for one: whether it works and since when, how fast it answered (now, and over an hour, a day, a week
@@ -245,8 +247,9 @@ is `pulse_sites` in [`pulse.yml`](../../inventory/group_vars/all/pulse.yml).
 | The company's site and portal (`access: public`, `detail: status`) | state, speed, uptime, outages without the cause, certificate | everything |
 | Administration, archive, Gitea, both Seq, Vault, RabbitMQ (`access: private`) | nothing: the same 404 as for a name that does not exist | everything |
 
-This is what the Sites pages tell. The Services and Machines pages still show everyone the containers and
-applications listed for them, Vault, RabbitMQ, Gitea and the company's among them ([posture](../security/posture.md#exposure-map)).
+This is what the Sites pages tell. The Services and Machines pages show everyone the containers and
+applications listed for them, Vault, RabbitMQ, Gitea and the company's among them: the owner decided on
+2026-12-21 to keep it so ([posture](../security/posture.md#exposure-map)).
 
 **The full view is at `http://10.44.0.4:8088/sites`, with WireGuard on.** The public name shows the
 stranger's view even then: it is served only on the edge's public listener, so the request does not
@@ -291,9 +294,9 @@ with 35 days of made-up checks in a throwaway database):
 | disk | about 70 MB once 35 days of checks are kept, then steady. The checks do not go into the raw samples |
 | answers | the list 25 ms; the 30-day history 0.4 s, made at most once in 15 minutes for each site |
 
-Caddy on node1 logs each request for Pulse and The Cunning Bears, the checks included: 8 lines and 13 kB a
-minute, so 18 MB a day (measured) against its limit of 30 MB. Its access log now reaches back about a day and a
-half. To be changed with the restart of Caddy that step 2 needs.
+Caddy on node1 logged each request for Pulse and The Cunning Bears, the checks included: 8 lines and 13 kB a
+minute, so 18 MB a day (measured) against its limit of 30 MB. Since step 2 the checks go only to the count: of
+the 174 lines these logs got in the 10 minutes before (measured 2026-12-22), 83 were checks; since then none is.
 
 **The producer** (`pulse-sites.service`) holds no secret. It runs as an account of its own, with no
 capabilities, a read-only system and an IP filter that lets out only the resolver, the edge's two
@@ -314,6 +317,114 @@ curl -s http://10.44.0.4:8088/api/v1/sites.json | jq '.owner, [.sites[] | {alias
 curl -s -H 'X-Forwarded-For: 192.0.2.1' http://10.44.0.4:8088/api/v1/sites.json | jq '.owner, [.sites[].alias]'
 # Expect: false and company-site, recipients-portal, pulse, cunning-bears
 ~~~
+
+## Sites: visits and the map
+
+**State:** live since 2026-12-22 (`ec43466` and `7ff1dee`). Checked live that day:
+- Caddy connected to the counter as soon as it was recreated, and within a minute the first visits were on the
+  page, two of people from outside the home among them;
+- as a stranger, through the public name and with a forged address over WireGuard, over HTTP and the live
+  connection: Pulse and The Cunning Bears with their requests and visits, the company's site with none
+  (`null`), the recipients' portal not counted, a private site 404;
+- as the owner over WireGuard: every counted site, the company's with its visits;
+- the counter's two files hold no address, link, browser's name or host name;
+- a restart of the counter: Caddy was back in 5.5 s with the checks alone, and the count said it was unavailable
+  meanwhile;
+- the pages on a wide and a phone screen: nothing wider than the screen, and no error but the page's own visit
+  report, which the test drops so as not to count itself.
+
+Step 2 of the Sites page. On top of the checks of step 1, for each counted site:
+- **the lanes**: every request of a visitor as a dot, coloured by how the site answered and bigger when it took
+  longer; the lab's own checks are the small ticks. On the right, the requests of the last hour;
+- **the card and the tiles**: the visits of the last 24 hours, and the requests of the last hour by result;
+- **Requests**: what visitors asked for in the chosen window (an hour, a day, a week, 30 days), by result;
+- **Where visitors come from**: a map and a list of the countries of the last 7 days, people only, by the
+  country each address is registered to; an arc for every new visit while the page is open;
+- **When people come**: people's visits by weekday and hour over the last 4 weeks, in the browser's time;
+- **Records**: the busiest minute and the farthest visitor, next to the checks' records.
+
+The heat map of speed stays the lab's own checks. Step 3 (numbers from the sites themselves: orders,
+documents, commits) is not built, and waits for the owner's decision.
+
+**Who sees what:**
+
+| | A stranger | The owner |
+|---|---|---|
+| Pulse, The Cunning Bears | everything above | everything |
+| The company's site | "Visits to this site are not published." | everything |
+| The recipients' portal | not counted at all (`visits: none`): its visitors are invited people | "not counted" |
+| The private sites | nothing, as before | the requests and visits; no map and no week, as they come from the lab's own network |
+
+**How a visit is counted.** Caddy on node1 sends one line for each request to a counted name (`visits:
+counted` in `pulse_sites`, with its `other_names`: `www.` counts for the company's site, `cunningbears-api.`
+for The Cunning Bears). The line is cut down where it is made (snippet `(visits)` in the Caddyfile): no link, no
+header but the browser's name, the address cut to its /24 (IPv6 /48). It goes to a Unix socket,
+`/run/pulse-visits/in/caddy.sock`, mounted into Caddy's container; nothing is written to disk on the way. The
+lab's own checks (`User-Agent: HomeLab-Pulse-check/1`) go to the counter only, never to a site's own access
+log, and it does not count them. On node1 `pulse-visits.service` reads the lines and keeps, of each:
+
+| | |
+|---|---|
+| result | 1xx and 2xx answered, 3xx moved, 4xx not found (or refused), 5xx failed. A 101, a live connection that has just ended, is not counted |
+| who | own: an address of the lab, the home or Docker (private ranges); a person: a browser's `User-Agent` without a program's word in it; a bot: everything else |
+| visit | one visitor's requests to one site with no pause longer than 30 minutes. A visitor is a digest of the site, the /24 and the browser's name, salted with a secret made at midnight (UTC) and never written: after midnight or a restart, nobody can tell whose a digest was |
+| country | of a person's visit only, from the table of countries (IPv4); an IPv6 address or one not in the table is "not known" |
+
+Every 5 s the counter writes its counts to `/run/pulse-visits/visits.json`, which node1's agent sends with its
+sample every 15 s. Caddy keeps its connection open, and the checks pass through it every few seconds; while none
+has been open for 30 s, the counter writes instead that the count is unavailable, and the page says "The count of
+the visits has not come for a while" rather than show zeros nobody counted. After a restart of either side, Caddy
+is connected again within about 10 s. The receiver believes only that agent (`Dashboard:SiteCounter`) and keeps the counts by minute
+for 35 days, and by day with the countries for 400 days. The requests of the last few minutes (time, result,
+duration, who, whether it began a visit, its country) stay in its memory for the lanes.
+
+**What is kept, and where.** No address, link or browser's name is kept by the count:
+- the counter keeps in memory the digests of today's visitors and the last minute's requests, and on disk
+  (`/var/lib/pulse-visits/state.json`) only today's counts, so that a restart loses none;
+- while the counter is away (a restart, a deploy, a node built from scratch), Caddy writes the same shortened
+  lines to its own log, which Docker keeps by size (3 × 10 MB), and connects again by itself, at most every
+  10 s. Seen on 2026-12-22: when a deploy restarted the counter, 11 lines (10 of them checks) went there in 3.4 s,
+  each with the /24 and without the link; when it was restarted while only the checks came, Caddy was back in
+  5.5 s and nothing went there.
+- unchanged: the names `pulse.` and `cunningbears.`/`cunningbears-api.` keep their full access log on Caddy's
+  standard output, as before ([Visitors](#visitors)), now without the checks.
+
+**The table of countries.** `pulse-countries.timer` rebuilds `/var/lib/pulse-visits/countries-v4.txt` once a
+month from the public lists of the five registries (AFRINIC, APNIC, ARIN, LACNIC, RIPE NCC); the first table is
+built at deploy. A failed or thin download leaves the table from before. It is where an address is registered,
+not where its user is: a cloud's addresses count for the cloud's country.
+
+**Cost** (2026-12-22, measured live on node1 and node4 after midnight, with little traffic; the disk is an
+estimate):
+
+| | |
+|---|---|
+| counter on node1 | 0.07% of one core with the checks passing through it, 22 MB of memory, one thread |
+| table of countries | once a month: 18 s, 5.7 s of CPU; a 3.5 MB file of 144,571 ranges |
+| Caddy on node1 | 0.34% of one core in all (before: 0.3%) |
+| node1's sample | the counts, about 2 kB; the agent takes at most 32 kB of them |
+| receiver | 3.0 to 4.9% of one core in 15-second steps, 4.0% in the middle (before: 2.6 to 3.2%), and the same 71 MB of memory of its own. One minute in five still takes more: the history of the other screens, as before |
+| disk | one row a minute for each site that was asked something (35 days), and one a day for each site and country (400 days): some 40 MB at most if all ten were asked every minute, far less as they are |
+
+**Check** (the role checks the counter, Caddy's connection and the stranger's view on every run):
+~~~bash
+# On node1: the counter runs, and Caddy is connected to it (a connection is listed in Caddy's namespace)
+systemctl is-active pulse-visits
+sudo awk '$6 == "03" && $8 == "/run/pulse-visits/in/caddy.sock"' /proc/$(docker inspect -f '{{.State.Pid}}' caddy)/net/unix | wc -l
+# Expect: active, 1
+# From any node over WireGuard: when the count last came, and the last hour of each counted site
+curl -s http://10.44.0.4:8088/api/v1/sites.json | jq '.countedAt, [.sites[] | {alias, hour: .traffic.lastHour}]'
+# As a stranger: nothing of the visits to the company's site
+curl -s -H 'X-Forwarded-For: 192.0.2.1' http://10.44.0.4:8088/api/v1/sites/company-site.json | jq '.visits'
+# Expect: null
+~~~
+
+**Stop counting.** `edge_visits: false` for node1 (its host_vars) and `playbooks/edge.yml` take the log and the
+socket out of Caddy: one restart, every name drops for a few seconds. The counter then says the count is
+unavailable, and the page says so. To stop it too, also set `visits: none` on every site in `pulse_sites` and run
+[Deploy](#deploy): the counter, its table's timer and its directories are removed, and the page says "not
+counted". The receiver's migration `AddSiteTraffic` only adds tables, so an older receiver runs on the same
+database.
 
 ## Visitors
 
@@ -436,7 +547,11 @@ Every run asserts:
 - `/api/v1/visitors.json` on 8088, asked as a public address (`X-Forwarded-For: 192.0.2.1`),
   answers 200 with `masked` true and only `a.b.x.x` addresses;
 - `/api/v1/sites.json` on 8088, asked as a public address, names the public sites only, and of those with
-  `detail: status` nothing that is the owner's;
+  `detail: status` nothing that is the owner's, their visits included; their own page and their day's history
+  carry no visits either;
+- on node1, the visits counter runs, listens on its socket (`0600`, its own) and writes its counts, and Caddy
+  sends to it within 30 s; when it does not (before the edge has the count's log), the run says so instead.
+  The edge role waits until Caddy is connected to it (`playbooks/edge.yml`);
 - every machine that answers on SSH reads `available` in `/api/v1/overview.json`, within 150 s. One that is
   switched off is named and not waited for: it must not turn a good deploy into a rollback;
 - every listed application reads `available` with at least one container, and every release
@@ -446,7 +561,9 @@ Every run asserts:
   `/api/v1/pipelines.json` reports each one whose app the deployer has recorded, within three
   minutes (`playbooks/pulse.yml` only);
 - every site has been checked, and those on node4 have their containers' memory, within three
-  minutes (`playbooks/pulse.yml` only).
+  minutes (`playbooks/pulse.yml` only);
+- the count of the visits has reached the dashboard, within two minutes, when node1 was in the run and Caddy
+  sends to the counter (`playbooks/pulse.yml` only).
 
 ## Manual checks
 
@@ -507,7 +624,8 @@ cd ansible && ~/homelab/.venv/bin/ansible-playbook playbooks/pulse.yml
 The older commit also brings back its agents and its catalog. If the newer commit added
 a database migration, the older receiver may not work with the database. The data is only
 telemetry, so then remove it (see Data, below). The visitor counter's migration
-(`AddVisitors`, 2026-12-12) and the sites' (`AddSites`, 2026-12-21) only add tables. An older
+(`AddVisitors`, 2026-12-12), the sites' (`AddSites`, 2026-12-21) and the visits' (`AddSiteTraffic`, 2026-12-22)
+only add tables. An older
 receiver ignores them, so a rollback past them keeps the database and the count. Once the fix is committed,
 `git checkout main` and run the playbook again.
 
@@ -557,7 +675,8 @@ kept 7 days (`pulse_server_retention_days`; the receiver allows 7 to 30).
 
 **Not backed up, on purpose.** It is telemetry that rebuilds itself. Every setting is in
 Git and in ansible-vault. The visitor count, the visitors' addresses (kept 30 days) and
-the sites' checks (35 days), days and outages (400 days) are in this file too. They do not rebuild: removing the file starts the count, the uptime and the outages again. Restore
+the sites' checks (35 days), days and outages (400 days), and the visits to the sites (by minute 35 days, by
+day with their countries 400 days) are in this file too. They do not rebuild: removing the file starts the count, the uptime and the outages again. Restore
 means redeploy, and history starts again:
 
 ~~~bash
@@ -582,6 +701,9 @@ every 15 s that covers about two hours. They deliver the backlog when it returns
 | Only Vault is down, with the cause "app" | it is sealed, as after every restart of node1. The owner unseals it: [`vault-init.md`](vault-init.md#unseal) |
 | A site is down, and opens in a browser | the check expects one exact status on one path (`path`, `status` in `pulse_sites`): did the site change its first page? |
 | A site has no memory or version | its container was renamed: `containers` in `pulse_sites` against `docker ps` on that node |
+| "The count of the visits has not come for a while" | the counter is down, or Caddy has not been connected to it for 30 s. On node1: `journalctl -u pulse-visits -n 20` (it says when Caddy connects and when it has gone) and the [check](#sites-visits-and-the-map) of the connection; `docker logs caddy 2>&1 \| grep -c http.log.access.visits` counts the lines that went to Caddy's own log meanwhile. Run `playbooks/edge.yml` (it gives Caddy the log and waits for the connection), then node1's agent (first row) |
+| A site's visits stay at zero while it is used | Caddy sends nothing for that name: is it counted (`visits: counted` in `pulse_sites`, or one of its `other_names`)? Run `playbooks/edge.yml` after a change |
+| Every country is "Not known" | no table yet: `ls -l /var/lib/pulse-visits/countries-v4.txt` on node1, then `sudo systemctl start pulse-countries` and `journalctl -u pulse-countries` |
 | Over WireGuard only the public sites show | the dashboard was opened by its public name: open `http://10.44.0.4:8088/sites` |
 | The receiver does not start | `sudo docker logs pulse-receiver` on node4. It validates the catalog and the hardware profiles at startup, and stops on a bad entry. Fix `pulse.yml` and run the playbook |
 | A temperature is missing after a reboot | hwmon numbers follow probe order. Run the playbook, which finds the sensor again. The same after a kernel or hardware change |

@@ -47,6 +47,7 @@
     group: root
     mode: "0644"
     directory_mode: "0755"
+  register: pulse_agent_source
 
 - name: Install the per-host ingest token
   ansible.builtin.copy:
@@ -74,6 +75,9 @@
 
 - name: Configure the checks of the sites
   ansible.builtin.import_tasks: sites.yml
+
+- name: Configure the count of the visits to the sites
+  ansible.builtin.import_tasks: visits.yml
 
 - name: Require a dedicated Redis monitoring credential
   ansible.builtin.assert:

@@ -9,6 +9,11 @@ export type SiteIcon =
   'globe' | 'inbox' | 'pulse' | 'food' | 'sliders' | 'archive' | 'code' | 'logs' | 'key' | 'queue';
 export type SiteWindow = '1h' | '24h' | '7d' | '30d';
 export const siteWindows: readonly SiteWindow[] = ['1h', '24h', '7d', '30d'];
+/** How the site answered a visitor: 1xx and 2xx, 3xx, 4xx (not found or refused), 5xx. */
+export type SiteResult = 'answered' | 'moved' | 'missing' | 'failed';
+export const siteResults: readonly SiteResult[] = ['answered', 'moved', 'missing', 'failed'];
+/** Who asked: a person's browser, a program, or a device of the lab's own networks. */
+export type SiteVisitor = 'person' | 'bot' | 'own';
 
 /** One request through the edge, as a visitor's goes, in milliseconds; the four parts add up to it. */
 export interface SiteCheckParts {
@@ -41,6 +46,30 @@ export interface SiteVersion {
   installedAt: string | null;
 }
 
+export type SiteRequestCounts = Record<SiteResult, number>;
+
+/** One request of a visitor, as the edge answered it. The count keeps no address or link of it. */
+export interface SiteRequest {
+  at: string;
+  result: SiteResult;
+  /** How long the edge took to answer; null: not timed. */
+  milliseconds: number | null;
+  from: SiteVisitor;
+  /** Whether it began a visit: the first request of one visitor after half an hour without any. */
+  visit: boolean;
+  /** The country the address is registered to, only on the first request of a person's visit. */
+  country: string | null;
+}
+
+export interface SiteTraffic {
+  /** The requests of the last hour, by how they were answered. */
+  lastHour: SiteRequestCounts;
+  /** The visits of the last 24 hours, by who made them. */
+  lastDay: { people: number; bots: number; own: number };
+  /** The requests of the last five minutes, oldest first, thinned out evenly where there are many. */
+  recent: SiteRequest[];
+}
+
 export interface Site {
   alias: string;
   name: string;
@@ -70,6 +99,8 @@ export interface Site {
   memory: { usedBytes: number; limitBytes: number | null } | null;
   runningSince: string | null;
   version: SiteVersion | null;
+  /** Null for a site whose visits are not counted or not published, and while the count has stopped. */
+  traffic: SiteTraffic | null;
 }
 
 export interface Sites {
@@ -81,6 +112,8 @@ export interface Sites {
   /** Whether the full view was given (asked over WireGuard). */
   owner: boolean;
   everySeconds: number;
+  /** When the edge's count of the visits last came; null when it has not come for a while. */
+  countedAt: string | null;
   sites: Site[];
 }
 
@@ -111,6 +144,24 @@ export interface SiteRecord {
   at: string;
 }
 
+/** What the visits of a site add up to; the days and hours are in UTC. */
+export interface SiteVisits {
+  /** The first day anything was counted; null: nothing yet. */
+  countingSince: string | null;
+  /** People's visits of the last 7 days by the country their address is registered to, most first. */
+  countries: { country: string; people: number }[];
+  /** When the first of `hours` began. */
+  hoursFrom: string;
+  /** People's visits in every hour of the last 28 days, oldest first; null: not counted then. */
+  hours: (number | null)[];
+  /** The minute with the most requests. */
+  busiest: { requests: number; at: string } | null;
+  /** Every country people came from, and the last day they did. */
+  seen: { country: string; lastDay: string }[];
+  /** The country the lab is in. */
+  home: string | null;
+}
+
 /** `/api/v1/sites/{alias}.json` */
 export interface SiteDetail {
   schemaVersion: number;
@@ -127,6 +178,8 @@ export interface SiteDetail {
     slowest: SiteRecord | null;
     longestRun: { startedAt: string; endedAt: string | null } | null;
   };
+  /** Null for a site whose visits are not counted or not published. */
+  visits: SiteVisits | null;
 }
 
 /** `/api/v1/sites/{alias}/{window}.json` */
@@ -151,4 +204,6 @@ export interface SiteBucket {
   median: number | null;
   /** Nine of ten answers were at least this fast. */
   p90: number | null;
+  /** What visitors asked for in that time, by how it was answered; null: not counted or not published. */
+  requests: SiteRequestCounts | null;
 }

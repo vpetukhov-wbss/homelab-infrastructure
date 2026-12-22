@@ -44,10 +44,17 @@ internal static class SitesEndpoint
 
     private static Task<IResult> GetHistoryAsync(
         string alias, string window, HttpContext context, SiteAnswers answers, SiteDetails details) =>
-        AnswerAsync(alias, context, async (site, _) =>
-            SiteWindow.All.FirstOrDefault(item => item.Name == window) is not { } wanted ? null
-                : await answers.GetAsync((site.Alias, wanted.Name), wanted.Lifetime,
-                    token => details.ReadAsync(site, wanted, token), context.RequestAborted));
+        AnswerAsync(alias, context, async (site, isOwner) =>
+        {
+            if (SiteWindow.All.FirstOrDefault(item => item.Name == window) is not { } wanted)
+            {
+                return null;
+            }
+
+            var full = await answers.GetAsync((site.Alias, wanted.Name), wanted.Lifetime,
+                token => details.ReadAsync(site, wanted, token), context.RequestAborted);
+            return isOwner ? full : SitePublicView.Of(full, site);
+        });
 
     // To a stranger a private site is one that does not exist: the same answer, word for word.
     private static async Task<IResult> AnswerAsync<T>(string alias, HttpContext context, Func<ApprovedSite, bool, Task<T?>> read)

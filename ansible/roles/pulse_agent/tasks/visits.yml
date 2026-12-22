@@ -1,0 +1,201 @@
+---
+# The visits to the sites, counted on the edge's node. Caddy there sends a short line for each request
+# to a counted site (role edge, edge_visits) to the counter's socket: no link, no header but the
+# browser's name, the address cut to its network part. The counter keeps counts and nothing that
+# points at a person, and writes them for the agent every 5 seconds.
+- name: Check the names whose visits are counted
+  ansible.builtin.assert:
+    that:
+      - pulse_agent_visits | length <= 64
+      - pulse_agent_visits.values() | unique | length <= 16
+      - item.key is match('^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?\Z')
+      - item.value is match('^[a-z][a-z0-9_-]{0,31}\Z')
+    quiet: true
+  loop: "{{ pulse_agent_visits | dict2items }}"
+  loop_control:
+    label: "{{ item.value }}"
+
+- name: Count the visits
+  when: pulse_agent_visits | length > 0
+  block:
+    - name: Create the account that counts (it has nothing else)
+      ansible.builtin.user:
+        name: pulse-visits
+        group: pulse-agent
+        system: true
+        create_home: false
+        shell: /usr/sbin/nologin
+
+    # Caddy's container has /run/pulse-visits/in mounted. Made at boot, before Docker, and kept while
+    # the counter restarts: a directory made again would leave the container on the old one. Only the
+    # counter and root enter `in`; the agent reads the counts one level up.
+    - name: Have the counter's directories made at boot
+      ansible.builtin.copy:
+        content: |
+          # Managed by Ansible (homelab): the count of the visits (role pulse_agent)
+          d /run/pulse-visits 0750 pulse-visits pulse-agent -
+          d /run/pulse-visits/in 0700 pulse-visits pulse-agent -
+        dest: /etc/tmpfiles.d/pulse-visits.conf
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Make them now
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: pulse-visits
+        group: pulse-agent
+        mode: "{{ item.mode }}"
+      loop:
+        - {path: /run/pulse-visits, mode: "0750"}
+        - {path: /run/pulse-visits/in, mode: "0700"}
+
+    # It holds the names of the private sites, so only root reads it; the unit gets a copy.
+    - name: Write the names whose visits are counted
+      ansible.builtin.copy:
+        content: "{{ {'hosts': pulse_agent_visits} | to_nice_json }}\n"
+        dest: /etc/pulse-agent/visits.json
+        owner: root
+        group: root
+        mode: "0600"
+      register: pulse_agent_visits_hosts
+
+    - name: Install the units
+      ansible.builtin.template:
+        src: "{{ item }}.j2"
+        dest: "/etc/systemd/system/{{ item }}"
+        owner: root
+        group: root
+        mode: "0644"
+      loop:
+        - pulse-visits.service
+        - pulse-countries.service
+        - pulse-countries.timer
+      register: pulse_agent_visits_units
+
+    # It reads its names and its code once, at the start.
+    - name: Start the counter, again if what it runs on has changed
+      ansible.builtin.systemd_service:
+        name: pulse-visits.service
+        daemon_reload: true
+        enabled: true
+        state: >-
+          {{ 'restarted' if pulse_agent_visits_hosts.changed or pulse_agent_visits_units.changed
+             or pulse_agent_source.changed else 'started' }}
+      # A check run has not installed the unit yet, so the first one cannot find it.
+      ignore_errors: "{{ ansible_check_mode }}"
+
+    - name: Enable the monthly table of countries
+      ansible.builtin.systemd_service:
+        name: pulse-countries.timer
+        daemon_reload: true
+        enabled: true
+        state: started
+      ignore_errors: "{{ ansible_check_mode }}"
+
+    - name: Look for the table of countries
+      ansible.builtin.stat:
+        path: /var/lib/pulse-visits/countries-v4.txt
+      register: pulse_agent_countries
+
+    # The first one now, not at the next month: without it every visitor's country is unknown.
+    - name: Build the first table of countries
+      ansible.builtin.command:
+        argv: [systemctl, start, pulse-countries.service]
+      changed_when: true
+      when: not pulse_agent_countries.stat.exists and not ansible_check_mode
+
+    # The effect: the counter listens where Caddy writes, only it can use that socket, and it writes
+    # its counts for the agent. Caddy's side is checked by role edge.
+    - name: Require a counter that listens and counts
+      when: not ansible_check_mode
+      block:
+        - name: Wait for its counts
+          ansible.builtin.stat:
+            path: /run/pulse-visits/visits.json
+          register: pulse_agent_visits_counts
+          until: >-
+            pulse_agent_visits_counts.stat.exists
+            and (now().timestamp() - pulse_agent_visits_counts.stat.mtime) < 15
+          retries: 10
+          delay: 2
+
+        - name: Read its socket
+          ansible.builtin.stat:
+            path: /run/pulse-visits/in/caddy.sock
+          register: pulse_agent_visits_socket
+
+        - name: Assert that the counter runs as intended
+          ansible.builtin.assert:
+            that:
+              - pulse_agent_visits_socket.stat.issock | default(false)
+              - pulse_agent_visits_socket.stat.pw_name == 'pulse-visits'
+              - pulse_agent_visits_socket.stat.mode == '0600'
+              - pulse_agent_visits_counts.stat.mode == '0640'
+              - pulse_agent_visits_counts.stat.gr_name == 'pulse-agent'
+            fail_msg: See `journalctl -u pulse-visits` on {{ inventory_hostname }}.
+            quiet: true
+
+        # Caddy connects by itself, at its start and, after a restart of the counter, with its next
+        # line: the lab's checks send one every few seconds. Until role edge has given Caddy the
+        # count's log (the first deploy), the counter says the count is unavailable, not zero.
+        - name: Wait until Caddy sends to it
+          ansible.builtin.shell: |
+            for _ in $(seq 15); do
+              grep -q '"status": "available"' /run/pulse-visits/visits.json && exit 0
+              sleep 2
+            done
+            exit 1
+          register: pulse_agent_visits_sending
+          changed_when: false
+          failed_when: false
+
+        - name: Say that this node counts the visits
+          ansible.builtin.set_fact:
+            pulse_agent_visits_counting: true
+          when: pulse_agent_visits_sending.rc == 0
+
+        - name: Say that Caddy does not send to the counter yet
+          ansible.builtin.debug:
+            msg: >-
+              The counter runs, but Caddy has not connected to it, so the count says it is unavailable.
+              Run playbooks/edge.yml: it gives Caddy the count's log and waits for the connection.
+          when: pulse_agent_visits_sending.rc != 0
+
+- name: Remove the count of the visits from a node that no longer makes it
+  when: pulse_agent_visits | length == 0
+  block:
+    - name: Look for the counter
+      ansible.builtin.stat:
+        path: /etc/systemd/system/pulse-visits.service
+      register: pulse_agent_visits_unit
+
+    - name: Stop and disable it and the table's timer
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        enabled: false
+        state: stopped
+      loop:
+        - pulse-visits.service
+        - pulse-countries.timer
+      when: pulse_agent_visits_unit.stat.exists
+
+    - name: Remove the names, the units and the directories made at boot
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/pulse-agent/visits.json
+        - /etc/systemd/system/pulse-visits.service
+        - /etc/systemd/system/pulse-countries.service
+        - /etc/systemd/system/pulse-countries.timer
+        - /etc/tmpfiles.d/pulse-visits.conf
+        - /run/pulse-visits
+      register: pulse_agent_visits_removed
+
+    # Not a handler: the removal is over when this block is, not at the end of the play.
+    - name: Forget the removed units  # noqa: no-handler
+      ansible.builtin.systemd_service:
+        daemon_reload: true
+      when: pulse_agent_visits_removed.changed

@@ -11,7 +11,7 @@ LOG = logging.getLogger(__name__)
 # Sections a receiver older than this agent may not know (a rolled-back receiver, or agents updated
 # first), the newest first. It rejects the whole sample for them, so the rest is sent again: without
 # the newest, and only if that is rejected too without the older ones.
-NEWER_SECTIONS = (("sites", "siteContainers"), ("dockerApplications", "releases", "pipelines"))
+NEWER_SECTIONS = (("visits",), ("sites", "siteContainers"), ("dockerApplications", "releases", "pipelines"))
 
 
 def tick(config: Config, transport: Transport) -> int:

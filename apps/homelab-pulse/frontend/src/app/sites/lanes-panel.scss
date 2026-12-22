@@ -16,18 +16,21 @@
   font-size: 13px;
 }
 .key {
+  flex: none;
   width: 10px;
   height: 10px;
   border-radius: 50%;
-  background: #00a888;
 }
-.key-cross {
-  width: 12px;
-  height: 12px;
-  fill: none;
-  stroke: #ff6b67;
-  stroke-width: 2.5;
-  stroke-linecap: round;
+/* A check is a thin upright line, a failed one a longer red line: the shape tells them from requests. */
+.tick {
+  width: 2px;
+  height: 10px;
+  border-radius: 1px;
+  background: #58708d;
+}
+.tick.failed {
+  height: 14px;
+  background: #dc3c3d;
 }
 .lanes {
   position: relative;
@@ -71,8 +74,8 @@
 .lane > b {
   font: 500 13px var(--mono);
 }
-.lane > b.missed {
-  color: #ff9c96;
+.lane > b.untold {
+  color: var(--mute);
 }
 /* One canvas for all lanes, over the space the rows leave between their names and their numbers. */
 .plot {

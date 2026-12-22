@@ -73,6 +73,9 @@ Dashboard:
     - {{ wg_overlay_cidr }}
     - {{ wg_remote_cidr | default('10.44.1.0/24') }}
   SiteChecker: {{ pulse_server_host }}
+  # The visits are counted on the edge's node (role pulse_agent, visits); its agent is the one believed.
+  SiteCounter: {{ groups['edge'] | first }}
+  SiteHome: {{ pulse_sites_home | to_json }}
   Sites:
 {% for site in pulse_sites %}
     - Alias: {{ site.alias | to_json }}
@@ -81,6 +84,7 @@ Dashboard:
       Icon: {{ site.icon | to_json }}
       Access: {{ site.access | to_json }}
       Detail: {{ site.detail | to_json }}
+      Visits: {{ site.visits | to_json }}
       Url: {{ ('https://' ~ site.fqdn ~ '/') | to_json }}
       Node: {{ pulse_nodes[site.node].alias | to_json }}
       Containers:

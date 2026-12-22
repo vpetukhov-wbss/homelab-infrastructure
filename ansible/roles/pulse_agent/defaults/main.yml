@@ -22,6 +22,9 @@ pulse_agent_sites: []
 pulse_agent_sites_public_edge: ""        # where the edge answers the public names
 pulse_agent_sites_private_edge: ""       # and the private ones
 pulse_agent_sites_authority_container: ""
+# The visits to the sites, counted on the edge's node only: the edge's name of each counted site ->
+# its alias. Caddy there sends the counter a short line for each request (role edge, edge_visits).
+pulse_agent_visits: {}
 pulse_agent_docker_volumes: {}
 pulse_agent_docker_volume_paths: {}
 pulse_agent_nginx_status_url: ""

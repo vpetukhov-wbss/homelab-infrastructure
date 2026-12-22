@@ -1,0 +1,123 @@
+<div class="panel-heading">
+  <div>
+    <h2>Requests</h2>
+    <p>What visitors asked for in {{ span() }}, by how the site answered.</p>
+  </div>
+</div>
+@let now = history();
+@let drawn = bars();
+@if (now && drawn) {
+  <div class="bars">
+    <div class="axis" aria-hidden="true">
+      <span [style.top.%]="0">{{ count(drawn.top) }}</span>
+      <span [style.top.%]="50">{{ count(drawn.top / 2) }}</span>
+      <span [style.top.%]="100">0</span>
+    </div>
+    <div
+      #plot
+      class="plot"
+      tabindex="0"
+      role="img"
+      [attr.aria-label]="words()"
+      (pointerdown)="point($event)"
+      (pointermove)="point($event)"
+      (pointerleave)="leave($event)"
+      (pointercancel)="hovered.set(null)"
+      (blur)="hovered.set(null)"
+      (keydown.arrowleft)="step(-1, $event)"
+      (keydown.arrowright)="step(1, $event)"
+    >
+      @for (gap of drawn.uncounted; track $index) {
+        <span class="uncounted" [style.left.%]="gap.left" [style.width.%]="gap.width"></span>
+      }
+      <svg
+        [attr.viewBox]="'0 0 ' + drawn.columns * bar + ' 100'"
+        preserveAspectRatio="none"
+        aria-hidden="true"
+      >
+        @for (part of drawn.parts; track part.result) {
+          @if (part.path) {
+            <path [attr.fill]="colour[part.result]" [attr.d]="part.path" />
+          }
+        }
+      </svg>
+      @if (picked(); as at) {
+        <span class="column" [style.left.%]="at.left" [style.width.%]="at.width"></span>
+        <div
+          class="chart-tooltip"
+          [class.flip]="at.left > 55"
+          [style.--at]="at.left + at.width / 2 + '%'"
+        >
+          <strong>{{ time(at.startedAt) }}</strong>
+          <ul>
+            @if (at.requests; as requests) {
+              @for (result of results; track result) {
+                <li>
+                  <span class="key" [style.background]="colour[result]"></span>{{ word[result]
+                  }}<b>{{ count(requests[result]) }}</b>
+                </li>
+              }
+              <li class="total">
+                All requests<b>{{ count(at.total ?? 0) }}</b>
+              </li>
+            } @else {
+              <li>Not counted</li>
+            }
+          </ul>
+        </div>
+      }
+    </div>
+    <div class="chart-axis" aria-hidden="true">
+      <span>{{ time(now.buckets[0].startedAt) }}</span><span>now</span>
+    </div>
+  </div>
+  <p class="sr-only" role="status">{{ said() }}</p>
+  <ul class="site-legend">
+    @for (result of results; track result) {
+      <li>
+        <span class="key" [style.background]="colour[result]" aria-hidden="true"></span
+        >{{ word[result] }}
+      </li>
+    }
+    @if (drawn.uncounted.length) {
+      <li><span class="uncounted" aria-hidden="true"></span>Not counted</li>
+    }
+  </ul>
+  <details class="chart-table" (toggle)="table.set($any($event.target).open)">
+    <summary>Show as a table</summary>
+    @if (table()) {
+      <div>
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">From</th>
+              @for (result of results; track result) {
+                <th scope="col">{{ word[result] }}</th>
+              }
+            </tr>
+          </thead>
+          <tbody>
+            @for (row of rows(); track row.startedAt) {
+              <tr>
+                <th scope="row">{{ time(row.startedAt) }}</th>
+                @for (result of results; track result) {
+                  <td>{{ count(row.requests[result]) }}</td>
+                }
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    }
+  </details>
+} @else {
+  <p class="empty-chart" role="status">
+    {{
+      now
+        ? 'Nothing was counted in this window yet.'
+        : failed()
+          ? 'This history is temporarily unavailable.'
+          : 'Loading history…'
+    }}
+  </p>
+}

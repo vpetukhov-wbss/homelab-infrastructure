@@ -46,6 +46,8 @@ internal sealed partial class SiteRecorder(
         }
         catch (Exception exception) when (exception is SqliteException or DbUpdateException)
         {
+            // What was not written is not tried again with the next section of the same sample.
+            database.ChangeTracker.Clear();
             LogStoreFailed(logger, exception.GetType().Name);
         }
     }

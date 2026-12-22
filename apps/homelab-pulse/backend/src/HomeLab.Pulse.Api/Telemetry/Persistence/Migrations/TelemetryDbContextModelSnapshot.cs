@@ -63,6 +63,16 @@ namespace HomeLab.Pulse.Api.Telemetry.Persistence.Migrations
                     b.ToTable("SiteChecks", (string)null);
                 });
 
+            modelBuilder.Entity("HomeLab.Pulse.Api.Dashboard.Sites.SiteCountedMinute", b =>
+                {
+                    b.Property<long>("Minute")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Minute");
+
+                    b.ToTable("SiteCountedMinutes", (string)null);
+                });
+
             modelBuilder.Entity("HomeLab.Pulse.Api.Dashboard.Sites.SiteDay", b =>
                 {
                     b.Property<string>("Site")
@@ -96,6 +106,94 @@ namespace HomeLab.Pulse.Api.Telemetry.Persistence.Migrations
                     b.HasKey("Site", "Day");
 
                     b.ToTable("SiteDays", (string)null);
+                });
+
+            modelBuilder.Entity("HomeLab.Pulse.Api.Dashboard.Sites.SiteTraffic", b =>
+                {
+                    b.Property<string>("Site")
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("Minute")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Answered")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Bots")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Failed")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Missing")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Moved")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Own")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("People")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Site", "Minute");
+
+                    b.ToTable("SiteTraffic", (string)null);
+                });
+
+            modelBuilder.Entity("HomeLab.Pulse.Api.Dashboard.Sites.SiteTrafficDay", b =>
+                {
+                    b.Property<string>("Site")
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Day")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Bots")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("BusiestMinute")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("BusiestRequests")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Own")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("People")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Requests")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Site", "Day");
+
+                    b.ToTable("SiteTrafficDays", (string)null);
+                });
+
+            modelBuilder.Entity("HomeLab.Pulse.Api.Dashboard.Sites.SiteVisitCountry", b =>
+                {
+                    b.Property<string>("Site")
+                        .HasMaxLength(32)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("Day")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Country")
+                        .HasMaxLength(2)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("People")
+                        .HasColumnType("INTEGER");
+
+                    b.HasKey("Site", "Day", "Country");
+
+                    b.ToTable("SiteVisitCountries", (string)null);
                 });
 
             modelBuilder.Entity("HomeLab.Pulse.Api.Telemetry.Persistence.DashboardRevision", b =>

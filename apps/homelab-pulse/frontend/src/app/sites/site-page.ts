@@ -13,7 +13,9 @@ import { ActivatedRoute, RouterLink } from '@angular/router';
 import { ContainersPanel } from './containers-panel';
 import { DaysPanel } from './days-panel';
 import { Fresh } from './fresh';
+import { countryName } from './geo';
 import { PathPanel } from './path-panel';
+import { RequestsPanel } from './requests-panel';
 import { ResponsePanel } from './response-panel';
 import { SiteGlyph } from './site-glyph';
 import { historyKeeps, siteReading, validDetail, validHistory } from './site-readings';
@@ -27,14 +29,29 @@ import {
   stateText,
   uptimeSpan,
   uptimeText,
+  utcDay,
 } from './sites';
 import { SiteDetail, SiteHistory, SiteRecord, SiteWindow } from './sites-contracts';
 import { SitesStore } from './sites-store';
+import { count, farthest, requestTotal, resultsText, visitTotal, visitorsText } from './visits';
+import { WeekPanel } from './week-panel';
+import { WorldPanel } from './world-panel';
 
 /** Everything that is measured about one site. */
 @Component({
   selector: 'app-site-page',
-  imports: [ContainersPanel, DaysPanel, Fresh, PathPanel, ResponsePanel, RouterLink, SiteGlyph],
+  imports: [
+    ContainersPanel,
+    DaysPanel,
+    Fresh,
+    PathPanel,
+    RequestsPanel,
+    ResponsePanel,
+    RouterLink,
+    SiteGlyph,
+    WeekPanel,
+    WorldPanel,
+  ],
   templateUrl: './site-page.html',
   styleUrl: './site-page.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -69,6 +86,40 @@ export class SitePage {
   });
 
   protected readonly everySeconds = computed(() => this.store.snapshot()?.everySeconds);
+  protected readonly generatedAt = computed(() => this.store.snapshot()?.generatedAt ?? '');
+  /** What the visits add up to, where they are counted and published. */
+  protected readonly visits = computed(() => this.detail.value()?.visits ?? null);
+  /** The visits of the last day and the requests of the last hour, in a tile each. */
+  protected readonly traffic = computed(() => {
+    const traffic = this.site()?.traffic;
+    if (!traffic) return null;
+    const others = { ...traffic.lastHour, answered: 0 };
+    const asked = requestTotal(traffic.lastHour);
+    const missed = requestTotal(others);
+    const since = this.visits()?.countingSince;
+    // A count younger than a day holds fewer of them than the day had.
+    const young =
+      since && Date.parse(since) >= Date.parse(this.generatedAt().slice(0, 10)) - 86_400_000;
+    const who = visitorsText(traffic.lastDay, !!this.store.snapshot()?.owner);
+    return {
+      visits: count(visitTotal(traffic.lastDay)),
+      who: young ? `${who}; counted since ${utcDay(since)}` : who,
+      requests: count(asked),
+      how: `in the last hour${missed ? `, ${resultsText(others)}` : asked ? ', all answered' : ''}`,
+    };
+  });
+  /** Why a site has no visits on its page: none is said while its readings are on their way. */
+  protected readonly untold = computed(() => {
+    const site = this.site();
+    if (!site) return null;
+    if (site.detail === 'status' && !this.store.snapshot()?.owner) {
+      return 'Visits to this site are not published.';
+    }
+    const detail = this.detail.value();
+    if (!detail) return null;
+    if (!detail.visits) return 'Visits to this site are not counted.';
+    return site.traffic ? null : 'The count of the visits has not come for a while.';
+  });
   protected readonly uptime = computed(() => {
     const site = this.site();
     return site ? uptimeText(site.uptime) : null;
@@ -96,10 +147,22 @@ export class SitePage {
         : formatSpan(this.store.elapsed(longestRun.startedAt)),
       when: longestRun.endedAt ? `until ${moment(longestRun.endedAt)}` : 'and still going',
     };
+    const visits = this.detail.value()?.visits;
+    const busiest = visits?.busiest && {
+      value: `${count(visits.busiest.requests)} ${visits.busiest.requests === 1 ? 'request' : 'requests'}`,
+      when: moment(visits.busiest.at),
+    };
+    const far = visits && farthest(visits);
+    const furthest = far && {
+      value: `${countryName(far.country)}, ${count(Math.round(far.km / 100) * 100)} km`,
+      when: `last on ${utcDay(far.lastDay)}`,
+    };
     return [
       { name: 'Fastest answer', ...answer(fastest) },
       { name: 'Slowest answer', ...answer(slowest) },
+      { name: 'Busiest minute', ...busiest },
       { name: 'Longest run without an outage', ...run },
+      { name: 'Farthest visitor', ...furthest },
       {
         name: 'Counting since',
         ...(countingSince && { value: moment(countingSince), when: undefined }),

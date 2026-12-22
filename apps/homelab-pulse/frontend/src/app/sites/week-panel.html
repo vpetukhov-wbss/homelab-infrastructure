@@ -1,0 +1,104 @@
+<div class="panel-heading">
+  <div>
+    <h2>When people come</h2>
+    <p>{{ span() }}, people’s visits by weekday and hour, in your time.</p>
+  </div>
+</div>
+<div class="week">
+  <div class="days" aria-hidden="true">
+    @for (day of days; track day) {
+      <span>{{ day.slice(0, 3) }}</span>
+    }
+  </div>
+  <div
+    #plot
+    class="plot"
+    tabindex="0"
+    role="img"
+    [attr.aria-label]="words()"
+    (pointerdown)="point($event)"
+    (pointermove)="point($event)"
+    (pointerleave)="leave($event)"
+    (pointercancel)="hovered.set(null)"
+    (blur)="hovered.set(null)"
+    (keydown)="step($event)"
+  >
+    @for (row of week(); track $index; let day = $index) {
+      @for (hour of row; track $index; let at = $index) {
+        <span
+          class="hour"
+          [class.uncounted]="hour.visits === null"
+          [class.seen]="!!hour.visits"
+          [class.now]="day === now().day && at === now().hour"
+          [class.picked]="day === picked()?.day && at === picked()?.hour"
+          [style.--bright]="bright(hour)"
+        ></span>
+      }
+    }
+    @if (picked(); as at) {
+      <div
+        class="chart-tooltip"
+        [class.flip]="at.hour > 13"
+        [style.--at]="((at.hour + 0.5) * 100) / 24 + '%'"
+        [style.top.%]="((at.day + 1) * 100) / 7"
+      >
+        <strong>{{ slot(at.day, at.hour) }}</strong>
+        <ul>
+          @if (at.visits === null) {
+            <li>Not counted</li>
+          } @else {
+            <li>
+              Visits<b>{{ count(at.visits) }}</b>
+            </li>
+            <li>
+              Counted in<b>{{ weeks(at.weeks) }}</b>
+            </li>
+          }
+        </ul>
+      </div>
+    }
+  </div>
+  <div class="clock" aria-hidden="true">
+    <span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span>
+  </div>
+</div>
+<p class="sr-only" role="status">{{ said() }}</p>
+<ul class="site-legend">
+  <li>
+    <span class="ramp" aria-hidden="true">
+      @for (bright of [0.25, 0.5, 0.75, 1]; track bright) {
+        <i [style.--bright]="bright"></i>
+      }</span
+    >few to many visits
+  </li>
+  @if (gaps()) {
+    <li><span class="uncounted" aria-hidden="true"></span>Not counted</li>
+  }
+</ul>
+<details class="chart-table" (toggle)="table.set($any($event.target).open)">
+  <summary>Show as a table</summary>
+  @if (table()) {
+    <div>
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">Hour</th>
+            @for (day of days; track day) {
+              <th scope="col">{{ day.slice(0, 3) }}</th>
+            }
+          </tr>
+        </thead>
+        <tbody>
+          @for (hour of hours; track hour) {
+            <tr>
+              <th scope="row">{{ hour < 10 ? '0' + hour : hour }}:00</th>
+              @for (row of week(); track $index) {
+                <td>{{ row[hour].visits === null ? '–' : count(row[hour].visits!) }}</td>
+              }
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+  }
+</details>

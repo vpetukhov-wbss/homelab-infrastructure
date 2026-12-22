@@ -14,6 +14,10 @@ public sealed record SitesSnapshot
 
     public required int EverySeconds { get; init; }
 
+    // When the edge's count of the visits last came: null when it has not come for a while, and then no site has
+    // its traffic.
+    public DateTimeOffset? CountedAt { get; init; }
+
     public required IReadOnlyList<SiteView> Sites { get; init; }
 }
 
@@ -58,7 +62,21 @@ public sealed record SiteView
     public DateTimeOffset? RunningSince { get; init; }
 
     public SiteVersion? Version { get; init; }
+
+    public SiteTrafficView? Traffic { get; init; }
 }
+
+// The last hour's requests by how they were answered, the last day's visits by who made them, and the requests of
+// the last five minutes one by one.
+public sealed record SiteTrafficView(SiteRequestCounts LastHour, SiteVisitCounts LastDay, IReadOnlyList<SiteRequestView> Recent);
+
+public sealed record SiteRequestCounts(int Answered, int Moved, int Missing, int Failed);
+
+public sealed record SiteVisitCounts(int People, int Bots, int Own);
+
+// One request: when it was answered and how, in how long (null: not timed), and whether it began a visit; only
+// the visit of a person has the country its address is registered to.
+public sealed record SiteRequestView(DateTimeOffset At, string Result, double? Milliseconds, string From, bool Visit, string? Country);
 
 public sealed record SiteCheckView(DateTimeOffset At, double? Milliseconds, SiteCheckParts? Parts, double? DirectMilliseconds);
 
@@ -89,7 +107,27 @@ public sealed record SiteDetail
     public required IReadOnlyList<SiteOutage> Outages { get; init; }
 
     public required SiteRecords Records { get; init; }
+
+    public SiteVisitsDetail? Visits { get; init; }
 }
+
+// Since when visits are counted at all; people's visits of the last 7 days by country, and of the last 28 days by
+// the hour (UTC, oldest first, the last one still going on; null: not counted then); the busiest minute; every
+// country people came from, with the last day they did; and the country the lab is in.
+public sealed record SiteVisitsDetail(
+    DateOnly? CountingSince,
+    IReadOnlyList<SiteCountryCount> Countries,
+    DateTimeOffset HoursFrom,
+    IReadOnlyList<int?> Hours,
+    SiteBusiest? Busiest,
+    IReadOnlyList<SiteCountrySeen> Seen,
+    string? Home);
+
+public sealed record SiteCountryCount(string Country, int People);
+
+public sealed record SiteBusiest(int Requests, DateTimeOffset At);
+
+public sealed record SiteCountrySeen(string Country, DateOnly LastDay);
 
 public sealed record SiteContainerView
 {
@@ -154,4 +192,7 @@ public sealed record SiteBucket
     public double? Median { get; init; }
 
     public double? P90 { get; init; }
+
+    // What visitors asked of the site in that time, by how it answered.
+    public SiteRequestCounts? Requests { get; init; }
 }

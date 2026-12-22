@@ -159,7 +159,8 @@ different answers, so what decides between them is a security control:
 - **What it does not change.** This holds for the Sites pages, their routes and their event. The Services and
   Machines pages show everyone the containers and applications listed for them, as decided when the dashboard became public (above):
   among them Vault, RabbitMQ, Gitea, the archive and the company's containers with their state, restarts, memory and
-  processor. So a stranger can still learn there that these run. Whether to hide them too is the owner's decision (open).
+  processor. So a stranger can still learn there that these run. The owner decided on 2026-12-21 to keep them so: the
+  lab is there to be shown.
 - **Who is the owner.** A request from the WireGuard overlays only; the home's LAN is a stranger. The address comes along
   the chain described for the visitor counter. The request must also name one of our own hosts or an IP address
   (against DNS rebinding) and, when it has an `Origin`, come from the same host (against another page in the
@@ -167,8 +168,15 @@ different answers, so what decides between them is a security control:
 - **What is accepted.** Whatever reaches 8088 or 5080 from a private range can name an overlay address and read the
   owner's view: names, state, versions and memory of the private sites, no content and no secret. That
   includes the containers on node4, as for the visitor counter.
+- **The visits** (since 2026-12-22, [runbook](../runbooks/pulse.md#sites-visits-and-the-map)). A stranger gets the
+  counts of the two sites shown in full, Pulse and The Cunning Bears: requests by result, visits, people's
+  countries and hours, and the requests of the last minutes (time, result, duration, whether a person, a program
+  or the lab asked, the country). Of the company's site nothing, and the recipients' portal is not counted at all. No address, link or
+  browser's name is in any of it; what is kept, and where the shortened line can land, is under the
+  [visits counter](#homelab-pulse-agents).
 - **What is checked.** The `pulse_server` role asks as a stranger on every deploy and fails if a private name, or
-  anything of the owner's about the company's two sites, is in the list of sites. The page's own code holds no
+  anything of the owner's about the company's two sites (the visits included, on its page and in its history), is
+  in the list of sites. The page's own code holds no
   list of sites: it draws what the receiver tells it. On 2026-12-21 the list, the routes and the live connection
   were asked live as a stranger, as the owner, and as the owner's browser with another page's `Origin`; then the
   same through the public name, the router's port forward and node1's Caddy, where a forged `X-Forwarded-For` or
@@ -403,8 +411,8 @@ On node4 the unprivileged agent also reads the deployer's records in
 `/var/lib/homelab-deploy/<app>` (world-readable, no secrets), and sends only fixed words,
 times and 7-character commits from them, never the deployer's free text.
 
-**Pipelines producer** (live since 2026-12-09, [runbook](../runbooks/pulse.md#pipelines)). `pulse-pipelines.service` on node4 is the only Pulse
-unit that reaches the Internet: HTTPS to `api.github.com`, every 15 s, read-only, to list the
+**Pipelines producer** (live since 2026-12-09, [runbook](../runbooks/pulse.md#pipelines)). `pulse-pipelines.service` on node4 was the first Pulse
+unit to reach the Internet (the table of countries below is the second): HTTPS to `api.github.com`, every 15 s, read-only, to list the
 Actions runs of the deployer's apps. It holds the deployer's GitHub token, which reads Actions
 on the two repositories and nothing else (an Actions read token on a private repository also
 reads its run logs and artifacts, and it is the deployer's own token, so they share GitHub's
@@ -450,6 +458,40 @@ and site for one page every 15 s. It holds no secret: its settings are names and
   only), follows no redirect and keeps no body; the agent checks its output again, field by field;
 - checked from inside the live unit on 2026-12-21: the Internet, the router, loopback and node2 give no answer, the
   hidden paths and the deployer's GitHub token give `EACCES`, `/usr` is read-only, no IPv6 and no capabilities.
+
+**Visits counter** (live since 2026-12-22, [runbook](../runbooks/pulse.md#sites-visits-and-the-map)). Caddy on node1
+sends a line for each request to a counted name to `pulse-visits.service` on the same node. The promise to the owner:
+the count keeps neither visitors' addresses nor the links they open. The proxies' own access logs are as they were
+(*What the proxies log*, above), but the lab's checks no longer reach them.
+- **What Caddy sends.** Its filter cuts the line where it is made: the link, every header but the browser's name,
+  the TLS details and the port are deleted, and the address is cut to its /24 (IPv6 /48). Left: the time, the
+  name, method and protocol, the status, the size, the duration, the /24 and the `User-Agent`. The lab's own
+  checks go to the counter only, never to a site's own access log; it does not count them, but they keep Caddy
+  connected, and while it is not, the count says it is unavailable rather than show zeros nobody counted. Every
+  public name sends but the recipients' portal, whose addresses hold invitation tokens and whose visitors are
+  invited people; on the private listener every name sends.
+- **The way.** A Unix socket, `0600` and the counter's own, in a `0700` directory that is the only thing of the
+  counter mounted into Caddy's container (Caddy runs as root there). No port, nothing on disk.
+- **The counter.** An account of its own (`pulse-visits`), no network at all (`PrivateNetwork=true`, Unix sockets
+  only), no capabilities, no new privileges, a system-call filter, no writable or executable memory, a read-only
+  system but its two directories, the agent's settings and state and the other producers' output hidden,
+  `MemoryMax=128M`. It keeps counts; a visitor is told apart by a digest of the /24 and the browser's name, salted
+  with a secret made at midnight and never written. On disk only today's counts. The agent checks what it writes
+  again, field by field.
+- **Where the shortened line can still land.** While the counter is away, Caddy writes the same line to its own
+  log (Docker's json-file, 3 × 10 MB): the /24 and the browser's name, never the link. The checks' lines land
+  there too, about 40 a minute, so a long absence pushes Caddy's own older messages out sooner. Seen on
+  2026-12-22: a deploy's restart of the counter put 11 lines there, none with a link.
+- **The table of countries.** `pulse-countries.service`, once a month, is the second Pulse unit that reaches the
+  Internet: HTTPS to the five registries' public lists, no secret, the same network sandbox as the pipelines
+  producer (IPv4 only, every private range denied but the resolver's stub), the counter's account and directory.
+  A flaw in reading those lists could change a visitor's country, nothing more.
+- **Checked live** (2026-12-22): Caddy is connected to the counter; the counter's two files hold no address,
+  link, browser's name or host name; a stranger gets `null` for the visits and requests of the company's site,
+  over HTTP and over the live connection alike, no traffic of the recipients' portal and a 404 for a private site;
+  the checks are gone from every access log. After a restart of the counter Caddy was back in 5.5 s with the
+  checks alone, and the count said it was unavailable meanwhile. `systemd-analyze security`: 0.4 for the
+  counter, 1.3 for the table's unit.
 
 The containers' memory and processor need no new right: the Docker producer names the cgroup of an allowlisted container,
 and the unprivileged agent reads its world-readable files.
@@ -639,7 +681,7 @@ already holds every ansible-vault secret, so this adds no new holder.
 | **`docker` group = root** | The admin SSH key alone is root on node1–3; node4's account is in neither `docker` nor `lxd` | Move compose tasks to `become`, drop the group |
 | **Pulse's pipelines producer reaches the Internet** | Live since 2026-12-09 with the Pipelines screen: `pulse-pipelines.service` on node4 asks GitHub's API every 15 s with the deployer's read-only Actions token. Any public address is reachable at the IP level; a flaw in parsing GitHub's answers is in a unit with that token | Accepted. Compensating: its own account, the token only as a credential, every private address cut off by the unit's network sandbox (checked from inside the live unit's account and settings on 2026-12-09), no capabilities, a read-only system, strict re-validation in the agent ([above](#homelab-pulse-agents)) |
 | **Pulse keeps visitors' IP addresses** | Since the visitor counter (deployed 2026-12-13), the receiver stores each public visitor's address, with times and a browser label, for 30 days after the last visit. IP addresses are personal data. The public sees only the network part; the owner's networks see them in full | Accepted by the owner's decision (2026-12-12: masked publicly, full over WireGuard). Compensating: 30-day retention, no `User-Agent` and no log in the receiver, the page says what is kept, and the database is not copied anywhere ([above](#exposure-map)). Open: the proxies' access logs keep full addresses, limited by size and not by age; anything on node4 that reaches 8088 or 5080 sees full addresses and can name any address |
-| **The Services page tells everyone what the Sites page hides** | Found on 2026-12-21: `/api/v1/services.json` lists Vault, RabbitMQ, Gitea, the archive and the company's containers for every visitor, with state, restarts, memory and processor, since the dashboard became public (2026-12-07). The Sites pages, built later, show a stranger the public sites only | Open, the owner's decision: show the Services and Machines pages' private entries only over WireGuard as well, or keep them public on purpose ([above](#exposure-map)) |
+| **The Services page tells everyone what the Sites page hides** | Found on 2026-12-21: `/api/v1/services.json` lists Vault, RabbitMQ, Gitea, the archive and the company's containers for every visitor, with state, restarts, memory and processor, since the dashboard became public (2026-12-07). The Sites pages, built later, show a stranger the public sites only | Accepted by the owner's decision (2026-12-21): they stay public, since the lab is there to be shown ([above](#exposure-map)) |
 | **Pulse's Docker producer holds the `docker` group** | `pulse-docker.service` on every node runs with the `docker` group while it inspects containers, which is root on that host. A flaw in the producer could be used as root | Accepted (2026-12-07). Compensating: no network, no capabilities, a read-only system and an allowlist of container names ([above](#homelab-pulse-agents)) |
 | **Seq's ingest keys trust the client's timestamps** | A stolen ingest key could plant events dated far in the future, and retention would not remove them until their date | No fix yet. For now no client sends logs, and both ports are on the overlay only ([runbook](../runbooks/seq.md#sources-and-keys)) |
 | **Seq: a rotated `ansible` key is not detected** | The role does not notice a second API key named `ansible`, so a leftover old key after a rotation would go unreported. The key has not been rotated yet | Delete the old key in Seq's UI before rotating ([runbook](../runbooks/seq.md#sources-and-keys)) |

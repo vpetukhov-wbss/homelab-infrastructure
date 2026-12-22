@@ -285,5 +285,47 @@
     quiet: true
   when: not ansible_check_mode
 
+# The effect of edge_visits: Caddy has connected to the counter, which it does when it starts. Where
+# the counter is not installed yet (a node built from scratch: playbooks/pulse.yml comes later) Caddy
+# writes the lines to its own log and connects by itself once the counter is there.
+- name: Find the counter of the visits
+  ansible.builtin.command:
+    argv: [systemctl, show, --property=MainPID, --value, pulse-visits.service]
+  register: edge_visits_counter
+  changed_when: false
+  check_mode: false
+  when: edge_visits
+
+- name: Say that the visits are not counted yet
+  ansible.builtin.debug:
+    msg: The counter of the visits does not run here; run playbooks/pulse.yml. Caddy connects to it by itself.
+  when: edge_visits and edge_visits_counter.stdout | int == 0
+
+- name: Find Caddy's process
+  ansible.builtin.command:
+    argv: [docker, inspect, --format, "{{ '{{.State.Pid}}' }}", caddy]
+  register: edge_caddy_process
+  changed_when: false
+  check_mode: false
+  when: edge_visits and edge_visits_counter.stdout | int > 0
+
+# The counter and Caddy each have a network namespace of their own. The counter's end of a connection
+# carries the socket's path (state 03), and Linux lists it in the namespace of the side that connected:
+# Caddy's. Both are read.
+- name: Wait until Caddy is connected to the counter
+  ansible.builtin.command:
+    argv:
+      - awk
+      - '$6 == "03" && $8 == "/run/pulse-visits/in/caddy.sock" { n++ } END { print n + 0 }'
+      - "/proc/{{ edge_visits_counter.stdout | int }}/net/unix"
+      - "/proc/{{ edge_caddy_process.stdout | int }}/net/unix"
+  register: edge_visits_writers
+  until: edge_visits_writers.stdout | int > 0
+  retries: 10
+  delay: 2
+  changed_when: false
+  become: true
+  when: edge_visits and edge_visits_counter.stdout | int > 0 and not ansible_check_mode
+
 - name: Include the names, the address updater and their checks
   ansible.builtin.include_tasks: names.yml

@@ -20,6 +20,14 @@ internal sealed class TelemetryDbContext(DbContextOptions<TelemetryDbContext> op
 
     public DbSet<SiteBreak> SiteBreaks => Set<SiteBreak>();
 
+    public DbSet<SiteTraffic> SiteTraffic => Set<SiteTraffic>();
+
+    public DbSet<SiteTrafficDay> SiteTrafficDays => Set<SiteTrafficDay>();
+
+    public DbSet<SiteVisitCountry> SiteVisitCountries => Set<SiteVisitCountry>();
+
+    public DbSet<SiteCountedMinute> SiteCountedMinutes => Set<SiteCountedMinute>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         var sample = modelBuilder.Entity<TelemetrySample>();
@@ -67,5 +75,28 @@ internal sealed class TelemetryDbContext(DbContextOptions<TelemetryDbContext> op
         siteBreak.ToTable("SiteBreaks");
         siteBreak.HasKey(item => new { item.Site, item.StartedAt });
         siteBreak.Property(item => item.Site).HasMaxLength(32);
+
+        // A row for each minute in which a site was asked for, for 35 days: WITHOUT ROWID too, by the migration.
+        var traffic = modelBuilder.Entity<SiteTraffic>();
+        traffic.ToTable("SiteTraffic");
+        traffic.HasKey(item => new { item.Site, item.Minute });
+        traffic.Property(item => item.Site).HasMaxLength(32);
+        traffic.Ignore(item => item.Requests);
+
+        var trafficDay = modelBuilder.Entity<SiteTrafficDay>();
+        trafficDay.ToTable("SiteTrafficDays");
+        trafficDay.HasKey(item => new { item.Site, item.Day });
+        trafficDay.Property(item => item.Site).HasMaxLength(32);
+
+        var country = modelBuilder.Entity<SiteVisitCountry>();
+        country.ToTable("SiteVisitCountries");
+        country.HasKey(item => new { item.Site, item.Day, item.Country });
+        country.Property(item => item.Site).HasMaxLength(32);
+        country.Property(item => item.Country).HasMaxLength(2);
+
+        var counted = modelBuilder.Entity<SiteCountedMinute>();
+        counted.ToTable("SiteCountedMinutes");
+        counted.HasKey(item => item.Minute);
+        counted.Property(item => item.Minute).ValueGeneratedNever();
     }
 }

@@ -15,6 +15,7 @@ import {
 } from './sites';
 import { SitesStore } from './sites-store';
 import { SparkLine, recentPoints } from './spark-line';
+import { count, visitTotal } from './visits';
 
 /** One site on the list of them all; the whole card leads to its page. */
 @Component({
@@ -44,11 +45,13 @@ export class SiteCard {
   protected readonly told = computed(
     () => this.site().state !== 'up' || this.site().lastCheck?.milliseconds == null,
   );
-  /** Only what is known: a fact without a reading is left out. */
+  /** Only what is known: a fact without a reading is left out. Who comes says more than the outages. */
   protected readonly facts = computed(() => {
-    const { state, since, memory, runningSince } = this.site();
+    const { state, since, memory, runningSince, traffic } = this.site();
     return [
-      { label: 'No outage for', value: state === 'up' && since ? this.span(since) : null },
+      traffic
+        ? { label: 'Visits in 24 h', value: count(visitTotal(traffic.lastDay)) }
+        : { label: 'No outage for', value: state === 'up' && since ? this.span(since) : null },
       { label: 'Memory', value: memory ? bytes(memory.usedBytes) : null },
       { label: 'Running for', value: runningSince ? this.span(runningSince) : null },
     ].filter((fact) => fact.value !== null);

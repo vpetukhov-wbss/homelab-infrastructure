@@ -1,0 +1,55 @@
+[Unit]
+Description=Count the visits to the lab's sites for HomeLab Pulse
+# Up before Docker, so that Caddy finds the socket when it starts. While the counter is away Caddy
+# writes the same shortened lines to its own log instead, and connects again by itself.
+Before=docker.service
+
+[Service]
+Type=exec
+User=pulse-visits
+Group=pulse-agent
+WorkingDirectory=/opt/pulse-agent
+# ${CREDENTIALS_DIRECTORY}, not %d: the specifier needs systemd 250, and 22.04 has 249.
+# Caddy's container has /run/pulse-visits/in mounted, so that directory is made at boot by tmpfiles
+# and kept across restarts (a RuntimeDirectory made again would leave the container on the old one).
+ExecStart={{ pulse_agent_python_path }} -B -m pulse_agent.visits_counter ${CREDENTIALS_DIRECTORY}/hosts /run/pulse-visits/in /run/pulse-visits /var/lib/pulse-visits
+LoadCredential=hosts:/etc/pulse-agent/visits.json
+ReadWritePaths=/run/pulse-visits
+StateDirectory=pulse-visits
+StateDirectoryMode=0750
+UMask=0027
+Restart=always
+RestartSec=5s
+MemoryMax=128M
+TasksMax=8
+CapabilityBoundingSet=
+NoNewPrivileges=true
+# Caddy reaches it through the socket, a file; it has no network at all.
+PrivateNetwork=true
+RestrictAddressFamilies=AF_UNIX
+IPAddressDeny=any
+PrivateDevices=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectProc=invisible
+ProcSubset=pid
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+InaccessiblePaths=-/etc/pulse-agent -/var/lib/pulse-agent -/run/docker.sock -/run/pulse-smart -/run/pulse-docker -/run/pulse-actions -/run/pulse-volume -/run/pulse-pipelines -/run/pulse-sites -/srv -/opt/homelab -/var/lib/homelab-deploy
+
+[Install]
+WantedBy=multi-user.target

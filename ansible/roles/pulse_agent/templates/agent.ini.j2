@@ -20,6 +20,9 @@ sites_snapshot = /run/pulse-sites/sites.json
 {% if pulse_agent_site_containers %}
 site_containers_snapshot = /run/pulse-docker/site-containers.json
 {% endif %}
+{% if pulse_agent_visits %}
+visits_snapshot = /run/pulse-visits/visits.json
+{% endif %}
 {% if pulse_agent_gitea_health_url %}
 gitea_health_url = {{ pulse_agent_gitea_health_url }}
 {% endif %}

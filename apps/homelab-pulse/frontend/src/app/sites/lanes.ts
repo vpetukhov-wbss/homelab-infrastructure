@@ -1,4 +1,4 @@
-import { SiteRecent } from './sites-contracts';
+import { SiteRecent, SiteResult, SiteTraffic, SiteVisitor, siteResults } from './sites-contracts';
 
 /** The lanes show the last five minutes; the receiver sends fifteen. */
 export const LANE_SECONDS = 300;
@@ -16,6 +16,14 @@ export interface LaneDot {
   milliseconds: number | null;
 }
 
+/** A visitor's request: when the edge answered it, by the edge's clock. */
+export interface LaneRequest extends LaneDot {
+  result: SiteResult;
+  from: SiteVisitor;
+  visit: boolean;
+  country: string | null;
+}
+
 /** The checks of one site as dots, oldest first. Ages come from the receiver's clock alone. */
 export function laneDots(recent: SiteRecent | null, generatedAt: string): LaneDot[] {
   const answered = Date.parse(generatedAt);
@@ -27,6 +35,27 @@ export function laneDots(recent: SiteRecent | null, generatedAt: string): LaneDo
     age: behind + seconds,
     milliseconds: recent.milliseconds[index] ?? null,
   }));
+}
+
+/** The requests of one site, oldest first; none ages below nothing when the clocks differ a little. */
+export function laneRequests(
+  traffic: SiteTraffic | null | undefined,
+  generatedAt: string,
+): LaneRequest[] {
+  const answered = Date.parse(generatedAt);
+  if (!traffic || Number.isNaN(answered)) return [];
+  return traffic.recent.map(({ at, result, milliseconds, from, visit, country }) => {
+    const time = Date.parse(at);
+    return {
+      time,
+      age: Math.max(0, (answered - time) / 1000),
+      milliseconds,
+      result,
+      from,
+      visit,
+      country,
+    };
+  });
 }
 
 /** Where a check of this age stands in a lane this wide. Left of zero it has left the window. */
@@ -47,14 +76,14 @@ export function dotScale(width: number, everySeconds: number): number {
 }
 
 /** The dot nearest to a point of its lane, within reach of a pointer; null when there is none. */
-export function nearestDot(
-  dots: readonly LaneDot[],
+export function nearestDot<T extends LaneDot>(
+  dots: readonly T[],
   x: number,
   width: number,
   heldSeconds: number,
   reach = 16,
-): LaneDot | null {
-  let best: LaneDot | null = null;
+): T | null {
+  let best: T | null = null;
   let distance = reach;
   for (const dot of dots) {
     const away = Math.abs(laneX(dot.age + heldSeconds, width) - x);
@@ -67,7 +96,7 @@ export function nearestDot(
 }
 
 /** The dots that are still inside the window. */
-export function dotsInWindow(dots: readonly LaneDot[], heldSeconds: number): LaneDot[] {
+export function dotsInWindow<T extends LaneDot>(dots: readonly T[], heldSeconds: number): T[] {
   return dots.filter((dot) => dot.age + heldSeconds <= LANE_SECONDS);
 }
 
@@ -78,4 +107,17 @@ export function laneText(dots: readonly LaneDot[], heldSeconds: number): string 
   const failed = shown.filter((dot) => dot.milliseconds === null).length;
   const checks = `${shown.length} ${shown.length === 1 ? 'check' : 'checks'} in the last five minutes`;
   return failed ? `${checks}, ${failed} failed` : `${checks}, all answered`;
+}
+
+/** The same of the requests: how many came, and how they were answered when not all were. */
+export function requestsText(requests: readonly LaneRequest[], heldSeconds: number): string {
+  const shown = dotsInWindow(requests, heldSeconds);
+  if (!shown.length) return 'no requests in the last five minutes';
+  const asked = `${shown.length} ${shown.length === 1 ? 'request' : 'requests'} in the last five minutes`;
+  const ways = siteResults
+    .map((result) => ({ result, count: shown.filter((item) => item.result === result).length }))
+    .filter((way) => way.count);
+  if (ways.length === 1 && ways[0].result === 'answered') return `${asked}, all answered`;
+  const words = { answered: 'answered', moved: 'moved', missing: 'not found', failed: 'failed' };
+  return `${asked}: ${ways.map((way) => `${way.count} ${words[way.result]}`).join(', ')}`;
 }
