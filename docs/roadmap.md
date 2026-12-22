@@ -423,8 +423,18 @@ Each service goes through `/service-onboard`, which produces:
     company's two only whether they work and how fast; the owner sees everything over WireGuard
     ([runbook](runbooks/pulse.md#sites)). Checked live as both, and through the public name and the edge once
     node1 was back.
-  - [ ] Sites page, **steps 2 and 3**: visits, the map and requests by result. They need an access log and
-    a restart of Caddy on node1. Not started; each waits for the owner's own decision.
+  - [x] Sites page, **step 2** (2026-12-22, `ec43466` and `7ff1dee`): real visits and the map, on the owner's go-ahead of
+    2026-12-21 with the restart of Caddy on node1. Caddy sends a shortened line for each request to a counter on
+    node1 that keeps counts only: requests by result, visits of people, programs and the lab, the countries
+    people's addresses are registered to, and the hours they come. The count keeps neither visitors' addresses
+    nor the links they open. A stranger sees them for Pulse and The Cunning Bears, the owner for every counted
+    site, the company's too; the recipients' portal is not counted
+    ([runbook](runbooks/pulse.md#sites-visits-and-the-map)).
+    Checked live as the owner over WireGuard and as a stranger through the public name, on a wide and a phone
+    screen, and with a restart of the counter: Caddy was back in 5.5 s, and the count said it was unavailable
+    meanwhile, not zero.
+  - [ ] Sites page, **step 3**: numbers from the sites themselves (orders, documents, commits). It needs read-only
+    accounts in the sites. Not started; waits for the owner's own decision.
   - [ ] Collectors for backup age, Vault's seal, quorum and replication lag, and a RabbitMQ
     probe (it needs a monitoring account).
   - [ ] A sender. Until then the `alerts` role covers these.
