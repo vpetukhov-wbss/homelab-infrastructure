@@ -34,7 +34,7 @@ numbers, never a path in a home directory, a journal line or a user name.
 | Vault | node1 | sealed, or not answering |
 | Backup age | node1; node3 | the newest archive (node1), copy or export (node3) older than 26 h |
 | Seq copy age | node3, only where the Seq secrets exist (`vault_seq_secret_key` is defined) | the newest `seq-config-*.seqbac.enc` in `/srv/company-backups` older than 26 h |
-| Studio copy age | node3, only once Content Studio is switched on (`deploy_studio_enabled`) | the newest `studio-data-*.tar.enc` in `/srv/company-backups` older than 26 h. The container check also covers Studio's two containers; one that falls inside the few seconds of the app's nightly pause (23:00 UTC) is reported as **paused**, and then as recovered ([studio](studio.md#backup)) |
+| Studio copy age | node3, only once Content Studio is switched on (`deploy_studio_enabled`) | the newest `studio-data-*.tar.enc` in `/srv/company-backups` older than 26 h. The container check also covers Studio's two containers; one that falls inside the few seconds of the app's nightly pause (about 23:00 UTC) is reported as **paused**, and then as recovered ([studio](studio.md#backup)) |
 
 **Not covered:** silence from the whole house (power, Internet). That needs an outside
 heartbeat such as healthchecks.io, which the owner has not decided on (plan R2.1).

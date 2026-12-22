@@ -166,7 +166,7 @@ account can do already ([posture](../security/posture.md#content-studio)).
 
 ## Backup
 
-`studio-backup.timer` runs at 23:00 UTC on node4 (the first of its jobs, before the company's at 23:20). It takes the same lock
+`studio-backup.timer` runs at 23:00 UTC on node4, up to five minutes later by a random delay (the first of its jobs, before the company's at 23:20). It takes the same lock
 as `studio-deploy`, waits until no run is going (30 minutes at most, then fails), **pauses the app** for the seconds it takes
 to dump the database and copy the two volumes, and lets it go. Two files go through the company backup's drop box to node3,
 encrypted with that backup's passphrase, each decrypted again and compared before it is sent:
