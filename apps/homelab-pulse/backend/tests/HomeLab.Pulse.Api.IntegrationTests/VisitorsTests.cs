@@ -172,7 +172,7 @@ public sealed class VisitorsTests : IDisposable
     }
 
     [Fact]
-    public async Task TheListHoldsTheLatestTwentyNewestFirstAndTheDayCountsOnlyTheLastDay()
+    public async Task TheListHoldsTheLatestTenNewestFirstAndTheDayCountsOnlyTheLastDay()
     {
         var clock = new FakeTimeProvider(Now);
         await using var app = new PulseApiFactory(DatabasePath, clock: clock);
@@ -188,7 +188,7 @@ public sealed class VisitorsTests : IDisposable
         Assert.Equal(25, root.GetProperty("total").GetInt64());
         // Visited at -25 h ... -1 h: the ones at -1 h to -23 h are within the last day.
         Assert.Equal(23, root.GetProperty("lastDay").GetInt32());
-        Assert.Equal(Enumerable.Range(6, 20).Reverse().Select(host => $"198.51.100.{host}"), Addresses(root));
+        Assert.Equal(Enumerable.Range(16, 10).Reverse().Select(host => $"198.51.100.{host}"), Addresses(root));
     }
 
     [Fact]

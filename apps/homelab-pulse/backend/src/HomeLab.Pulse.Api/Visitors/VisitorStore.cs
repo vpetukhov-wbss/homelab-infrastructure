@@ -6,7 +6,8 @@ namespace HomeLab.Pulse.Api.Visitors;
 
 internal sealed class VisitorStore(TelemetryDbContext database, TimeProvider clock)
 {
-    public const int RecentCount = 20;
+    // The list shows the latest ten (twenty until 2026-12-23): it is public, and ten tell a reader as much.
+    public const int RecentCount = 10;
 
     // The single row of VisitorTotals.
     public const int VisitorTotalsRow = 1;

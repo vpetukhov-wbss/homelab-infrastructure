@@ -159,10 +159,11 @@ nginx in front:
 
 **Sites page** (live since 2026-12-21, [runbook](../runbooks/pulse.md#sites)). The same public origin gives two
 different answers, so what decides between them is a security control:
-- **What a stranger gets.** The four sites that are open to the Internet anyway. Of the company's site and
-  portal: whether they work, how fast, the uptime, the outages without their cause and the certificate's
-  expiry; not the machine, memory, version, start or containers. A private site's alias answers the same 404 as a name that
-  does not exist. Versions of other people's programs are left out everywhere. One class decides all of it
+- **What a stranger gets.** The four sites that are open to the Internet anyway, and since 2026-12-23 a fifth that is
+  not: Content Studio, which the owner chose to show as present (it answers over WireGuard only). Of the company's site
+  and portal, and of the studio: whether they work, how fast, the uptime, the outages without their cause and the
+  certificate's expiry; not the address, the machine, memory, version, start or containers. A private site's alias answers
+  the same 404 as a name that does not exist. Versions of other people's programs are left out everywhere. One class decides all of it
   (`SitePublicView`), for the routes and for the live connection, where owner and strangers are in separate groups.
 - **What it does not change.** This holds for the Sites pages, their routes and their event. The Services and
   Machines pages show everyone the containers and applications listed for them, as decided when the dashboard became public (above):
@@ -603,8 +604,10 @@ checked on the live system that day:
   sticks. The shop's short-lived session (`storage-state.json`) is in no backup on purpose. The drill restores a pair into
   throwaway containers on a network of its own, compares the media byte for byte, and checks that a wrong passphrase opens
   nothing.
-- **Pulse.** A private site: the owner's view lists it with its two containers' memory; a visitor's list does not have it and
-  its page answers 404 (tested with a forged `X-Forwarded-For`). Its application, release and pipeline do show on the
+- **Pulse.** A site with `detail: status`, private until 2026-12-23 and public since (the owner's decision): the owner's view
+  lists it with its two containers' memory; a visitor's list has it with whether it works, its speed, uptime and outages and
+  nothing else (no address, no node, no containers, no visits), and no way to reach it, which stays WireGuard-only. Before
+  the change a visitor's list did not have it and its page answered 404 (tested with a forged `X-Forwarded-For`). Its application, release and pipeline do show on the
   public Services and Pipelines screens under the alias `studio` (containers, memory, a 7-character commit, successful
   releases only), as the company site's do. The Compose project and container names show only in the owner's view.
 

@@ -500,7 +500,7 @@ sample IDs, raw counters or source selectors.
 `POST /api/v1/visits` takes `{"owner": false}` (JSON) for each page load and answers
 204. `GET /api/v1/visitors.json` returns `schemaVersion`, UTC `generatedAt`, `total`
 (distinct addresses seen with a browser, without bots and the owner), `lastDay`,
-`countingSince`, `masked` and `recent`: the latest 20 visitors, newest first, without
+`countingSince`, `masked` and `recent`: the latest 10 visitors, newest first, without
 the address asking. Each entry has `address`, `lastSeen`, `client` (a short label such
 as `Chrome · Windows`; the `User-Agent` is not stored), `bot` and `visits`. Both are
 anonymous, with `Cache-Control: no-store`. A locked database answers 503.

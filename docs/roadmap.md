@@ -424,7 +424,7 @@ Each service goes through `/service-onboard`, which produces:
     15 s; node4's sample is 6.7 KB, of which the pipelines are 2.0 KB (about 12 MB of samples a
     day, kept 7 days); 17 of the token's 5000 requests an hour used.
     ([runbook](runbooks/pulse.md#pipelines))
-  - [x] A visitor counter (deployed 2026-12-13, `e8006f1`): unique visitors and the last 24 hours in the header, the latest 20 in a panel to the
+  - [x] A visitor counter (deployed 2026-12-13, `e8006f1`): unique visitors and the last 24 hours in the header, the latest 20 (10 since 2026-12-23) in a panel to the
     right. Owner's decision (2026-12-12): the public sees only the network part of each address,
     and the owner's networks see full addresses. Bots are listed but not counted. The owner's
     networks, the home's address and a browser marked with `?me` are never counted. Addresses
@@ -439,8 +439,8 @@ Each service goes through `/service-onboard`, which produces:
     from `/api/v1/pipelines.json` every 2 s through nginx on `10.44.0.4:8088`.
   - [x] A Sites page, **step 1** (2026-12-21, merged as `9bc562e`): all 11 portals and sites on one screen
     and each on its own, checked every 15 s from node4: state, speed, outages and where they broke,
-    certificate, memory, processor, version. A stranger sees only the four public ones, and of the
-    company's two only whether they work and how fast; the owner sees everything over WireGuard
+    certificate, memory, processor, version. A stranger sees only the four public ones (five since 2026-12-23, when the owner
+    made Content Studio's status public), and of the company's two only whether they work and how fast; the owner sees everything over WireGuard
     ([runbook](runbooks/pulse.md#sites)). Checked live as both, and through the public name and the edge once
     node1 was back.
   - [x] Sites page, **step 2** (2026-12-22, `ec43466` and `7ff1dee`): real visits and the map, on the owner's go-ahead of

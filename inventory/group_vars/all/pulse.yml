@@ -242,7 +242,10 @@ pulse_sites:
     name: Content Studio
     about: Video production, pilot
     icon: sliders
-    access: private
+    # Public since 2026-12-23, the owner's „да, направи го публичен“: a stranger sees that it exists and whether
+    # it works (`detail: status`, so no address, no node, no containers, no cause), though it is not open to the
+    # Internet: the studio itself answers over WireGuard only.
+    access: public
     detail: status
     fqdn: "{{ studio_name }}"
     path: /health/ready
