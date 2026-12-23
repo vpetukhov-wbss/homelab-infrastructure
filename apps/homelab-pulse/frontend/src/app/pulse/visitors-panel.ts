@@ -14,7 +14,7 @@ import { ago, visitorCount } from './visitors';
           @if (store.snapshot()?.masked === false) {
             Full addresses: you are on the owner's network.
           } @else {
-            The last 20 addresses, network part only.
+            The last 10 addresses, network part only.
           }
         </p>
       </div>

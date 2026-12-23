@@ -18,7 +18,7 @@ receiver. The receiver keeps the history and drives a live dashboard.
 | Receiver: .NET ingest, SQLite and retention | [`backend/`](backend/) | integration-tested; deployed on node4 |
 | Public snapshots, history and SignalR | [`backend/`](backend/) | integration-tested; deployed on node4 |
 | Angular PWA | [`frontend/`](frontend/) | deployed on node4, served by nginx |
-| Visitor counter: unique visitors, the latest 20 with masked addresses | [`backend/`](backend/README.md#visitors), [`frontend/`](frontend/) | deployed 2026-12-13 ([runbook](../../docs/runbooks/pulse.md#visitors)) |
+| Visitor counter: unique visitors, the latest 10 with masked addresses | [`backend/`](backend/README.md#visitors), [`frontend/`](frontend/) | deployed 2026-12-13 ([runbook](../../docs/runbooks/pulse.md#visitors)) |
 | Sites: every portal and site checked every 15 s, with one view for the owner and another for everybody else | [`agent/`](agent/), [`backend/`](backend/README.md#sites), [`frontend/`](frontend/) | deployed 2026-12-21 ([runbook](../../docs/runbooks/pulse.md#sites)) |
 
 ## Run it locally

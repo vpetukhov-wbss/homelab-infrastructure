@@ -236,8 +236,12 @@ owner can unseal it. Checked live:
 This was step 1 of the page: the checks and the containers. Step 2, the visits and the map, is
 [below](#sites-visits-and-the-map).
 
-**Content Studio, the twelfth site** (2026-12-22): `studio`, access `private`, so a stranger's list has the same four sites
-and its page answers 404, as for Vault and Gitea. It is asked through the edge only (`/health/ready`, expecting 200) and has no
+**Content Studio, the twelfth site** (2026-12-22): `studio`. It started `private`, so a stranger's list had the same four sites
+and its page answered 404, as for Vault and Gitea. **Since 2026-12-23 it is `public` with `detail: status`** (the owner's
+„да, направи го публичен“): a stranger's list has five sites, and of this one learns that it exists and whether it works, how
+fast, its uptime, its outages (without their cause) and its certificate's expiry; not the address, the machine, the containers,
+the memory, the version or visits, and no link to it. It is the one public entry that is not open to the Internet: the studio
+answers over WireGuard only, so a stranger sees an "up" for a page they cannot open. It is asked through the edge only (`/health/ready`, expecting 200) and has no
 `direct` check: the app admits node1's Caddy and no other peer, so Pulse cannot ask it past the edge. Its visits are `none` (it is
 not on the map). The page lists both containers, the app against its 2048 MiB ceiling and the database against 512. Applied with
 `playbooks/pulse.yml --limit node4-laptop` (the deployer's timer stopped around it): the run's own waits for the applications,
@@ -323,7 +327,8 @@ reads their memory and processor from the cgroup files, which are world-readable
 
 **Add or change a site:** edit `pulse_sites`, commit, let the deployer ship the receiver, then run
 `playbooks/pulse.yml` as in [Deploy](#deploy). `access` decides who sees it: leave it `private` unless the
-site itself is open to the Internet. The first container in the list is the main one: its version and
+site itself is open to the Internet, or the owner has decided to show that it exists (Content Studio, 2026-12-23: `public` with
+`detail: status`, though only WireGuard reaches it). The first container in the list is the main one: its version and
 start are the site's. The page's own code does not change.
 
 **Check** (the role checks the second on every run):
@@ -331,7 +336,7 @@ start are the site's. The page's own code does not change.
 curl -s http://10.44.0.4:8088/api/v1/sites.json | jq '.owner, [.sites[] | {alias, state, cause}]'
 # Expect: true and 12 sites (11 before Content Studio, 2026-12-22)
 curl -s -H 'X-Forwarded-For: 192.0.2.1' http://10.44.0.4:8088/api/v1/sites.json | jq '.owner, [.sites[].alias]'
-# Expect: false and company-site, recipients-portal, pulse, cunning-bears
+# Expect: false and company-site, recipients-portal, pulse, cunning-bears, studio (the first four before 2026-12-23)
 ~~~
 
 ## Sites: visits and the map
@@ -556,7 +561,7 @@ that node; the receiver's own map keeps showing whatever the other nodes still r
   masked to the public.
 
 The header shows the number of unique visitors and how many came in the last 24 hours. A
-"Recent visitors" panel lists the latest 20. On a screen at least 1360 px wide the panel is
+"Recent visitors" panel lists the latest 10 (20 until 2026-12-23, the owner's wish). On a screen at least 1360 px wide the panel is
 to the right of the page; on a narrower screen it is below the page. A visitor is a public
 IP address that opened the dashboard in a browser. The page reports one page load to
 `POST /api/v1/visits` and reads `GET /api/v1/visitors.json`, then reads it again once a
