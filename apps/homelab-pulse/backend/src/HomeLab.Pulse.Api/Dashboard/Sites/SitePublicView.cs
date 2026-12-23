@@ -11,7 +11,7 @@ internal static class SitePublicView
         Sites = full.Sites.Select(view => Of(view, catalog.Find(view.Alias))).OfType<SiteView>().ToArray(),
     };
 
-    public static SiteDetail? Of(SiteDetail full, ApprovedSite site) => !site.IsPublic ? null : full with
+    public static SiteDetail? Of(SiteDetail full, ApprovedSite site) => !site.IsListed ? null : full with
     {
         Containers = site.IsStatusOnly ? null
             : full.Containers?.Select(container => container with { Version = Commit(container.Version) }).ToArray(),
@@ -20,13 +20,13 @@ internal static class SitePublicView
     };
 
     // How fast it answered is the status; who asked for it is not.
-    public static SiteHistory? Of(SiteHistory full, ApprovedSite site) => !site.IsPublic ? null
+    public static SiteHistory? Of(SiteHistory full, ApprovedSite site) => !site.IsListed ? null
         : site.IsStatusOnly ? full with { Buckets = full.Buckets.Select(bucket => bucket with { Requests = null }).ToArray() }
         : full;
 
     private static SiteView? Of(SiteView view, ApprovedSite? site) => site switch
     {
-        not { IsPublic: true } => null,
+        not { IsListed: true } => null,
         { IsStatusOnly: true } => view with
         {
             Url = null,

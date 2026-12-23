@@ -87,6 +87,7 @@ Dashboard:
       About: {{ site.about | to_json }}
       Icon: {{ site.icon | to_json }}
       Access: {{ site.access | to_json }}
+      Listed: {{ site.listed | default(false) | bool | to_json }}
       Detail: {{ site.detail | to_json }}
       Visits: {{ site.visits | to_json }}
       Url: {{ ('https://' ~ site.fqdn ~ '/') | to_json }}

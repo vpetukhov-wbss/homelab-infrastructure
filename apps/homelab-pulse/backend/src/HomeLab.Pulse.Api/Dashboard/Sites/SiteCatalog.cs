@@ -14,10 +14,15 @@ internal sealed record ApprovedSite
 
     public required string Icon { get; init; }
 
-    // A private site does not exist for a stranger.
+    // Open to all: anyone can open the site itself. The other kind answers over WireGuard only.
     public required bool IsPublic { get; init; }
 
-    // Of a public site with this set, a stranger learns only whether it works and how fast.
+    // A stranger sees it in the list: every public site, and a private one the owner chose to show. That one is
+    // still private and says so; to a stranger it is a name and a status. A private site that is not listed does
+    // not exist for a stranger.
+    public required bool IsListed { get; init; }
+
+    // Of a listed site with this set, a stranger learns only whether it works and how fast.
     public required bool IsStatusOnly { get; init; }
 
     // The edge counts the requests to it. Of a site that is not counted nothing is shown in the visits' place: not
@@ -91,14 +96,25 @@ internal sealed class SiteCatalog
             throw InvalidCatalog();
         }
 
+        var isPublic = Choice(entry["Access"], "public", "private");
+        var isStatusOnly = Choice(entry["Detail"], "status", "full");
+        // Listing is for a private site, and only with its status: a public site is shown already, and a private
+        // one shown with its details would be the opposite of private.
+        // The JSON file the receiver reads gives a boolean as "True", a string as it is: bool.TryParse takes both.
+        if (!bool.TryParse(entry["Listed"] ?? bool.FalseString, out var isShown) || (isShown && (isPublic || !isStatusOnly)))
+        {
+            throw InvalidCatalog();
+        }
+
         return new ApprovedSite
         {
             Alias = alias,
             Name = Text(entry["Name"]),
             About = Text(entry["About"]),
             Icon = entry["Icon"]!,
-            IsPublic = Choice(entry["Access"], "public", "private"),
-            IsStatusOnly = Choice(entry["Detail"], "status", "full"),
+            IsPublic = isPublic,
+            IsListed = isPublic || isShown,
+            IsStatusOnly = isStatusOnly,
             IsCounted = Choice(entry["Visits"] ?? "none", "counted", "none"),
             Url = url,
             Node = node,
@@ -119,5 +135,5 @@ internal sealed class SiteCatalog
         value == whenTrue || (value == whenFalse ? false : throw InvalidCatalog());
 
     private static InvalidOperationException InvalidCatalog() =>
-        new("Dashboard sites require unique aliases, a name, an icon, an approved node, an access and a detail level, and a checker; counted visits require a counter, which must be an approved node, and a home is a country code.");
+        new("Dashboard sites require unique aliases, a name, an icon, an approved node, an access and a detail level, and a checker; a listed site is a private one that shows its status only; counted visits require a counter, which must be an approved node, and a home is a country code.");
 }

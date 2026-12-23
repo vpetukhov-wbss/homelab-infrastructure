@@ -56,14 +56,14 @@ internal static class SitesEndpoint
             return isOwner ? full : SitePublicView.Of(full, site);
         });
 
-    // To a stranger a private site is one that does not exist: the same answer, word for word.
+    // To a stranger a private site that is not listed is one that does not exist: the same answer, word for word.
     private static async Task<IResult> AnswerAsync<T>(string alias, HttpContext context, Func<ApprovedSite, bool, Task<T?>> read)
         where T : class
     {
         context.Response.Headers.CacheControl = "no-store";
         var services = context.RequestServices;
         var isOwner = services.GetRequiredService<SiteAudience>().IsOwner(context);
-        if (services.GetRequiredService<SiteCatalog>().Find(alias) is not { } site || !(isOwner || site.IsPublic))
+        if (services.GetRequiredService<SiteCatalog>().Find(alias) is not { } site || !(isOwner || site.IsListed))
         {
             return NotFound();
         }
