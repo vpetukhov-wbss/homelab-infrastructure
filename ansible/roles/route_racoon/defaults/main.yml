@@ -1,0 +1,22 @@
+---
+# The release, the directory, the ports and the names are in inventory/group_vars/all/route_racoon.yml;
+# the private repository is named in the git-ignored inventory (route_racoon_repo), the secrets are in
+# ansible-vault (vault_route_racoon_secrets).
+
+# The first build compiles three .NET applications on node4: long, and allowed to be. It runs in a
+# BuildKit of its own with a ceiling, as Studio's does, so it cannot take the other services' memory
+# (node4 had 2.3 GiB available and swap in use on 2026-12-23). The same build.sh the project ships.
+route_racoon_etc: /etc/route-racoon
+route_racoon_build_memory: 2000m
+route_racoon_build_cpu_shares: 256
+route_racoon_build_cpu_quota: 200000      # microseconds in each 100000: two of node4's four threads
+route_racoon_build_timeout_min: 50
+route_racoon_build_cache_keep: 4gb
+# The names the stack reads, all six. Nothing else belongs in the vault file.
+route_racoon_secret_names:
+  - POSTGRES_PASSWORD
+  - REDIS_PASSWORD
+  - JWT_SIGNING_KEY
+  - GATEWAY_MACHINE_SECRET
+  - GATEWAY_SERVICE_KEY
+  - PLATFORM_ADMIN_PASSWORD

@@ -1,0 +1,45 @@
+#!/bin/bash
+# Managed by Ansible (homelab), role route_racoon.
+# route-racoon-build TAG: builds the three images of the checkout with the project's own
+# deploy/staging/build.sh, unchanged, inside a BuildKit of its own whose container has a ceiling
+# ({{ route_racoon_build_memory }}, no swap, a low CPU weight, two CPUs at most, one step at a time): node4 also runs the
+# lab's other services, and a build must not take their memory. Does nothing when the three images
+# of that tag are already there. The builder is stopped when the build ends.
+set -Eeuo pipefail
+umask 077
+export LC_ALL=C
+trap 'echo "route-racoon-build: FAILED at line $LINENO: $BASH_COMMAND" >&2' ERR
+tag=${1:?usage: route-racoon-build TAG}
+[[ $tag =~ ^[A-Za-z0-9_.-]+$ ]] || { echo "route-racoon-build: bad tag" >&2; exit 2; }
+checkout={{ route_racoon_dir }}
+
+missing=0
+for app in host gateway ui; do
+  docker image inspect "route-racoon/$app:$tag" > /dev/null 2>&1 || missing=1
+done
+if [ "$missing" = 0 ]; then echo "route-racoon-build: images $tag present"; exit 0; fi
+
+# The limits go into the builder's name, so a changed ceiling makes a new builder.
+opts="memory={{ route_racoon_build_memory }} shares={{ route_racoon_build_cpu_shares }} quota={{ route_racoon_build_cpu_quota }} toml=$(sha256sum {{ route_racoon_etc }}/buildkitd.toml | cut -c1-8)"
+builder="route-racoon-builder-$(printf '%s' "$opts" | sha256sum | cut -c1-8)"
+if ! docker buildx inspect "$builder" > /dev/null 2>&1; then
+  # A builder with other limits goes first (grep finds none the first time, and pipefail must not end the program).
+  { docker buildx ls --format '{% raw %}{{.Name}}{% endraw %}' | grep -E '^route-racoon-builder' || true; } | while read -r old; do
+    docker buildx rm "$old" > /dev/null 2>&1 || true
+  done
+  docker buildx create --name "$builder" --driver docker-container \
+    --driver-opt memory={{ route_racoon_build_memory }} --driver-opt memory-swap={{ route_racoon_build_memory }} \
+    --driver-opt cpu-shares={{ route_racoon_build_cpu_shares }} --driver-opt cpu-quota={{ route_racoon_build_cpu_quota }} \
+    --driver-opt cpu-period=100000 --driver-opt default-load=true \
+    --buildkitd-config {{ route_racoon_etc }}/buildkitd.toml > /dev/null
+fi
+trap 'docker buildx stop "$builder" > /dev/null 2>&1 || true' EXIT
+echo "route-racoon-build: building $tag (at most {{ route_racoon_build_memory }} of memory, {{ route_racoon_build_timeout_min }}m)" >&2
+cd "$checkout"
+timeout -k 60 {{ route_racoon_build_timeout_min }}m env BUILDX_BUILDER="$builder" bash deploy/staging/build.sh >&2
+for app in host gateway ui; do
+  docker image inspect "route-racoon/$app:$tag" > /dev/null 2>&1 || { echo "route-racoon-build: route-racoon/$app:$tag is missing after the build" >&2; exit 1; }
+done
+# Keep the builder's cache modest.
+docker buildx prune --builder "$builder" --keep-storage {{ route_racoon_build_cache_keep }} --force > /dev/null 2>&1 || true
+echo "route-racoon-build: built $tag"

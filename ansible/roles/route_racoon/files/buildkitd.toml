@@ -1,0 +1,5 @@
+# Managed by Ansible (homelab), role route_racoon. The config of the BuildKit that builds Route Racoon's images.
+# One build step at a time: the three .NET restores and publishes must not run together on node4,
+# whose other services keep their memory.
+[worker.oci]
+  max-parallelism = 1
