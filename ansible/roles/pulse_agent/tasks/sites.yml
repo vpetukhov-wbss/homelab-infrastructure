@@ -9,6 +9,8 @@
       - item.alias is match('^[a-z][a-z0-9_-]{0,31}\Z')
       - item.access in ['public', 'private']
       - item.detail in ['full', 'status']
+      # Listed: a private site shown to strangers, with its status alone (the receiver refuses any other).
+      - item.listed | default(false) | bool == false or (item.access == 'private' and item.detail == 'status')
       - item.path is match('^/[A-Za-z0-9._/-]*\Z')
       - pulse_agent_sites_public_edge is match('^[0-9.]+\Z')
       - pulse_agent_sites_private_edge is match('^[0-9.]+\Z')

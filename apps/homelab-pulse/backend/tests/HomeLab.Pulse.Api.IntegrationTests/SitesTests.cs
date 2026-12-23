@@ -124,6 +124,86 @@ public sealed class SitesTests : IDisposable
         Assert.Equal(JsonValueKind.Null, again.GetProperty("containers").ValueKind);
     }
 
+    // The owner may show a private site to everybody, as what it is: private, and with its status alone.
+    private static Dictionary<string, string?> CatalogWithTheSafeListed()
+    {
+        var catalog = Catalog();
+        // The receiver's JSON file gives a boolean as "True".
+        catalog["Dashboard:Sites:2:Listed"] = "True";
+        catalog["Dashboard:Sites:2:Detail"] = "status";
+        return catalog;
+    }
+
+    [Fact]
+    public async Task AStrangerIsToldOfAListedPrivateSiteAsPrivateAndOfItsStatusAlone()
+    {
+        var clock = new FakeTimeProvider(Now);
+        await using var app = new PulseApiFactory(DatabasePath, clock: clock, dashboard: CatalogWithTheSafeListed());
+        await using var peered = TestPeer.In(app);
+        using var client = peered.CreateClient();
+        await ReportAsync(client);
+        clock.Advance(Look);
+
+        var snapshot = await WaitAsync(client, Stranger, root => State(root, "shop") == "up");
+        Assert.Equal(["shop", "firm", "safe"], Aliases(snapshot));
+        var safe = Site(snapshot, "safe");
+        // Listed is not open: the answer says private, so that a page can say so.
+        Assert.Equal("private", safe.GetProperty("access").GetString());
+        Assert.Equal("status", safe.GetProperty("detail").GetString());
+        Assert.Equal("Secret keeper", safe.GetProperty("name").GetString());
+        Assert.Equal("up", safe.GetProperty("state").GetString());
+        foreach (var name in new[] { "url", "node", "cause", "memory", "runningSince", "version", "traffic" })
+        {
+            Assert.Equal(JsonValueKind.Null, safe.GetProperty(name).ValueKind);
+        }
+
+        Assert.Equal(JsonValueKind.Null, safe.GetProperty("lastCheck").GetProperty("directMilliseconds").ValueKind);
+        var (status, detail) = await GetAsync(client, "/api/v1/sites/safe.json", Stranger);
+        Assert.Equal(HttpStatusCode.OK, status);
+        Assert.Equal(JsonValueKind.Null, detail.GetProperty("containers").ValueKind);
+        Assert.Equal(JsonValueKind.Null, detail.GetProperty("visits").ValueKind);
+        var (historyStatus, history) = await GetAsync(client, "/api/v1/sites/safe/1h.json", Stranger);
+        Assert.Equal(HttpStatusCode.OK, historyStatus);
+        Assert.All(history.GetProperty("buckets").EnumerateArray(), bucket => Assert.Equal(JsonValueKind.Null, bucket.GetProperty("requests").ValueKind));
+        foreach (var answer in new[] { snapshot, detail, history })
+        {
+            foreach (var secret in new[] { "safe.example", "Keeper", "1.21.4", "k-", "demo-" })
+            {
+                Assert.DoesNotContain(secret, answer.GetRawText(), StringComparison.Ordinal);
+            }
+        }
+
+        // The owner still has all of it.
+        var full = Site(await WaitAsync(client, Owner, root => State(root, "safe") == "up"), "safe");
+        Assert.Equal("https://safe.example.test/", full.GetProperty("url").GetString());
+        Assert.Equal("1.21.4", full.GetProperty("version").GetProperty("name").GetString());
+    }
+
+    [Fact]
+    public async Task TheLiveConnectionTellsAStrangerOfAListedPrivateSiteAsItTellsThemOfAPublicOne()
+    {
+        var clock = new FakeTimeProvider(Now);
+        await using var app = new PulseApiFactory(DatabasePath, clock: clock, dashboard: CatalogWithTheSafeListed());
+        app.UseKestrel(0);
+        using var client = app.CreateClient();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        await using var stranger = Listen(client, Stranger);
+        await stranger.ConnectAsync(deadline.Token);
+
+        await ReportAsync(client);
+        clock.Advance(Look);
+        var told = await stranger.ReadSitesAsync(root => State(root, "shop") == "up", deadline.Token);
+        Assert.Equal(["shop", "firm", "safe"], Aliases(told));
+        Assert.False(told.GetProperty("owner").GetBoolean());
+        var safe = Site(told, "safe");
+        Assert.Equal("private", safe.GetProperty("access").GetString());
+        Assert.Equal(JsonValueKind.Null, safe.GetProperty("memory").ValueKind);
+        foreach (var secret in new[] { "safe.example", "Keeper", "1.21.4", "k-" })
+        {
+            Assert.DoesNotContain(secret, told.GetRawText(), StringComparison.Ordinal);
+        }
+    }
+
     [Theory]
     [InlineData("10.44.1.5", "10.44.0.4", null, true)]
     [InlineData("10.44.0.2", "10.44.0.4", "http://10.44.0.4:8088", true)]
@@ -709,6 +789,10 @@ public sealed class SitesTests : IDisposable
     [InlineData("Dashboard:Sites:2:Access", null)]
     [InlineData("Dashboard:Sites:2:Access", "Private")]
     [InlineData("Dashboard:Sites:1:Detail", null)]
+    // Only a private site that shows its status alone can be listed; the rest of the values are not a yes or a no.
+    [InlineData("Dashboard:Sites:2:Listed", "true")]
+    [InlineData("Dashboard:Sites:1:Listed", "true")]
+    [InlineData("Dashboard:Sites:2:Listed", "yes")]
     [InlineData("Dashboard:Sites:0:Containers:1:Node", "elsewhere")]
     [InlineData("Dashboard:Sites:0:Containers:1:Main", "true")]
     [InlineData("Dashboard:SiteChecker", null)]

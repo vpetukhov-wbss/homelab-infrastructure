@@ -13,6 +13,16 @@ pulse_server_retention_days: 7
 # The visitor counter does not count the home's own address, the one the machines' traffic leaves
 # from: the receiver resolves this name (homelab-ddns keeps its A record on that address) every 5 minutes.
 pulse_server_home_name: "pulse.{{ homelab_names }}"
+# The sites that do not exist for a stranger: private ones that are not `listed` (inventory/group_vars/all/pulse.yml).
+# The role asks for the list as a stranger and looks through it for their names.
+pulse_server_sites_hidden: >-
+  {{ pulse_sites | selectattr('access', 'equalto', 'private') | rejectattr('listed', 'defined') | list
+     + pulse_sites | selectattr('access', 'equalto', 'private') | selectattr('listed', 'defined')
+       | rejectattr('listed') | list }}
+# What a stranger is told of, in the catalog's order: the public sites and the private ones that are listed.
+pulse_server_sites_told: "{{ pulse_sites | difference(pulse_server_sites_hidden) }}"
+# Of those, the private ones: a stranger must be told that they are.
+pulse_server_sites_listed: "{{ pulse_server_sites_told | selectattr('access', 'equalto', 'private') | list }}"
 # Measured idle: the receiver about 90 MB, nginx under 10 MB.
 pulse_server_receiver_memory: 384m
 pulse_server_web_memory: 64m

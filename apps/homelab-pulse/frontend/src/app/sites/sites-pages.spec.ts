@@ -108,8 +108,8 @@ function owner(now = 0, change: Change = {}): Sites {
   };
 }
 
-/** The same moment as the receiver tells it to a stranger. */
-function stranger(now = 0, change: Change = {}): Sites {
+/** The same moment as the receiver tells it to a stranger; `listed` are private sites the owner chose to show. */
+function stranger(now = 0, change: Change = {}, listed: string[] = []): Sites {
   const full = owner(now, change);
   const untold = {
     url: null,
@@ -124,7 +124,7 @@ function stranger(now = 0, change: Change = {}): Sites {
     ...full,
     owner: false,
     sites: full.sites
-      .filter((site) => site.access === 'public')
+      .filter((site) => site.access === 'public' || listed.includes(site.alias))
       .map((site) =>
         site.detail === 'full'
           ? site
@@ -330,6 +330,21 @@ describe('The page with every site', () => {
     expect(second?.querySelector('.open')).toBeNull();
     expect(read(card('First site'))).toContain('Memory');
     expect(card('First site')?.querySelector('.open')).not.toBeNull();
+  });
+
+  it('shows a stranger a private site the owner listed, under the private heading and with its state alone', async () => {
+    await answer(stranger(0, { inner: { detail: 'status' } }, ['inner']));
+
+    expect(text()).toContain('and the status of the private ones it shows');
+    expect(all('.site-head .chip')).toEqual(['3 of 3 up']);
+    expect(all('.site-group h2')).toEqual(['Open to everyone', 'Private, only over WireGuard']);
+    expect(all('.site-rail-lock')).toHaveLength(1);
+
+    const inner = card('Inner site');
+    expect(read(inner)).toContain('45 ms');
+    expect(read(inner)).not.toMatch(/Memory|Running for/);
+    expect(inner?.querySelector('.open')).toBeNull();
+    expect(inner?.classList.contains('private')).toBe(true);
   });
 
   it('says in words what is down, since when and what stood in the way', async () => {
@@ -570,6 +585,19 @@ describe('The page of one site', () => {
     );
     expect(panel('Response time')?.querySelector('.heat')).not.toBeNull();
     expect(root().innerHTML).not.toMatch(/inner|controller|gateway|abc1234|Open the site/i);
+  });
+
+  it('tells a stranger that a private site the owner listed is only over WireGuard, and gives no way in', async () => {
+    await open('/sites/inner');
+    await answer(stranger(0, { inner: { detail: 'status' } }, ['inner']));
+    await readings('inner', { containers: null });
+
+    expect(read(root().querySelector('h1'))).toBe('Inner site');
+    expect(all('.site-head .chip')).toContain('Only over WireGuard');
+    expect(all('.site-head .chip')).not.toContain('Public');
+    expect(root().querySelector('.site-head .button')).toBeNull();
+    expect(root().querySelector('app-containers-panel')).toBeNull();
+    expect(root().innerHTML).not.toMatch(/controller|gateway|abc1234|inner\.example/i);
   });
 
   it('asks nothing about an address that is no site of this reader', async () => {

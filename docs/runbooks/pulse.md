@@ -237,11 +237,14 @@ This was step 1 of the page: the checks and the containers. Step 2, the visits a
 [below](#sites-visits-and-the-map).
 
 **Content Studio, the twelfth site** (2026-12-22): `studio`. It started `private`, so a stranger's list had the same four sites
-and its page answered 404, as for Vault and Gitea. **Since 2026-12-23 it is `public` with `detail: status`** (the owner's
-„да, направи го публичен“): a stranger's list has five sites, and of this one learns that it exists and whether it works, how
-fast, its uptime, its outages (without their cause) and its certificate's expiry; not the address, the machine, the containers,
-the memory, the version or visits, and no link to it. It is the one public entry that is not open to the Internet: the studio
-answers over WireGuard only, so a stranger sees an "up" for a page they cannot open. It is asked through the edge only (`/health/ready`, expecting 200) and has no
+and its page answered 404, as for Vault and Gitea. **Since 2026-12-23 it is `listed`** (the owner's „да, направи го публичен“):
+a stranger's list has five sites, and of this one learns that it exists and whether it works, how fast, its uptime, its outages
+(without their cause) and its certificate's expiry; not the address, the machine, the containers, the memory, the version or
+visits, and no link to it. It stays `access: private`, because the studio answers over WireGuard only, and the page says so: a
+stranger finds it under "Private, only over WireGuard" with a lock, and its own page says "Only over WireGuard". (The first
+change of that day made it `access: public`; the page then listed it under "Open to everyone", which was not true, and the
+agent's next run would have asked the public listener, which does not serve its name. `listed` is the separate switch for
+this: who may open a site and who is told of it are two questions.) It is asked through the edge only (`/health/ready`, expecting 200) and has no
 `direct` check: the app admits node1's Caddy and no other peer, so Pulse cannot ask it past the edge. Its visits are `none` (it is
 not on the map). The page lists both containers, the app against its 2048 MiB ceiling and the database against 512. Applied with
 `playbooks/pulse.yml --limit node4-laptop` (the deployer's timer stopped around it): the run's own waits for the applications,
@@ -326,9 +329,10 @@ rights: the Docker producer writes which containers stand behind the sites once 
 reads their memory and processor from the cgroup files, which are world-readable.
 
 **Add or change a site:** edit `pulse_sites`, commit, let the deployer ship the receiver, then run
-`playbooks/pulse.yml` as in [Deploy](#deploy). `access` decides who sees it: leave it `private` unless the
-site itself is open to the Internet, or the owner has decided to show that it exists (Content Studio, 2026-12-23: `public` with
-`detail: status`, though only WireGuard reaches it). The first container in the list is the main one: its version and
+`playbooks/pulse.yml` as in [Deploy](#deploy). `access` says who can open it: leave it `private` unless the
+site itself is open to the Internet. To show a stranger that a private site exists and whether it works, add `listed: true`
+with `detail: status` (the receiver refuses to start with any other detail, and the role's stranger check looks for it): Content
+Studio, 2026-12-23. `listed` does not change the check, which still goes to the private listener. The first container in the list is the main one: its version and
 start are the site's. The page's own code does not change.
 
 **Check** (the role checks the second on every run):
@@ -336,7 +340,8 @@ start are the site's. The page's own code does not change.
 curl -s http://10.44.0.4:8088/api/v1/sites.json | jq '.owner, [.sites[] | {alias, state, cause}]'
 # Expect: true and 12 sites (11 before Content Studio, 2026-12-22)
 curl -s -H 'X-Forwarded-For: 192.0.2.1' http://10.44.0.4:8088/api/v1/sites.json | jq '.owner, [.sites[].alias]'
-# Expect: false and company-site, recipients-portal, pulse, cunning-bears, studio (the first four before 2026-12-23)
+# Expect: false and company-site, recipients-portal, pulse, cunning-bears, studio (the first four before 2026-12-23;
+# studio is the listed private one: its access reads "private")
 ~~~
 
 ## Sites: visits and the map
@@ -679,8 +684,8 @@ Every run asserts:
   `/internal/v1/telemetry` and `/health/ready` answer 404;
 - `/api/v1/visitors.json` on 8088, asked as a public address (`X-Forwarded-For: 192.0.2.1`),
   answers 200 with `masked` true and only `a.b.x.x` addresses;
-- `/api/v1/sites.json` on 8088, asked as a public address, names the public sites only, and of those with
-  `detail: status` nothing that is the owner's, their visits included; their own page and their day's history
+- `/api/v1/sites.json` on 8088, asked as a public address, names the public sites and the private ones that are `listed`
+  only (those as `private`), and of those with `detail: status` nothing that is the owner's, their visits included; their own page and their day's history
   carry no visits either;
 - on node1, the visits counter runs, listens on its socket (`0600`, its own) and writes its counts, and Caddy
   sends to it within 30 s; when it does not (before the edge has the count's log), the run says so instead.

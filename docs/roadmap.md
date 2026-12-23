@@ -439,8 +439,8 @@ Each service goes through `/service-onboard`, which produces:
     from `/api/v1/pipelines.json` every 2 s through nginx on `10.44.0.4:8088`.
   - [x] A Sites page, **step 1** (2026-12-21, merged as `9bc562e`): all 11 portals and sites on one screen
     and each on its own, checked every 15 s from node4: state, speed, outages and where they broke,
-    certificate, memory, processor, version. A stranger sees only the four public ones (five since 2026-12-23, when the owner
-    made Content Studio's status public), and of the company's two only whether they work and how fast; the owner sees everything over WireGuard
+    certificate, memory, processor, version. A stranger sees only the four public ones (and since 2026-12-23 Content Studio, a private site the owner
+    chose to list, as private and by its status alone), and of the company's two only whether they work and how fast; the owner sees everything over WireGuard
     ([runbook](runbooks/pulse.md#sites)). Checked live as both, and through the public name and the edge once
     node1 was back.
   - [x] Sites page, **step 2** (2026-12-22, `ec43466` and `7ff1dee`): real visits and the map, on the owner's go-ahead of

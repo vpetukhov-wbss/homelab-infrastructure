@@ -113,8 +113,12 @@ pulse_nodes:
 # and straight from the app. Its containers' memory and processor time come from its node's agent.
 #
 #   access      public   anyone can open it, and a stranger sees it on the dashboard
-#               private  only over WireGuard; to a stranger the Sites pages do not mention it. The
-#                        Services page is another matter: it shows everyone what `containers` lists
+#               private  only over WireGuard; to a stranger the Sites pages do not mention it, unless it
+#                        is `listed`. The Services page is another matter: it shows everyone what
+#                        `containers` lists
+#   listed      true     a private site only, and only with `detail: status`: a stranger sees that it exists and
+#                        whether it works, as a private one ("Only over WireGuard"), and nothing else of it.
+#                        Not set: a private site does not exist for a stranger. A public site is listed already
 #   detail      status   a stranger learns here whether it works and how fast, its uptime and its
 #                        certificate, and nothing else
 #               full     a stranger also sees what it runs on (but only our own version numbers)
@@ -242,10 +246,12 @@ pulse_sites:
     name: Content Studio
     about: Video production, pilot
     icon: sliders
-    # Public since 2026-12-23, the owner's „да, направи го публичен“: a stranger sees that it exists and whether
-    # it works (`detail: status`, so no address, no node, no containers, no cause), though it is not open to the
-    # Internet: the studio itself answers over WireGuard only.
-    access: public
+    # Shown to everybody since 2026-12-23, the owner's „да, направи го публичен“: a stranger sees that it exists
+    # and whether it works (`detail: status`, so no address, no node, no containers, no cause). It stays
+    # `private`, because the studio itself answers over WireGuard only, and the page says so: the dashboard
+    # asks it through the private listener, and a stranger sees it under "Private, only over WireGuard".
+    access: private
+    listed: true
     detail: status
     fqdn: "{{ studio_name }}"
     path: /health/ready

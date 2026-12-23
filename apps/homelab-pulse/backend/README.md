@@ -378,6 +378,7 @@ export Dashboard__Sites__0__Name=Shop
 export Dashboard__Sites__0__About="The demo shop"
 export Dashboard__Sites__0__Icon=globe
 export Dashboard__Sites__0__Access=public           # or private: a stranger gets 404, as for an unknown name
+export Dashboard__Sites__0__Listed=false            # optional; true on a private site with Detail=status shows it to a stranger, as private
 export Dashboard__Sites__0__Detail=full             # or status: a stranger sees only state, speed, uptime, certificate
 export Dashboard__Sites__0__Url=https://shop.example.invalid/
 export Dashboard__Sites__0__Node=demo-edge
@@ -395,6 +396,9 @@ same host. The last two stop a stranger's page in the owner's own browser. Anyon
 a stranger, the home's LAN included. `SitePublicView` alone decides what a stranger is told,
 for the routes and the hub: a connection joins the group `owner` or `public` when it opens.
 On a public site with full detail, a version is published only when it is a commit of ours.
+A private site with `Listed` (and `Detail=status`, or the receiver does not start) is told to a
+stranger like a public site with only its status, but its `access` stays `private`, so that the
+page puts it under the private heading and no link is given.
 
 **What the numbers mean.** Two failed checks in a row are an outage, which starts at the
 first of them; one is only a failed check, unless it is the first of all or the first

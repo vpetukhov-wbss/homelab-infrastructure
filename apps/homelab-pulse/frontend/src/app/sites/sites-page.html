@@ -3,11 +3,7 @@
     <div>
       <h1>Sites</h1>
       <p>
-        {{
-          snapshot.owner
-            ? 'Every site and portal the lab hosts.'
-            : 'The sites the lab opens to everyone.'
-        }}
+        {{ lead() }}
         Each one is checked every {{ snapshot.everySeconds }} seconds.
       </p>
     </div>

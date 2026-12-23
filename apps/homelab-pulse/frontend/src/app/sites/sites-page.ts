@@ -28,7 +28,14 @@ export class SitesPage {
   protected readonly edge = computed(() => edgeOutage(this.store.sites()));
   /** Whether the visitors' requests to any site reach this reader: the globe has nothing else. */
   protected readonly counted = computed(() => this.store.sites().some((site) => site.traffic));
-  /** A stranger's answer holds no private site, and then there is no group for them either. */
+  /** What the page says it lists: a stranger is told of private sites only when the owner chose to show one. */
+  protected readonly lead = computed(() => {
+    if (this.store.snapshot()?.owner) return 'Every site and portal the lab hosts.';
+    return this.store.sites().some((site) => site.access === 'private')
+      ? 'The sites the lab opens to everyone, and the status of the private ones it shows.'
+      : 'The sites the lab opens to everyone.';
+  });
+  /** A stranger's answer holds no private site unless the owner listed it, and then no group for them either. */
   protected readonly groups = computed(() =>
     [
       { title: 'Open to everyone', icon: 'globe' as const, access: 'public' },
