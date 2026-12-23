@@ -825,6 +825,18 @@ booted without a watchdog. The role now asks which driver owns `watchdog0`.
   Redis, Gitea, Seq, node4's sshd, the router and the Internet. The same holds for every container on
   node4; it counts for Studio because a headless browser there will load other people's pages. Test it
   from inside (`docker exec`), and put rules in `DOCKER-USER` before such a container gets real work.
+- **One field that says who may open a site and who is told of it will break one of the two.** Pulse's
+  `pulse_sites[].access` first meant both. To show Content Studio to strangers it was set to `public` (2026-12-23):
+  the page then listed it under "Open to everyone" although only WireGuard reaches it, and the agent's template
+  picks the edge listener to ask from the same field, so its next run would have asked the public listener, which
+  does not serve the name (`curl --resolve` to node1's LAN address: no answer; to its overlay address: 200). Found
+  by looking at the page as a stranger, not by any check, about half an hour after the deploy. `access` is now only
+  who can open it; `listed: true` (private sites, status only) is who is told of it.
+- **.NET reads a JSON `true` as the string "True".** The receiver's catalog comes from a JSON file rendered by
+  Ansible, and a boolean in it reaches `IConfiguration` as "True", not "true" (checked with a throwaway console
+  program, `Microsoft.Extensions.Configuration.Json` 10.0.15). A string compare against `"true"`, like the one
+  the other catalog fields use, would have stopped the receiver at its first start; `bool.TryParse` takes both,
+  and the test for a listed site feeds it "True".
 - **A container that is paused for a copy looks down to an alert.** `docker pause` is what keeps the
   database and the files of one moment; the container check of `alerts` sees "paused" if its sample falls
   inside, and then "recovered". Known for TheBulgariaWeLost and now Studio, accepted for seconds a night.

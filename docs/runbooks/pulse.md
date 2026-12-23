@@ -252,6 +252,18 @@ releases, pipelines and sites passed, and the owner's view showed 12 sites with 
 containers), release and pipeline card are public like the company site's, with successful releases only: the three lines
 that remove them are in `pulse.yml` ([posture](../security/posture.md#content-studio)).
 
+Checked live after the deploy of `b78d81c` (13:12 UTC, deployed by the deployer; the role's own checks passed, 30 ok, none failed):
+- as a stranger, over the overlay with a forged `X-Forwarded-For` and through the public name, the list has the four public
+  sites and `studio` with `access: private`, `detail: status` and no address, node, cause, memory, version or traffic;
+  `/api/v1/sites/studio.json` and its history answer 200 with no containers, no visits and no request counts; `gitea`, `vault`,
+  `seq` and `company-admin` still answer 404;
+- the owner's view (the overlay and `my.homelab.<domain>`) has all 12, `studio` with its address;
+- in a headless browser, as a stranger: the lead line says "and the status of the private ones it shows", the studio's card is
+  under "Private, only over WireGuard" with a lock beside it in the row of sites, and its own page says "Only over WireGuard"
+  and has no "Open the site" button;
+- the studio's check still goes to node1's private listener (`curl --resolve` to node1's LAN address gets no answer for
+  `studio.homelab.<domain>`, to its overlay address 200).
+
 The Sites screen (`/sites`) has a section for every portal and site, and `/sites/<alias>` a screen
 for one: whether it works and since when, how fast it answered (now, and over an hour, a day, a week
 and 30 days), the days with and without outages, the outages and where each one broke, the
@@ -566,7 +578,8 @@ that node; the receiver's own map keeps showing whatever the other nodes still r
   masked to the public.
 
 The header shows the number of unique visitors and how many came in the last 24 hours. A
-"Recent visitors" panel lists the latest 10 (20 until 2026-12-23, the owner's wish). On a screen at least 1360 px wide the panel is
+"Recent visitors" panel lists the latest 10 (20 until 2026-12-23, the owner's wish; checked live that day: 10 entries,
+masked for a stranger and in full for the overlay). On a screen at least 1360 px wide the panel is
 to the right of the page; on a narrower screen it is below the page. A visitor is a public
 IP address that opened the dashboard in a browser. The page reports one page load to
 `POST /api/v1/visits` and reads `GET /api/v1/visitors.json`, then reads it again once a
