@@ -460,14 +460,16 @@ Remove-Item -Recurse -Force $HOME\homelab-wg
 4. Пробвай на node4: `sudo homelab-alert test "работи"`. Трябва да дойде до секунди.
    Пиши на Claude само „готово“.
 
-## Route Racoon staging на node4 (когато решиш)
+## Route Racoon staging на node4
 
-Още не е пуснат. Стъпките и командите са в [runbooks/route-racoon.md](runbooks/route-racoon.md).
+Пуснат е на 2026-12-23 (release `965ae60`). Стъпките са в [runbooks/route-racoon.md](runbooks/route-racoon.md).
 
-- [ ] Ролята `route_racoon` е написана (runbook, точка 1).
-- [ ] Името на private repo-то е вписано в `inventory/hosts.yml` (точка 2).
-- [ ] Тайните са направени с командата от точка 3. Тя не ги показва на екрана.
-- [ ] Deploy ключът е добавен в GitHub, без право за писане (точка 4).
+- [x] Ролята `route_racoon` е написана и пусната.
+- [x] Името на private repo-то е в `inventory/hosts.yml`.
+- [x] Тайните са направени с командата от точка 3. Тя не ги показва на екрана.
+- [x] Deploy ключът е добавен в GitHub, без право за писане.
+- [ ] Вход от твоя браузър през SSH тунела (точка 5). Паролата на администратора четеш сам, в твоя терминал.
+- [ ] Реши дали дъмповете на базата да влязат в нощния backup (сега не влизат).
 
 ## Въпроси към теб
 

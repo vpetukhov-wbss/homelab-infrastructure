@@ -1,0 +1,304 @@
+---
+# Route Racoon staging on node4 (docs/runbooks/route-racoon.md). The private repository's own bundle
+# (deploy/staging) builds and starts the stack; this role gives it a checkout, its settings and its
+# secrets, runs its scripts, and asserts what ended up running and listening.
+
+# --- Before anything is touched ----------------------------------------------------------
+- name: Require the repository, the pinned release and the settings
+  ansible.builtin.assert:
+    that:
+      - route_racoon_repo is defined
+      - route_racoon_release is match('^[0-9a-f]{40}$')
+      - route_racoon_bind_address == '127.0.0.1'
+      - route_racoon_https_port | int > 1024
+    fail_msg: >-
+      Route Racoon needs route_racoon_repo (owner/name of the private repository, in the git-ignored
+      inventory/hosts.yml), a full commit as route_racoon_release, and the loopback as its bind address.
+    quiet: true
+  tags: [checkout, deploy]
+
+- name: Work out which of the six secrets are missing or empty (names only)
+  ansible.builtin.set_fact:
+    route_racoon_secrets_missing: >-
+      {{ route_racoon_secret_names
+         | reject('in', (vault_route_racoon_secrets | default({})).keys() | list)
+         | list
+         + (vault_route_racoon_secrets | default({}) | dict2items
+            | selectattr('value', 'falsy') | map(attribute='key') | list)
+         + (vault_route_racoon_secrets | default({}) | dict2items
+            | map(attribute='key') | reject('in', route_racoon_secret_names) | list) }}
+  no_log: true
+  tags: [checkout, deploy]
+
+- name: Require exactly the six secrets, none empty
+  ansible.builtin.assert:
+    that: route_racoon_secrets_missing | length == 0
+    fail_msg: >-
+      group_vars/homelab/route_racoon.yml must define vault_route_racoon_secrets with exactly
+      {{ route_racoon_secret_names | join(', ') }}, none empty. Wrong or missing: {{ route_racoon_secrets_missing | join(', ') }}.
+      The command that makes the file is in docs/runbooks/route-racoon.md.
+    quiet: true
+  tags: [checkout, deploy]
+
+- name: Look at GitHub's host keys, which role deploy_after_merge pins for root
+  ansible.builtin.command: ssh-keygen -F github.com -f /root/.ssh/known_hosts
+  register: route_racoon_known_hosts
+  changed_when: false
+  failed_when: route_racoon_known_hosts.rc != 0
+  check_mode: false
+  tags: [checkout]
+
+# --- Root's read-only key for the private repository -------------------------------------
+- name: Generate root's deploy key for the private repository (once)
+  community.crypto.openssh_keypair:
+    path: "{{ route_racoon_deploy_key }}"
+    type: ed25519
+    comment: "node4 deploy route-racoon, read-only (root)"
+    mode: "0600"
+  register: route_racoon_keypair
+  tags: [checkout]
+
+- name: Send root's clone through that key only
+  ansible.builtin.blockinfile:
+    path: /root/.ssh/config
+    create: true
+    mode: "0600"
+    marker: "# {mark} homelab route-racoon"
+    block: |
+      Host {{ route_racoon_alias }}
+        HostName github.com
+        User git
+        IdentityFile {{ route_racoon_deploy_key }}
+        IdentitiesOnly yes
+        StrictHostKeyChecking yes
+  register: route_racoon_ssh_config
+  tags: [checkout]
+
+# What GitHub says to the key, not what the file says: the owner adds the public half to the repository
+# as a deploy key, without write access (docs/runbooks/route-racoon.md, step 4).
+- name: Ask GitHub whether the key opens the repository
+  ansible.builtin.command:
+    argv: [git, ls-remote, --exit-code, "git@{{ route_racoon_alias }}:{{ route_racoon_repo }}.git", HEAD]
+  register: route_racoon_access
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  # A preview before the alias exists cannot ask GitHub through it.
+  when: not (ansible_check_mode and route_racoon_ssh_config is changed)
+  tags: [checkout]
+
+- name: Refuse to go on until GitHub knows the key
+  ansible.builtin.assert:
+    that: route_racoon_access.rc == 0
+    fail_msg: >-
+      GitHub does not accept root's deploy key for the repository. Add this public key to it as a
+      deploy key, without write access (Settings, Deploy keys), and run the playbook again:
+      {{ route_racoon_keypair.public_key }}
+    quiet: true
+  when: not (ansible_check_mode and route_racoon_ssh_config is changed)
+  tags: [checkout]
+
+# --- The release ------------------------------------------------------------------------------
+- name: Create the directory above the checkout
+  ansible.builtin.file:
+    path: "{{ route_racoon_dir | dirname }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  tags: [checkout]
+
+# Not "update: false": a rollback and a new release both move the checkout to the pinned commit.
+# force stays off, so a checkout somebody edited stops the run instead of being overwritten.
+- name: Check out the pinned release
+  ansible.builtin.git:
+    repo: "git@{{ route_racoon_alias }}:{{ route_racoon_repo }}.git"
+    dest: "{{ route_racoon_dir }}"
+    version: "{{ route_racoon_release }}"
+    recursive: false
+    force: false
+    accept_hostkey: false
+  register: route_racoon_checkout
+  when: not (ansible_check_mode and route_racoon_ssh_config is changed)
+  tags: [checkout]
+
+- name: Read the short commit, which is the image tag
+  ansible.builtin.command:
+    argv: [git, rev-parse, --short, HEAD]
+    chdir: "{{ route_racoon_dir }}"
+  register: route_racoon_rev
+  changed_when: false
+  check_mode: false
+  when: not (ansible_check_mode and route_racoon_ssh_config is changed)
+  tags: [checkout]
+
+- name: Keep the tag, and check the checkout is the release
+  ansible.builtin.set_fact:
+    route_racoon_tag: "{{ route_racoon_rev.stdout }}"
+  tags: [checkout]
+  when: route_racoon_rev is not skipped
+
+- name: Assert that the checkout is the pinned commit and clean
+  ansible.builtin.command:
+    argv: [git, status, --porcelain]
+    chdir: "{{ route_racoon_dir }}"
+  register: route_racoon_dirty
+  changed_when: false
+  failed_when: route_racoon_dirty.stdout != ''
+  check_mode: false
+  when: route_racoon_rev is not skipped
+  tags: [checkout]
+
+# --- Settings -------------------------------------------------------------------------------------
+# What is already running tells whether this run changes the release. Read before the file is written.
+- name: Read the release the stack was last started with
+  ansible.builtin.slurp:
+    src: "{{ route_racoon_dir }}/deploy/staging/.env"
+  register: route_racoon_old_env
+  failed_when: false
+  no_log: true
+  tags: [checkout, deploy]
+
+- name: Keep the old tag (empty on a first run)
+  ansible.builtin.set_fact:
+    route_racoon_old_tag: >-
+      {{ ((route_racoon_old_env.content | default('') | b64decode).splitlines()
+          | select('match', '^RELEASE=') | list | first | default('RELEASE=')).split('=', 1)[1] }}
+  when: route_racoon_old_env is not failed
+  tags: [checkout, deploy]
+
+- name: Write the stack's settings and secrets
+  ansible.builtin.template:
+    src: env.j2
+    dest: "{{ route_racoon_dir }}/deploy/staging/.env"
+    owner: root
+    group: root
+    mode: "0600"
+  no_log: true
+  diff: false
+  when: route_racoon_tag is defined
+  tags: [checkout]
+
+# Only the checkout's own, ignored file may differ: Git must not list it as a change.
+- name: Assert that the settings file is ignored by the checkout, or git status would list it
+  ansible.builtin.command:
+    argv: [git, check-ignore, -q, deploy/staging/.env]
+    chdir: "{{ route_racoon_dir }}"
+  changed_when: false
+  check_mode: false
+  when: route_racoon_tag is defined
+  tags: [checkout]
+
+# --- Build, migrate, start, check --------------------------------------------------------------------
+- name: Ask Compose whether the stack's database is running
+  ansible.builtin.command:
+    argv: [docker, compose, ps, --status, running, -q, postgres]
+    chdir: "{{ route_racoon_dir }}/deploy/staging"
+  register: route_racoon_db_running
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  when: not ansible_check_mode
+  tags: [deploy]
+
+- name: Dump the database before a different release starts
+  ansible.builtin.command:
+    argv: [bash, deploy/staging/backup.sh]
+    chdir: "{{ route_racoon_dir }}"
+  changed_when: true
+  when:
+    - not ansible_check_mode
+    - route_racoon_db_running.stdout | default('') | trim != ''
+    - route_racoon_old_tag | default('') != route_racoon_tag
+  tags: [deploy]
+
+- name: Create the directory of the builder's settings
+  ansible.builtin.file:
+    path: "{{ route_racoon_etc }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  tags: [deploy]
+
+- name: Install the builder's configuration
+  ansible.builtin.copy:
+    src: buildkitd.toml
+    dest: "{{ route_racoon_etc }}/buildkitd.toml"
+    owner: root
+    group: root
+    mode: "0644"
+  tags: [deploy]
+
+- name: Install the build program
+  ansible.builtin.template:
+    src: route-racoon-build.sh.j2
+    dest: /usr/local/sbin/route-racoon-build
+    owner: root
+    group: root
+    mode: "0700"
+    validate: bash -n %s
+  tags: [deploy]
+
+# Builds the three images from the checkout, tagged with the release, with the project's own build.sh in
+# a builder that has a ceiling. The first run is long; a tag that is already built is not built again.
+- name: Build the images
+  ansible.builtin.command:
+    argv: [/usr/local/sbin/route-racoon-build, "{{ route_racoon_tag }}"]
+  register: route_racoon_build
+  changed_when: "'route-racoon-build: built' in route_racoon_build.stdout"
+  timeout: "{{ (route_racoon_build_timeout_min | int + 10) * 60 }}"
+  when: not ansible_check_mode
+  tags: [deploy]
+
+# Migrates (and makes the first administrator once), starts, and runs check.sh, which fails unless
+# the migration exited 0, the three applications are healthy and both names answer as expected.
+- name: Start the stack and run the project's check
+  ansible.builtin.command:
+    argv: [bash, deploy/staging/up.sh, "{{ route_racoon_tag }}"]
+    chdir: "{{ route_racoon_dir }}"
+  register: route_racoon_up
+  changed_when: route_racoon_old_tag | default('') != route_racoon_tag or route_racoon_db_running.stdout | default('') | trim == ''
+  timeout: 1800
+  when: not ansible_check_mode
+  tags: [deploy]
+
+- name: Show the project's check
+  ansible.builtin.debug:
+    msg: "{{ route_racoon_up.stdout_lines | select('search', 'ok:|FAIL|fail') | list }}"
+  when: not ansible_check_mode
+  tags: [deploy]
+
+# --- Effect: what is published, and what listens ------------------------------------------------------
+# Docker's publishing bypasses ufw: the bind address is what keeps the port private.
+- name: Read what the stack publishes and what listens on its port
+  ansible.builtin.shell:
+    cmd: |
+      set -euo pipefail
+      echo "published:"
+      docker ps --filter "label=com.docker.compose.project.working_dir={{ route_racoon_dir }}/deploy/staging" \
+        --format '{% raw %}{{.Names}} {{.Ports}}{% endraw %}' | sort
+      echo "listening:"
+      ss -H -ltn "( sport = :{{ route_racoon_https_port }} )" | awk '{print $4}' | sort -u
+    executable: /bin/bash
+  register: route_racoon_effect
+  changed_when: false
+  check_mode: false
+  when: not ansible_check_mode
+  tags: [deploy]
+
+- name: Assert that one port is published, on the loopback, and nothing else
+  vars:
+    published: "{{ route_racoon_effect.stdout_lines[1 : route_racoon_effect.stdout_lines.index('listening:')] }}"
+    listening: "{{ route_racoon_effect.stdout_lines[route_racoon_effect.stdout_lines.index('listening:') + 1 :] }}"
+    exposed: "{{ published | map('regex_findall', '[0-9.:\\[\\]]+:[0-9]+->') | flatten }}"
+  ansible.builtin.assert:
+    that:
+      - published | length >= 6
+      - exposed | length == 1
+      - exposed[0] is match('^' ~ (route_racoon_bind_address | regex_escape) ~ ':' ~ route_racoon_https_port ~ '->$')
+      - listening == [route_racoon_bind_address ~ ':' ~ route_racoon_https_port]
+    fail_msg: "Published {{ published }}, listening {{ listening }}"
+    quiet: true
+  when: not ansible_check_mode
+  tags: [deploy]

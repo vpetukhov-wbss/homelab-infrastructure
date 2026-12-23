@@ -1,0 +1,14 @@
+---
+# Route Racoon staging on node4 (roles/route_racoon, docs/runbooks/route-racoon.md), published on
+# 127.0.0.1 only and reached through an SSH tunnel. Needs node4's Docker (base.yml), the deployer's pinning
+# of GitHub's host keys for root (deploy-after-merge.yml), route_racoon_repo in the git-ignored inventory,
+# the secrets in group_vars/homelab/route_racoon.yml, and root's deploy key added to the private repository
+# (this playbook says which key and stops until GitHub accepts it). Not in site.yml until a deploy has
+# been checked.
+#   --tags checkout   only the key, the checkout and the settings (nothing is built or started)
+- name: Route Racoon staging
+  hosts: controller
+  become: true
+  gather_facts: true
+  roles:
+    - route_racoon

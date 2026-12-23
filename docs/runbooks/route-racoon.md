@@ -1,8 +1,13 @@
 # Runbook: Route Racoon staging
 
-**State: planned, not deployed (2026-12-23).** This repository has the inventory variables
-([`route_racoon.yml`](../../inventory/group_vars/all/route_racoon.yml)) and the secret names. The role and the
-playbook are not written yet. The Compose bundle has run on a development machine, never on node4.
+**State: deployed on node4 (2026-12-23), release `965ae60`.** The role
+[`route_racoon`](../../ansible/roles/route_racoon/tasks/main.yml) and
+[`route-racoon.yml`](../../ansible/playbooks/route-racoon.yml) ran; the project's `check.sh` printed its seven
+`ok:` lines; a second run changed nothing. Checked along the owner's path on the same day: port 18443 is
+refused from node1 and node2 on both node4's LAN and overlay addresses; signing in as the first administrator
+through the UI in a headless browser reached the dashboard ("Control plane connected"). Not done: signing in
+from the owner's own browser through the SSH tunnel, and a restore on node4 (tried only on the development
+machine). Inventory variables: [`route_racoon.yml`](../../inventory/group_vars/all/route_racoon.yml).
 
 ## What it is and where it runs
 
@@ -17,16 +22,18 @@ A private API gateway platform from its own private repository, run on node4 wit
 | `caddy` | TLS from its own certificate authority. The only published port |
 | network | its own, `172.31.240.0/24` (not used on node4 on 2026-12-23) |
 
-Cost: about 330 MiB of memory idle (measured on the development machine, nothing under load), and limits of about
-2.7 GiB together (`mem_limit` in the compose file). Disk for three images, the .NET SDK image that builds them and
-the database. node4 had 3.6 GiB of memory and 170 GB of disk free on 2026-12-23.
+Cost: about 300 MiB of memory a minute after the start, nothing under load (`docker stats` on node4,
+2026-12-23), and limits of about 2.7 GiB together (`mem_limit` in the compose file). Disk for three images, the
+.NET SDK image that builds them and the database. node4 had 2.3 GiB of memory available (swap 2.8 GiB in use)
+and 169 GB of disk free before the build.
 
 Exposure: `127.0.0.1:18443` only, reached through an SSH tunnel. No name on node1, nothing on the LAN, the overlay
 or the Internet.
 
-## 1. Write the role
+## 1. What the role does
 
-`ansible/roles/route_racoon` and `ansible/playbooks/route-racoon.yml` (`hosts: controller`). Follow
+`ansible/roles/route_racoon` and `ansible/playbooks/route-racoon.yml` (`hosts: controller`, `--tags checkout`
+stops before anything is built). Written following
 [`studio`](../../ansible/roles/studio/tasks/main.yml) for the private repository and
 [`bulgaria_archive`](../../ansible/roles/bulgaria_archive/tasks/main.yml) for the Compose stack. The tasks, in order:
 
@@ -53,13 +60,17 @@ or the Internet.
 
    Do not run the bundle's `init-env.sh`: it makes secrets that are in no vault.
 6. If the stack's database is already running and the release changes: `bash deploy/staging/backup.sh`.
-7. `bash deploy/staging/build.sh`, with no arguments. It builds the three images from the checkout. The first run
-   is long, so give it an hour.
+7. `build.sh` of the bundle, with no arguments, unchanged, through `/usr/local/sbin/route-racoon-build`. The bundle's
+   own script has no ceiling, and node4 had 2.3 GiB of memory available with swap in use, so the program runs it
+   in a BuildKit builder of its own (2000 MiB, no swap, two CPUs at most, one step at a time, as Studio's) and
+   skips the build when the three images of the tag exist. A build that reaches the ceiling fails and takes
+   nothing from the other services; raise `route_racoon_build_memory` then. The first run is long.
 8. `bash deploy/staging/up.sh <route_racoon_tag>`. It migrates, starts and runs `check.sh`, which fails unless the
    migration exited 0, the three applications are healthy and both names answer as expected.
 9. Assert that 18443 listens on `127.0.0.1` only, and check from another machine that it does not answer.
 
-Add the playbook to `site.yml` once a deploy has been checked.
+The playbook is in `site.yml`, after Studio. Every run runs the bundle's `up.sh`, which migrates again and may
+restart the three applications for a few seconds.
 
 ## 2. Owner: name the repository
 
@@ -132,7 +143,8 @@ certificate is from the stack's own authority: accept the warning, or take its r
 sudo docker exec route-racoon-staging-caddy-1 cat /data/caddy/pki/authorities/local/root.crt > route-racoon-root.crt
 ```
 
-Signing in through the UI in a browser has not been tried yet, so check that first.
+Signing in through the UI worked in a headless browser on node4 itself on 2026-12-23. Do it once from your own
+browser through the tunnel.
 
 ## Releases, rollback, backup, restore
 
@@ -163,8 +175,3 @@ Do not remove the volumes.
 - The dumps are not part of the nightly backup.
 - There is no password reset, because the application sends no mail. Keep the administrator's password.
 
-## After the first deploy
-
-Update the service catalog in [`overview.md`](../architecture/overview.md), `PROJECT-CONTEXT.md` §2,
-[`secrets-management.md`](../security/secrets-management.md) (the secrets move into its table) and the state line
-above.

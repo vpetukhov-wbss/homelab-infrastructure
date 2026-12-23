@@ -53,6 +53,8 @@
   ansible.builtin.import_playbook: edge.yml
 - name: Content Studio on node4, checked through the edge
   ansible.builtin.import_playbook: studio.yml
+- name: Route Racoon staging on node4 (loopback only)
+  ansible.builtin.import_playbook: route-racoon.yml
 - name: Application host
   ansible.builtin.import_playbook: app-host.yml
 - name: RabbitMQ

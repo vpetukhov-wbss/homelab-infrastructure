@@ -1,5 +1,5 @@
 ---
-# Route Racoon staging on node4 (docs/runbooks/route-racoon.md). Planned: no role reads these yet.
+# Route Racoon staging on node4 (docs/runbooks/route-racoon.md, role route_racoon; deployed 2026-12-23).
 # Nothing here is secret. The secrets are in ansible-vault (inventory/group_vars/homelab/route_racoon.yml,
 # names in inventory/secrets.example.yml), and the private repository is named in the git-ignored
 # inventory (route_racoon_repo).
