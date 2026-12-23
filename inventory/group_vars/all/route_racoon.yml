@@ -1,0 +1,24 @@
+---
+# Route Racoon staging on node4 (docs/runbooks/route-racoon.md). Planned: no role reads these yet.
+# Nothing here is secret. The secrets are in ansible-vault (inventory/group_vars/homelab/route_racoon.yml,
+# names in inventory/secrets.example.yml), and the private repository is named in the git-ignored
+# inventory (route_racoon_repo).
+
+# The release: a full commit of that repository's main whose CI passed.
+route_racoon_release: 965ae60c0a5151627db78dd3bd6dc87765c541f9
+route_racoon_dir: /srv/route-racoon/checkout       # a clean checkout, root's
+# Root's read-only deploy key and the SSH alias that selects it, as studio's.
+route_racoon_deploy_key: /root/.ssh/deploy-route-racoon
+route_racoon_alias: github-deploy-route-racoon
+
+# The stack's Caddy publishes this one port on loopback; the owner reaches it through an SSH tunnel.
+route_racoon_bind_address: 127.0.0.1
+route_racoon_https_port: 18443
+route_racoon_ui_host: rr.staging.localhost
+route_racoon_api_host: api.rr.staging.localhost
+# The stack's own Docker network, and its Caddy's fixed address in it: the one proxy the applications believe.
+route_racoon_subnet: 172.31.240.0/24
+route_racoon_proxy_address: 172.31.240.10
+
+# The first administrator signs in with this. It is used once: a later change does nothing.
+route_racoon_admin_email: admin@staging.localhost

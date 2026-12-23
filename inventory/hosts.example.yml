@@ -33,6 +33,8 @@ all:
     deploy_studio_repo: owner/content-studio
     # Once its first manual deployment and a rollback are verified (docs/runbooks/studio.md):
     # deploy_studio_enabled: true
+    # Route Racoon staging (docs/runbooks/route-racoon.md, planned): its private repository, as owner/name.
+    route_racoon_repo: owner/private-repository
     # TheBulgariaWeLost, the community archive (role bulgaria_archive): its public repository.
     bulgaria_github_repo: owner/TheBulgariaWeLost
     lan_cidr: "192.0.2.0/24"            # SSH is accepted from this subnet and from wg1 only

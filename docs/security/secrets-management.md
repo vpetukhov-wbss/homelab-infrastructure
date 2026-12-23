@@ -112,6 +112,11 @@ copies off the controller, and never in `/tmp`: on Ubuntu it is tmpfs, which is 
 - **Rotating service passwords** is not automated yet. Write the procedure the first
   time it is done, together with its rollback.
 
+- **Route Racoon staging** ([runbook](../runbooks/route-racoon.md), not deployed):
+  `vault_route_racoon_secrets` in `inventory/group_vars/homelab/route_racoon.yml` (ansible-vault), to be
+  rendered into the checkout's `deploy/staging/.env` on node4 (root, 0600), and root's read-only deploy
+  key for its repository.
+
 ## If a secret leaks
 
 1. Revoke or rotate it immediately.
