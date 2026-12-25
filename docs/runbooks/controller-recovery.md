@@ -25,7 +25,21 @@ The playbook adds this machine's root-only `/etc/wireguard`, built in memory.
 Output: `~/homelab-recovery/homelab-recovery-YYYYMMDD-HHMM.tar.gpg` (+ `.sha256`),
 encrypted with the homelab password, verified by decrypting and listing it.
 
-**Copy it to at least two places that are not this machine.** From your own computer:
+It packs the repository that holds the inventory in use, so it can also run from a
+worktree, with `-i <main checkout>/inventory/hosts.yml`.
+
+**Copy it to at least two places that are not this machine.** The bundle of 2026-12-25 is
+also on node4's backup stick and on the installer stick made for the Dell; both are in the
+same house as node4. Onto the backup stick, after a new bundle:
+
+~~~bash
+b="$(ls -t ~/homelab-recovery/homelab-recovery-*.tar.gpg | head -n 1)"
+findmnt /srv/usb-backup && sudo install -d -m 700 /srv/usb-backup/recovery \
+  && sudo install -m 600 "$b" "$b.sha256" /srv/usb-backup/recovery/
+sudo sh -c 'cd /srv/usb-backup/recovery && sync -f . && sha256sum -c *.sha256'    # OK
+~~~
+
+From your own computer:
 
 ~~~bash
 scp -P 2345 'vpetukhov@<address>:homelab-recovery/*' .
@@ -53,6 +67,18 @@ Then bring back the terminal session that survives a dropped connection:
 cd ~/Projects/homelab-infrastructure/ansible
 ~/homelab/.venv/bin/ansible-playbook playbooks/controller.yml
 ~~~
+
+**With a stick made for another machine.** It refuses to install node4, but carries the
+bundle. On any Linux machine:
+
+~~~bash
+sudo mount -o ro /dev/disk/by-id/usb-<stick>-part1 /mnt
+ls -l /mnt/homelab                     # recovery.tar.gpg, homelab-restore
+~~~
+
+Copy `recovery.tar.gpg` off it and continue by hand, below. To reinstall node4 itself, build
+its stick again ([installer/README.md](../../installer/README.md#build)); a new disk has a
+new serial, so the old stick would refuse it anyway.
 
 **By hand:**
 

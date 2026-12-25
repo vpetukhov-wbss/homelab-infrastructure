@@ -59,6 +59,14 @@ Two more measured facts, both found on 2026-11-21:
 - **node2 has no second data disk.** Its `sdb` is a forgotten Windows 11 installer USB
   stick — a boot-order hazard, not storage. Remove it before node2's next reboot.
 
+**A fifth machine arrived on 2026-12-25 and is not part of the platform yet:** a Dell
+Latitude E6410, a laptop of 2010 with a Core i5 vPro. Its installer stick is ready
+([`installer/README.md`](../installer/README.md)) under the name `node5`. It is not
+installed, and it has no role ([roadmap](roadmap.md#decisions-pending-owner)). Nobody has
+logged in to it, so these facts are the model's, not measured: 2 cores and 4 threads with
+SSE4.2 and AES but **no AVX**, two DDR3 slots for at most 8 GB, gigabit Ethernet. Read its
+RAM, disk and battery on the machine before giving it a role, then add its column above.
+
 Four facts from that table drive almost every decision:
 
 1. **Every server disk is a spinning platter.** Disk I/O, not RAM or CPU, is the
@@ -340,7 +348,7 @@ platform. Do not reintroduce them without revisiting the constraints in §2.
 | **Microsoft SQL Server** | Developer/Standard needs 2 GB minimum, realistically 4+. Express would fit on node1 (it self-caps at ~1.4 GB) — **this was offered on 2026-11-20 and the user explicitly declined. Do not re-propose it.** |
 | **Jenkins** | A JVM controller plus agents did not fit beside the data services. CI is Gitea Actions. |
 | **RabbitMQ** | Cut originally, then **reinstated** on 2026-11-20 once Mongo, SQL Server and Jenkins were gone and ~3 GB per node was free. |
-| **Dedicated DevOps node** | There is no fifth machine. |
+| **Dedicated DevOps node** | There was no fifth machine. The Dell Latitude that arrived on 2026-12-25 (§2) has no role yet. |
 | **Terraform** | Planned for DNS/Cloudflare and Vault configuration; nothing provider-managed was ever created, so the empty `terraform/` directory was removed on 2026-11-21. Revisit only together with a real resource (e.g. DNS automation for TLS). |
 
 The general principle: **containers solve version and dependency isolation. They do
@@ -1253,10 +1261,12 @@ The 2026-11-20 recovery bundle was written to `/tmp`, which is tmpfs on the lapt
 vanished with the next reboot. **Never put anything that must survive in `/tmp`.** The
 bundle is now produced by `playbooks/recovery-bundle.yml` into `~/homelab-recovery/` on
 node4, sealed with the homelab password (`scripts/set-homelab-password.sh` lets the user
-pick one they can remember). The node4 installer stick carries an older one together
-with `homelab-restore`; the reinstall used it on 2026-11-22. A bundle made on 2026-11-29
-sits on node4 only. Until the owner copies it off the machine, the stick's bundle is the
-controller's only backup elsewhere, and it lacks what changed since 2026-11-21.
+pick one they can remember). The reinstall of node4 used one from the installer stick on
+2026-11-22. A bundle made on 2026-12-25 was checked by decrypting it, and is in three
+places: node4's disk, node4's backup stick (`/srv/usb-backup/recovery/`, root only) and
+the installer stick made for the Dell. It gets old with every new secret, and all three are
+in the same house, so a copy elsewhere is still the owner's step
+([checklist](owner-checklist.md)).
 
 ---
 

@@ -154,8 +154,8 @@ simulated Wi-Fi card (`mac80211_hwsim`).
 | The written stick itself, read-only, in UEFI and in legacy BIOS mode | both reach *Profile configuration*, with the disk's serial filled in; the stick is unchanged after it |
 
 The first row ran on the image before the Wi-Fi settings moved from the command to a file; the
-others ran on the final one, sha256 `2701b66d…`. **Not tested: the Dell itself**, that is its
-BIOS, its Wi-Fi card and its real disk.
+others ran on the final one, sha256 `2701b66d…`. **Not tested:** joining the real Wi-Fi
+network, and the Dell itself: its BIOS, its Wi-Fi card and its real disk.
 
 ## Build
 

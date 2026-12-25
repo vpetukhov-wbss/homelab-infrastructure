@@ -1,6 +1,6 @@
 # Roadmap
 
-> Last updated **2026-12-07**. A box is ticked only when the result was verified on the
+> Last updated **2026-12-25**. A box is ticked only when the result was verified on the
 > running systems, not when the code exists. Evidence for the ticked items is in
 > [`PROJECT-CONTEXT.md` §9](PROJECT-CONTEXT.md#9-current-state).
 
@@ -126,8 +126,9 @@ went up on node4 in the project's staging mode, private behind the edge
 was restored into a throwaway stack. It has no account yet.
 Stage 9, 2026-12-19: a formatted USB stick in every node holds the newest 21 encrypted
 archives, read back from the stick and compared with their source
-([runbook](runbooks/backup-restore.md#usb-sticks)). Left: a second reboot with the mount fix in
-(node3's first one found the stick unmounted), and the alert drop-in that waits for its loader.
+([runbook](runbooks/backup-restore.md#usb-sticks)). node3's reboot that day found the stick
+unmounted; with the fix in, node2 and node1 mounted theirs at boot (2026-12-22 and 2026-12-25).
+Left: the alert drop-in that waits for its loader.
 The connection sheet: [connect.md](connect.md).
 
 ## Done
@@ -174,9 +175,9 @@ The connection sheet: [connect.md](connect.md).
   (`homelab-recovery-20261121-1821.tar.gpg`, rebuilt after the Vault work and the VM test). Verified: it opens with the new password
   (119 entries) and includes the GitHub deploy key and the laptop's `/etc/wireguard`.
   The old bundle was deleted.
-- [ ] The owner keeps a copy of the bundle somewhere other than the stick. The stick's
-  copy dates from 2026-11-21. node4 built a new one on 2026-11-29
-  (`playbooks/recovery-bundle.yml`), which is only on node4 until the owner copies it.
+- [ ] The owner keeps a copy of the bundle outside the house. The one of 2026-12-25
+  (`playbooks/recovery-bundle.yml`) is on node4's disk, on node4's backup stick and on the
+  installer stick, which was rewritten for the Dell that day; all three are at home.
 - [x] The installer stick was rebuilt and verified on 2026-11-21. It carries Wi-Fi, SSH
   on 2345 and the bundle, with the three fixes found by the VM test. Its
   `homelab-restore` also fast-forwards the repository from GitHub, so commits pushed
@@ -602,8 +603,8 @@ been drilled.
   a stick was pulled on node4, and a second run of the playbook changed nothing
   ([runbook](runbooks/backup-restore.md#usb-sticks)). node3's reboot the same day found
   that the stick did not mount at boot (device timeout of 5 s); fixed, and the job mounts a late
-  stick itself. **Open:** a reboot with the fix in, and the stick's drop-in alerts, which wait for
-  the drop-in loader. The sticks stay in the
+  stick itself. node2 and node1 have booted with the fix in and mounted theirs. **Open:** the
+  stick's drop-in alerts, which wait for the drop-in loader. The sticks stay in the
   house, so the off-site item above stays open.
 
 **Done when** the whole platform can be restored from the off-site copy and the paper
@@ -715,7 +716,8 @@ The audit added more, with recommendations, in
 | Off-site backups | where they go (a cloud bucket or a second location) and who holds the key. On 2026-12-06 the owner answered: onto a USB stick in every machine. Those stay in the house, so this stays open | M8 |
 | ~~Who sees the Pulse dashboard~~ | decided 2026-12-06: public behind Caddy with TLS (its anonymous read endpoints are written for it), so after M6 | — |
 | TheBulgariaWeLost in public | today private over WireGuard, in staging mode. Going public needs a public name, the project's own launch gates and the owner's word; node4's RAM budget would be revisited with it | nothing today |
-| The public edge on a machine that stops | node1 is the only public edge and its journal has ended without a shutdown ten times since 2026-11-05; on 2026-12-11 it stayed off for 85 minutes and every public and private name was down. Cheapest first: another socket, a new power supply, memtest86+ ([plan R2.6](audit-remediation-plan.md)). If it keeps stopping: a second machine ready to take the edge (its own certificate copy by the edge role; the router forward is the owner's step), or a replacement for node1 | every stop takes all names with it |
+| The public edge on a machine that stops | node1 is the only public edge and its journal has ended without a shutdown ten times since 2026-11-05; on 2026-12-11 it stayed off for 85 minutes and every public and private name was down. Cheapest first: another socket, a new power supply, memtest86+ ([plan R2.6](audit-remediation-plan.md)). If it keeps stopping: a second machine ready to take the edge (its own certificate copy by the edge role; the router forward is the owner's step), or a replacement for node1. On 2026-12-25 it was off again, about 15:16 to 15:48 UTC, without a shutdown record; the Dell of the next row could replace it | every stop takes all names with it |
+| The role of the fifth machine, the Dell Latitude E6410 (2026-12-25) | not installed yet; decide after its RAM, disk and battery are read on the machine. **1 (recommended):** the gateway in place of node1: Caddy, Vault, RabbitMQ, SFTP and the backup job are light, 4 GB is enough, and a laptop's battery rides out a short power cut. It needs a cable, and no application or CI beside it. node1, once repaired, takes the work of option 2, where a stop costs little. **2:** the machine for CI and test copies: the Actions runner (node3's CPU has no SSE4.2 and shares its disk with a database), and from node4 the test copy of The Cunning Bears and Route Racoon's staging. **3:** a staging copy of OpenGeoForge, only with 8 GB and an SSD, and then little else | nothing today |
 | ~~Seq on node4~~ | decided 2026-12-15: yes, a log server on node4 | — |
 | ~~Seq's retention~~ | decided 2026-12-15: every event 14 days, Debug and Verbose events 2 days, the metrics Seq derives 14 days | — |
 | ~~Seq's backup~~ | decided 2026-12-15: the events are not backed up, only the configuration | — |
@@ -735,4 +737,5 @@ The audit added more, with recommendations, in
 - **Kubernetes**: four 2-core machines are served well by Docker Compose.
 - **Terraform**: nothing provider-managed exists yet. Revisit it with DNS automation.
 - **MongoDB on node1–3**: those CPUs have no AVX.
-- **A dedicated DevOps node**: there is no fifth machine.
+- **A dedicated DevOps node**: there was no fifth machine. The one that arrived on
+  2026-12-25 has no role yet ([decisions](#decisions-pending-owner)).
