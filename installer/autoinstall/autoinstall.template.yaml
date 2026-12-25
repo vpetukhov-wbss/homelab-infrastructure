@@ -13,7 +13,9 @@
 #      anything (subiquity install controller -> NEEDS_CONFIRMATION). It does
 #      not show "Continue with autoinstall?". Never add that argument to this
 #      image.
-#   2. early-commands aborts unless a disk carrying the expected serial exists.
+#   2. early-commands aborts unless a disk carrying the expected serial exists. A stick
+#      built with --only-on runs installer/homelab-pick-disk.sh instead: it aborts on any
+#      other model, or unless there is exactly one internal disk, and fills in its serial.
 #   3. storage.layout.match accepts only that disk. No match -> AutoinstallError
 #      before partitioning. Booting this stick in the wrong machine wipes nothing.
 #
@@ -85,5 +87,9 @@ autoinstall:
     - curtin in-target -- systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target
     - mkdir -p /target/etc/systemd/logind.conf.d
     - printf '[Login]\nHandleLidSwitch=ignore\nHandleLidSwitchExternalPower=ignore\nHandleLidSwitchDocked=ignore\n' > /target/etc/systemd/logind.conf.d/00-homelab-server.conf
+    # Some old BIOSes do not boot a disk without an active partition, and on a GPT disk
+    # there is none. This sets the flag in the protective MBR; not needed with UEFI. The
+    # system is installed by now, so a failure here must not report the install as failed.
+    - '[ -d /sys/firmware/efi ] || parted -s "$(readlink -f /dev/disk/by-id/*@DISK_SERIAL@ | head -n 1)" disk_set pmbr_boot on || true'
 
   shutdown: reboot
