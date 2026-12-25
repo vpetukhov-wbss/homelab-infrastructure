@@ -76,6 +76,9 @@ want="$(sha256sum < "$iso" | cut -d' ' -f1)"
 got="$(head -c "$iso_bytes" "$dev" | sha256sum | cut -d' ' -f1)"
 if [[ "$want" == "$got" ]]; then
   echo "VERIFIED: stick content matches image (sha256 $want)"
+  # The kernel may still show parts of the old partition table (seen on 2026-12-25). Only
+  # this machine's view until the stick is plugged in again, so a failure does not matter.
+  blockdev --rereadpt "$dev" || true
 else
   die "read-back MISMATCH: wrote $want, read $got - do not boot from this stick"
 fi

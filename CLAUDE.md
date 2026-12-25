@@ -94,7 +94,7 @@ Specialist subagents live in `.claude/agents/`. Use them when a task crosses dom
 
 | Tool | Owns | Status |
 |---|---|---|
-| `installer/` + `scripts/build-installer-iso.py` | bare metal to a reachable host (Ubuntu autoinstall stick) | built for node4 |
+| `installer/` + `scripts/build-installer-iso.py` | bare metal to a reachable host (Ubuntu autoinstall stick) | node4 installed with it; since 2026-12-25 the stick is for a fifth machine, not installed yet |
 | Ansible (`ansible/`) | everything on a host: packages, users, SSH, firewall, WireGuard, Docker, services | all three servers |
 | Docker Compose | service runtime, templated by the Ansible roles | every service |
 | ansible-vault | the secrets in use today (`inventory/group_vars/homelab/*.yml`, git-ignored) | in use |

@@ -17,7 +17,8 @@ Two constraints shape every decision here, and both are hardware-imposed:
 
 - **Four machines, no more.** Three repurposed desktops (two Lenovo, one Dell; 2-core,
   ~3.7 GB RAM, spinning disks) plus one laptop. Roles are packed onto these four, not
-  spread across an idealised topology.
+  spread across an idealised topology. A fifth, a Dell Latitude laptop, arrived on
+  2026-12-25; it is not installed and has no role ([roadmap](../roadmap.md#decisions-pending-owner)).
 - **Disk I/O is the ceiling.** The three servers have spinning HDDs. The single
   highest-value hardware upgrade would be one SATA SSD in the PostgreSQL primary.
 
@@ -388,7 +389,8 @@ platform. They were removed to fit 3.7 GB of RAM per node, or for lack of a use:
   CI/CD is Gitea Actions.
 - **Terraform** — nothing provider-managed exists to manage; revisit with DNS
   automation for TLS.
-- **A dedicated DevOps node** — there is no fifth machine.
+- **A dedicated DevOps node** — there was no fifth machine; the one that arrived on
+  2026-12-25 has no role yet.
 
 RabbitMQ was cut at first and **reinstated on 2026-11-20** (see Messaging).
 

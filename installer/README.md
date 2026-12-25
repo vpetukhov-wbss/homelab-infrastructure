@@ -4,15 +4,18 @@ Builds a node-specific, unattended Ubuntu Server installer on a USB stick. It pr
 a bare host that Ansible can reach — nothing more. Roles (Docker, WireGuard, firewall,
 services) are applied afterwards from the inventory.
 
-**Status:** built for `node4` (ThinkPad L470) on 2026-11-21 with Ubuntu Server
-**26.04.1 LTS**; not installed yet. Older nodes run 22.04/24.04; versions are not aligned on
-purpose (see `docs/PROJECT-CONTEXT.md` §2).
+**Status:** `node4` (ThinkPad L470) was installed from it on 2026-11-22, with Ubuntu Server
+**26.04.1 LTS**. On 2026-12-25 the stick was rebuilt for a fifth machine, a Dell Latitude
+E6410, and tested in a VM ([below](#tested-on-2026-12-25)); that machine is not installed
+yet. Older nodes run 22.04/24.04; versions are not aligned on purpose (see
+`docs/PROJECT-CONTEXT.md` §2).
 
 | File | Purpose |
 |---|---|
 | `installer/autoinstall/autoinstall.template.yaml` | Generic autoinstall config with `@DISK_SERIAL@`; public, no secrets |
 | `scripts/build-installer-iso.py` | Renders the template for one machine, schema-validates it, embeds it in a verified ISO |
 | `scripts/write-installer-usb.sh` | Writes the image to a USB stick with device guards and a read-back check |
+| `installer/homelab-pick-disk.sh` | On a stick built with `--only-on`: refuses any other machine, finds the only internal disk and pins it by serial |
 | `installer/homelab-restore.sh` | Installed on the node as `homelab-restore`; rebuilds the controller from the bundle |
 | `scripts/make-recovery-bundle.sh` | Produces the encrypted controller bundle the stick can carry |
 | `installer/build/` | Rendered config and images — **git-ignored** (real serials and keys) |
@@ -32,15 +35,19 @@ purpose (see `docs/PROJECT-CONTEXT.md` §2).
   never uses the Wi-Fi); UTC; no crash-kernel reservation
 - Suspend/hibernate masked and lid switch ignored, so laptop hardware stays reachable
   until Ansible takes over
+- On a machine that boots in legacy BIOS mode: the active flag in the disk's protective
+  MBR, because some old BIOSes do not boot a GPT disk without it
 - With `--recovery-bundle`: the encrypted controller bundle and `homelab-restore`
-  (see below)
+  (see below), unless `--bundle-on-stick-only` keeps them on the stick
 
 ## Wi-Fi
 
 networkd cannot match Wi-Fi by pattern, so the interface is named (`--wifi-iface`,
-default `wlp5s0`). The stick carries the **64-hex PSK derived from passphrase + SSID**,
-not the passphrase: it can join that one network but does not reveal the password. Derive
-it on a machine that already knows the network, without printing it:
+default `wlp5s0`). With `--wifi-iface auto` the install takes the name of the first Wi-Fi
+card it finds, and configures none if there is no card. The stick carries the **64-hex PSK
+derived from passphrase + SSID**, not the passphrase: it can join that one network but does
+not reveal the password. Derive it on a machine that already knows the network, without
+printing it:
 
 ~~~bash
 nmcli -s -g 802-11-wireless-security.psk connection show "<SSID>" \
@@ -53,10 +60,12 @@ applied in the live session with `netplan apply`, which synchronously starts
 `netplan-regdom.service` (`iw reg set`; `iw` is not on the ISO) and
 `netplan-wpa-*.service` (`wpa_supplicant` only reaches the live session after the card
 is detected). Either failing aborts the install before the disk is touched. That is
-what a VM test of the first stick hit on 2026-11-21. So the build writes
-`/etc/netplan/60-homelab-wifi.yaml` (mode 600) into the *target* in `late-commands`.
-It sets the country through `cfg80211 ieee80211_regdom=` (rules from `wireless-regdb`,
-already in the image) instead of `iw`.
+what a VM test of the first stick hit on 2026-11-21. So a late-command copies
+`/homelab/wifi.yaml` from the stick into the *target*, as
+`/etc/netplan/60-homelab-wifi.yaml` (mode 600). Until 2026-12-25 the settings were inside
+the command itself. The installer prints its commands, so the key was on the screen, in
+base64, and in the installer's logs. The build sets the country through `cfg80211
+ieee80211_regdom=` (rules from `wireless-regdb`, already in the image) instead of `iw`.
 
 `wpasupplicant` is not in the Ubuntu Server image; the build adds it to `packages`
 (installed offline from the ISO's pool), otherwise the installed system could not join
@@ -90,7 +99,13 @@ offers to install Claude Code. If GitHub is reachable, it then fast-forwards the
 repository to the latest pushed commit, so a stick a little older than GitHub still
 restores the current state. The password never goes on the stick; without it the
 bundle is useless to whoever finds the stick. **Wipe or re-flash the stick after the
-install anyway** — it still carries the Wi-Fi PSK.
+install anyway**, because it still carries the Wi-Fi key. If you keep it as one of the
+bundle's copies, keep it where a stranger does not find it.
+
+**For a node that is not the controller, add `--bundle-on-stick-only`.** The stick then
+carries the bundle in `/homelab/`, as a copy that is not on node4, and nothing of it reaches
+the installed machine. To restore a controller from such a stick, see
+[controller recovery](../docs/runbooks/controller-recovery.md#restore-on-a-fresh-machine).
 
 Not installed here: Docker, WireGuard, firewall, any service. That is Ansible's job.
 
@@ -101,9 +116,21 @@ Not installed here: Docker, WireGuard, firewall, any service. That is Ansible's 
    then a **"Confirm destructive action"** dialog (default **No**) before it writes
    anything. It never asks "Continue with autoinstall?": that prompt belongs to a fully
    non-interactive autoinstall. Never add the argument.
-2. `early-commands` aborts unless a disk with the expected serial is present.
+2. `early-commands` aborts unless a disk with the expected serial is present. When nobody
+   can read the serial beforehand, build with `--only-on "<model>"` instead of
+   `--disk-serial`. The stick then aborts on any machine that does not call itself exactly
+   that (`cat /sys/class/dmi/id/product_name`), or that does not have exactly one internal
+   disk. Otherwise it writes that disk's serial into its own configuration, which the
+   installer reads again after this step.
 3. `storage.layout.match` accepts only that serial. No match → `AutoinstallError`
    before partitioning.
+
+With `--only-on`, a second machine of the same model would be accepted too. Keep
+`--disk-serial` wherever the serial can be read.
+
+When it refuses, the installer shows *An error occurred during installation* and names only
+the command (`pick-disk`). For the reason choose *Switch to a shell* and type
+`journalctl -b | grep REFUSING`.
 
 Identity (hostname, username, password) is typed at the console, so no password hash is
 baked into the image.
@@ -111,6 +138,24 @@ baked into the image.
 These behaviours were checked against the subiquity 26.04.1 source shipped on the ISO
 (`server/controllers/install.py` confirmation gate, `models/filesystem.py` serial match,
 `server/server.py` reading `/cdrom/autoinstall.yaml`).
+
+## Tested on 2026-12-25
+
+The stick for the Dell was tested in a QEMU VM on node4 made to look like it: the model name
+`Latitude E6410`, a CPU without AVX, 2 GB of RAM, one SATA disk, a gigabit card, and a
+simulated Wi-Fi card (`mac80211_hwsim`).
+
+| Test | Result |
+|---|---|
+| Install in legacy BIOS mode, without a network | about 5.5 minutes. It starts from its disk; the controller's key gets in 55 seconds later and passwords are refused; LVM has no free space left; sleep is masked; the Wi-Fi file has the card's name and mode 600; nothing of the bundle is on it |
+| The same with the Internet, and Windows-like partitions on the disk | the old partitions are gone and the same checks pass. About 18 minutes, half of them for the security updates |
+| A machine that calls itself `Latitude E6420` | refuses; the disk stays empty |
+| Two internal disks | refuses; both stay empty |
+| The written stick itself, read-only, in UEFI and in legacy BIOS mode | both reach *Profile configuration*, with the disk's serial filled in; the stick is unchanged after it |
+
+The first row ran on the image before the Wi-Fi settings moved from the command to a file; the
+others ran on the final one, sha256 `2701b66d…`. **Not tested:** joining the real Wi-Fi
+network, and the Dell itself: its BIOS, its Wi-Fi card and its real disk.
 
 ## Build
 
@@ -142,6 +187,15 @@ scripts/build-installer-iso.py \
   --recovery-bundle ~/homelab-recovery/homelab-recovery-YYYYMMDD-HHMM.tar.gpg
 ```
 
+For a machine that nobody can log in to yet, replace `--disk-serial` and the Wi-Fi address,
+and keep the bundle on the stick. This is the stick of 2026-12-25:
+
+```bash
+  --name node5 --only-on "Latitude E6410" \
+  --wifi-ssid "<SSID>" --wifi-psk-hex-file psk.hex --wifi-iface auto \
+  --recovery-bundle ~/homelab-recovery/homelab-recovery-YYYYMMDD-HHMM.tar.gpg --bundle-on-stick-only
+```
+
 Expected output ends with `autoinstall config valid`, `boot records replayed: 2 El Torito
 image(s)` and the image's sha256.
 
@@ -159,24 +213,35 @@ the running root filesystem, and ends with `VERIFIED` after reading the stick ba
 
 ## Install
 
-1. On AC power. Network: the Wi-Fi configured on the stick. Have a cable ready, but do
-   not plug it in during the install (the offline install is what was tested): joining the
-   Wi-Fi with the static address is untested on the real hardware, and `homelab-restore`
-   needs the Internet (apt, pip, GitHub), so plug the cable in after the first boot if
-   the Wi-Fi did not come up. In the laptop BIOS enable **Power On with AC Attach**, so
-   the headless server starts again after a power cut; the install itself does not need it.
-2. Boot the stick (ThinkPad: F12, the UEFI entry for the stick). Its boot menu starts
-   *Try or Install Ubuntu Server* by itself after 30 seconds.
-3. **Profile configuration**: *Your servers name* is the node name (`node4`); *Pick a
+1. On AC power, **without a network cable**. With one the install works too, but it first
+   downloads the security updates, which takes much longer
+   ([tests](#tested-on-2026-12-25)). The installed system fetches them by itself every day
+   anyway (unattended-upgrades). Plug the cable in after the first boot: it is the way in
+   if the Wi-Fi does not come up, and `homelab-restore` needs the Internet (apt, pip,
+   GitHub). In the BIOS of a laptop that will be a server enable **Power On with AC
+   Attach** where it exists, so it starts again after a power cut; the install itself does
+   not need it.
+2. Boot the stick: F12 at power-on. ThinkPad L470: the UEFI entry for the stick. Dell
+   Latitude E6410: *USB Storage Device*. Its boot menu starts *Try or Install Ubuntu
+   Server* by itself after 30 seconds.
+3. **Profile configuration**: *Your servers name* is the node name (`node5`); *Pick a
    username* **must equal** `ansible_user` in the inventory (`vpetukhov`); the password
    must equal the become password in the vault (or update the vault); *Your name* is free
    text. Choose *Done*.
 4. **"Confirm destructive action"**: *Continue* starts the install and wipes the disk with
    the configured serial; *No*, the default, aborts before anything is written. This is
    the last chance to abort. There is no `yes` to type.
-5. The machine reboots into the new system. Remove the stick.
+5. At the end choose *Reboot Now*. At *Please remove the installation medium, then press
+   ENTER* take the stick out and press Enter. The machine starts the new system.
 
 ## Validate (from the controller)
+
+A new node takes an address from the router's DHCP range, so look for it first. The
+controller's key opens only a machine installed from this stick:
+
+```bash
+for i in $(seq 110 254); do (timeout 1 bash -c "</dev/tcp/192.168.0.$i/22" 2>/dev/null && echo "192.168.0.$i") & done; wait
+```
 
 ```bash
 ssh -i ~/.ssh/homelab-controller -p <ssh-port> vpetukhov@<new-ip> '
@@ -194,7 +259,7 @@ fail2ban playbooks (`docs/PROJECT-CONTEXT.md` §10).
 Before `sudo homelab-restore` check the network: `ip -4 -br addr show wlp5s0; getent hosts
 github.com pypi.org archive.ubuntu.com` must show the pinned address and three names. The
 restore needs the Internet from step 7 on (`python3-venv` is not on the ISO). If the Wi-Fi
-did not come up, plug in a cable after the first boot; do not plug it in during the install.
+did not come up, plug in a cable after the first boot.
 
 1. `sudo homelab-restore`, then `cd ~/Projects/homelab-infrastructure/ansible &&
    ~/homelab/.venv/bin/ansible homelab -m ping`: four pongs. The node4 line is local and

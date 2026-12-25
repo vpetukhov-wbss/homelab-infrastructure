@@ -7,11 +7,21 @@ validates it against the installer's autoinstall JSON schema, and embeds it as
 The boot records are replayed unchanged, so the image boots exactly like the
 original (BIOS and UEFI, Secure Boot shim intact).
 
+The stick installs on one machine only, named in one of two ways:
+  --disk-serial       the machine has a disk with this serial. The safest guard, when the
+                      machine can be asked first.
+  --only-on MODEL     the machine calls itself MODEL (SMBIOS product name) and has exactly
+                      one internal disk. For a machine that nobody can log in to yet: the
+                      stick reads the disk's serial itself (installer/homelab-pick-disk.sh)
+                      and from there on behaves like one built with --disk-serial.
+
 Optional:
   --wifi-*            the INSTALLED system joins a WPA2-PSK network on first boot (the
                       install itself runs offline from the ISO unless a cable is in).
                       Give the 64-hex PSK (derived from passphrase + SSID), never the
                       passphrase: it grants network access but does not reveal it.
+  --wifi-iface auto   use the first Wi-Fi card found during the install, whatever its name;
+                      without one, no Wi-Fi is configured.
   --wifi-address      with --wifi-gateway and --wifi-dns: a static IPv4 address for that
                       Wi-Fi instead of DHCP. Use the machine's current static address
                       when a router forward points at it, so the forward still reaches
@@ -19,6 +29,9 @@ Optional:
   --recovery-bundle   embed an ENCRYPTED controller bundle plus the homelab-restore
                       tool; after the first login, `sudo homelab-restore` asks for the
                       password and rebuilds keys, vault, inventory and repository.
+  --bundle-on-stick-only
+                      carry that bundle on the stick, but do not copy it to the installed
+                      machine: for a node that is not the controller.
   --ssh-port          listen on this port instead of 22 (e.g. the port the router
                       forwards), so remote access survives the reinstall.
 
@@ -41,12 +54,12 @@ Example:
 from __future__ import annotations
 
 import argparse
-import base64
 import hashlib
 import ipaddress
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -57,8 +70,14 @@ REPO = Path(__file__).resolve().parent.parent
 TEMPLATE = REPO / "installer" / "autoinstall" / "autoinstall.template.yaml"
 RESTORE_TOOL = REPO / "installer" / "homelab-restore.sh"
 RESTORE_HINT = REPO / "installer" / "homelab-restore-hint.sh"
+PICK_DISK = REPO / "installer" / "homelab-pick-disk.sh"
 BUILD_DIR = REPO / "installer" / "build"
+WIFI_ON_ISO = "/homelab/wifi.yaml"
+WIFI_ON_TARGET = "/target/etc/netplan/60-homelab-wifi.yaml"
+WIFI_IFACE_MARK = "WIFI_IFACE"  # replaced by the card's name during the install
+SERIAL_MARK = "@DISK_SERIAL@"
 SERIAL_RE = re.compile(r"^[A-Za-z0-9._-]{4,64}$")
+MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._()/+-]{1,62}$")
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,30}$")
 IFACE_RE = re.compile(r"^[a-z0-9]{2,15}$")
 HEXPSK_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -106,15 +125,44 @@ def read_pubkey(path: Path) -> str:
     return lines[0]
 
 
-def render(serial: str, keys: list[str], schema: Path | None, wifi: dict | None, recovery: bool,
-           ssh_port: int = 22) -> str:
-    text = TEMPLATE.read_text().replace("@DISK_SERIAL@", serial)
-    leftover = re.findall(r"@[A-Z_]+@", text)
+def wifi_netplan(wifi: dict) -> str:
+    """The installed system's netplan file for the Wi-Fi; it holds the network's key."""
+    iface: dict = {"dhcp4": True, "dhcp6": False}
+    if wifi.get("address"):
+        # The machine's previous static address: a router forward that points at it
+        # keeps working, with no DHCP reservation needed.
+        iface = {
+            "dhcp4": False,
+            "dhcp6": False,
+            "addresses": [wifi["address"]],
+            "routes": [{"to": "default", "via": wifi["gateway"]}],
+            "nameservers": {"addresses": wifi["dns"]},
+        }
+    iface["access-points"] = {wifi["ssid"]: {"password": wifi["psk"]}}
+    name = wifi["iface"]
+    if name == "auto":
+        name = WIFI_IFACE_MARK
+        iface["optional"] = True  # the cable is the main link here: do not wait for Wi-Fi at boot
+    return yaml.safe_dump({"network": {"version": 2, "wifis": {name: iface}}}, sort_keys=False)
+
+
+def render(serial: str | None, only_on: str | None, keys: list[str], schema: Path | None, wifi: dict | None,
+           recovery: bool, ssh_port: int = 22) -> str:
+    text = TEMPLATE.read_text()
+    leftover = set(re.findall(r"@[A-Z_]+@", text)) - {SERIAL_MARK}
     if leftover:
-        die(f"unrendered placeholders: {sorted(set(leftover))}")
+        die(f"unrendered placeholders: {sorted(leftover)}")
+    if serial:
+        text = text.replace(SERIAL_MARK, serial)
     data = yaml.safe_load(text)
     ai = data["autoinstall"]
     ai["ssh"]["authorized-keys"] = keys
+
+    if only_on:
+        # The serial's place stays marked. This command refuses any other machine, or fills
+        # it in: the installer reads the file again after the early-commands. If it did not
+        # run, no disk would match the mark and the install would stop.
+        ai["early-commands"] = [f"bash /cdrom/homelab/pick-disk {shlex.quote(only_on)}"]
 
     if wifi:
         # Wi-Fi is configured for the INSTALLED system only, never in the live installer:
@@ -124,23 +172,15 @@ def render(serial: str, keys: list[str], schema: Path | None, wifi: dict | None,
         # the card is detected). Either failing aborts the whole install - found in a VM
         # test on 2026-11-21. Without a cable the install runs offline from the ISO pool,
         # and the machine joins Wi-Fi on its first boot.
-        iface: dict = {"dhcp4": True, "dhcp6": False}
-        if wifi.get("address"):
-            # The machine's previous static address: a router forward that points at it
-            # keeps working, with no DHCP reservation needed.
-            iface = {
-                "dhcp4": False,
-                "dhcp6": False,
-                "addresses": [wifi["address"]],
-                "routes": [{"to": "default", "via": wifi["gateway"]}],
-                "nameservers": {"addresses": wifi["dns"]},
-            }
-        iface["access-points"] = {wifi["ssid"]: {"password": wifi["psk"]}}
-        wifi_netplan = {"network": {"version": 2, "wifis": {wifi["iface"]: iface}}}
-        b64 = base64.b64encode(yaml.safe_dump(wifi_netplan, sort_keys=False).encode()).decode()
+        #
+        # The config travels as a file (wifi_netplan) and not inside the command: the
+        # installer shows every late-command on the screen and keeps it in its logs.
+        copy = f"install -m 600 /cdrom{WIFI_ON_ISO} {WIFI_ON_TARGET}"
+        if wifi["iface"] == "auto":
+            copy = (f'for c in /sys/class/net/*/wireless; do [ -d "$c" ] || continue; i=${{c%/wireless}}; {copy} && '
+                    f'sed -i "s/{WIFI_IFACE_MARK}/${{i##*/}}/" {WIFI_ON_TARGET} || exit 1; break; done')
         ai["late-commands"] += [
-            f"echo {b64} | base64 -d > /target/etc/netplan/60-homelab-wifi.yaml",
-            "chmod 600 /target/etc/netplan/60-homelab-wifi.yaml",
+            copy,
             # Regulatory domain without iw: cfg80211 reads it at module load and
             # wireless-regdb (in the server image) supplies the rules.
             f"printf 'options cfg80211 ieee80211_regdom={wifi['country']}\\n' > /target/etc/modprobe.d/homelab-regdom.conf",
@@ -188,9 +228,15 @@ def render(serial: str, keys: list[str], schema: Path | None, wifi: dict | None,
     return header + yaml.safe_dump(data, sort_keys=False, default_flow_style=False, width=1000)
 
 
+def write_private(path: Path, text: str) -> None:
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(text)
+    os.chmod(path, 0o600)
+
+
 def build_iso(src: Path, config: Path, out: Path, extra: list[tuple[Path, str]]) -> None:
-    if out.exists():
-        out.unlink()
+    write_private(out, "")  # the image holds the Wi-Fi key as well
     cmd = ["xorriso", "-indev", str(src), "-outdev", str(out), "-map", str(config), "/autoinstall.yaml"]
     for local, iso_path in extra:
         cmd += ["-map", str(local), iso_path]
@@ -226,16 +272,22 @@ def main() -> None:
     ap.add_argument("--sha256sums", type=Path, help="gpg-verified SHA256SUMS listing the source ISO")
     ap.add_argument("--schema", type=Path, help="autoinstall-schema.json of the same subiquity release")
     ap.add_argument("--name", required=True, help="node name, used only for output file names")
-    ap.add_argument("--disk-serial", required=True, help="serial (ID_SERIAL_SHORT) of the ONLY disk allowed")
+    guard = ap.add_mutually_exclusive_group(required=True)
+    guard.add_argument("--disk-serial", help="serial (ID_SERIAL_SHORT) of the ONLY disk allowed")
+    guard.add_argument("--only-on", metavar="MODEL", help="install only on this model (exact SMBIOS product name), "
+                                                          "on its only internal disk")
     ap.add_argument("--ssh-key", type=Path, action="append", required=True, help="public key file (repeatable)")
     ap.add_argument("--wifi-ssid", help="WPA2-PSK network to join")
     ap.add_argument("--wifi-psk-hex-file", type=Path, help="file holding the 64-hex PSK for --wifi-ssid")
-    ap.add_argument("--wifi-iface", default="wlp5s0", help="Wi-Fi interface name (networkd cannot match Wi-Fi by glob)")
+    ap.add_argument("--wifi-iface", default="wlp5s0", help="Wi-Fi interface name (networkd cannot match Wi-Fi by "
+                                                           "glob), or auto: the card found during the install")
     ap.add_argument("--wifi-country", default="BG", help="regulatory domain")
     ap.add_argument("--wifi-address", help="static IPv4 address/prefix for the Wi-Fi instead of DHCP")
     ap.add_argument("--wifi-gateway", help="default gateway for --wifi-address")
     ap.add_argument("--wifi-dns", help="comma-separated DNS servers for --wifi-address")
     ap.add_argument("--recovery-bundle", type=Path, help="ENCRYPTED controller bundle (.tar.gpg) to embed")
+    ap.add_argument("--bundle-on-stick-only", action="store_true",
+                    help="keep the bundle on the stick; do not copy it to the installed machine")
     ap.add_argument("--ssh-port", type=int, default=22, help="sshd port on the installed system (default 22)")
     args = ap.parse_args()
 
@@ -243,8 +295,12 @@ def main() -> None:
         die("--name must be lowercase letters, digits and dashes")
     if not 1 <= args.ssh_port <= 65535:
         die("--ssh-port must be 1-65535")
-    if not SERIAL_RE.match(args.disk_serial):
+    if args.disk_serial is not None and not SERIAL_RE.match(args.disk_serial):
         die("--disk-serial has unexpected characters")
+    if args.only_on is not None and not MODEL_RE.match(args.only_on):
+        die("--only-on has unexpected characters")
+    if args.bundle_on_stick_only and not args.recovery_bundle:
+        die("--bundle-on-stick-only needs --recovery-bundle")
     src = args.source_iso.expanduser().resolve()
     if not src.is_file():
         die(f"{src} not found")
@@ -280,6 +336,8 @@ def main() -> None:
         wifi.update(address=str(addr), gateway=str(gw), dns=dns)
 
     extra: list[tuple[Path, str]] = []
+    if args.only_on:
+        extra.append((PICK_DISK, "/homelab/pick-disk"))
     if args.recovery_bundle:
         bundle = args.recovery_bundle.expanduser().resolve()
         with bundle.open("rb") as f:
@@ -288,7 +346,7 @@ def main() -> None:
         # tag byte that has the high bit set. Refuse anything that is not encrypted.
         if head[257:262] == b"ustar" or not head or not head[0] & 0x80:
             die("--recovery-bundle is not an OpenPGP (gpg) message - it must be the encrypted .tar.gpg")
-        extra = [
+        extra += [
             (bundle, "/homelab/recovery.tar.gpg"),
             (RESTORE_TOOL, "/homelab/homelab-restore"),
             (RESTORE_HINT, "/homelab/homelab-restore-hint.sh"),
@@ -299,11 +357,13 @@ def main() -> None:
 
     BUILD_DIR.mkdir(parents=True, exist_ok=True)
     config = BUILD_DIR / f"{args.name}.autoinstall.yaml"
-    fd = os.open(config, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as f:
-        f.write(render(args.disk_serial, keys, args.schema.expanduser() if args.schema else None,
-                       wifi, bool(args.recovery_bundle), args.ssh_port))
-    os.chmod(config, 0o600)
+    write_private(config, render(args.disk_serial, args.only_on, keys,
+                                 args.schema.expanduser() if args.schema else None, wifi,
+                                 bool(args.recovery_bundle) and not args.bundle_on_stick_only, args.ssh_port))
+    if wifi:
+        wifi_file = BUILD_DIR / f"{args.name}.wifi.yaml"
+        write_private(wifi_file, wifi_netplan(wifi))
+        extra.append((wifi_file, WIFI_ON_ISO))
     out = BUILD_DIR / f"{src.stem}-{args.name}.iso"
     print(f"building {out.name} ...")
     build_iso(src, config, out, extra)

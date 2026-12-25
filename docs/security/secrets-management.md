@@ -79,9 +79,11 @@ contains:
 - the client script and peer list for the owner's devices (`~/homelab-remote`);
 - Claude Code's project memory.
 
-The node installer stick carries it, and `sudo homelab-restore` unpacks it. Recovery by
-hand is in [`runbooks/controller-recovery.md`](../runbooks/controller-recovery.md). Keep
-copies off the controller, and never in `/tmp`: on Ubuntu it is tmpfs, which is how the
+A stick built for node4 installs it there, and `sudo homelab-restore` unpacks it. The stick
+of 2026-12-25 is for the Dell and only carries it, so nothing of it reaches that machine. A
+copy of the same day is on node4's backup stick, in `/srv/usb-backup/recovery/` (root only).
+Recovery by hand is in [`runbooks/controller-recovery.md`](../runbooks/controller-recovery.md).
+Keep copies off the controller, and never in `/tmp`: on Ubuntu it is tmpfs, which is how the
 2026-11-20 bundle was lost.
 
 ## Rules

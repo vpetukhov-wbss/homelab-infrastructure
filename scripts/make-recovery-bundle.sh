@@ -15,9 +15,11 @@ set -Eeuo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: make-recovery-bundle.sh [--etc-wireguard-tar FILE] [--out-dir DIR]
+Usage: make-recovery-bundle.sh [--etc-wireguard-tar FILE] [--repo DIR] [--out-dir DIR]
 
   --etc-wireguard-tar FILE  a tar of /etc/wireguard made as root (root-only on this host)
+  --repo DIR                the checkout to pack (default: the one this script is in).
+                            It must hold the real inventory, which a git worktree does not.
   --out-dir DIR             where to write the bundle (default ~/homelab-recovery)
 EOF
 }
@@ -33,6 +35,7 @@ WG_TAR=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --etc-wireguard-tar) WG_TAR="${2:-}"; shift 2 ;;
+    --repo) REPO="${2:-}"; shift 2 ;;
     --out-dir) OUT="${2:-}"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) usage >&2; exit 2 ;;
@@ -41,6 +44,8 @@ done
 die() { echo "error: $*" >&2; exit 1; }
 [[ -s "$PASS" ]] || die "missing ~/.homelab_vault_pass (run scripts/set-homelab-password.sh)"
 for c in gpg git tar; do command -v "$c" >/dev/null || die "missing command: $c"; done
+[[ -s "$REPO/inventory/hosts.yml" ]] \
+  || die "$REPO has no inventory/hosts.yml: a bundle of it would lack the real inventory and its secrets (use --repo)"
 
 umask 077
 STAMP="$(date +%Y%m%d-%H%M)"
@@ -55,8 +60,12 @@ git -C "$REPO" bundle verify "$STAGE/homelab-infrastructure.bundle" >/dev/null 2
   || die "git bundle does not verify"
 git -C "$REPO" rev-parse --abbrev-ref HEAD > "$STAGE/BRANCH"
 git -C "$REPO" remote get-url origin > "$STAGE/ORIGIN" 2>/dev/null || echo "" > "$STAGE/ORIGIN"
+# A tracked file that is deleted but not committed is listed as modified and cannot be packed:
+# without the existence test one such file fails the whole bundle.
 ( cd "$REPO" && {
-    git ls-files -m -o --exclude-standard
+    git ls-files -m -o --exclude-standard | while IFS= read -r f; do
+      if [[ -e "$f" || -L "$f" ]]; then printf '%s\n' "$f"; fi
+    done
     find inventory -type f ! -name '*.bak'
     find installer/build -maxdepth 1 -type f ! -name '*.iso' 2>/dev/null || true
   } | sort -u | tar -cf "$STAGE/repo-extra/worktree-and-ignored.tar" -T - )

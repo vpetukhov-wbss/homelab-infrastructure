@@ -100,6 +100,10 @@ that at any time.
     the homelab password. This ticks the open box of M2.
   - `build-installer-iso.py` treats `--recovery-bundle` as optional. The next stick
     must be built with the new bundle, or it ships without one.
+  - 2026-12-25: a new bundle, on node4's disk, on its backup stick and on the installer
+    stick made for the Dell. Building one had failed since the main checkout had a deleted
+    tracked file; the script skips such files now, and stops if the real inventory is not
+    in the repository it packs. All three copies are in the house, so the box stays open.
 - [x] R0.4 The old Ansible project in node4's `~/homelab`. Its `ansible.cfg` sets
   `host_key_checking = False`, its inventory names the live machines, and its two vault
   files open with the live password. A run from that folder would apply the roles of
@@ -511,9 +515,9 @@ least now.
   there.
 - [ ] R8.7 One sudo password per host instead of one for three, kept in Vault (with
   M7).
-- [ ] R8.8 Rebuild one server from nothing, for example node1 in a VM, and time it. An
-  installer stick exists for node4 only (decision: build sticks for the servers, or
-  narrow the goal).
+- [ ] R8.8 Rebuild one server from nothing, for example node1 in a VM, and time it. The
+  one installer stick is rewritten for each machine: for node4 on 2026-11-21, for the
+  Dell on 2026-12-25 (decision: a stick for every server, or narrow the goal).
 - [ ] R8.9 node4 holds every secret on an unencrypted disk: the vault password in a
   plain file and three SSH keys without a passphrase (decision). M4 removes the
   Internet path to it first.

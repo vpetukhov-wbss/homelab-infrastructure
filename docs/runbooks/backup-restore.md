@@ -47,9 +47,12 @@ by-label link before udev made it, and nothing mounted it afterwards, so the fir
 have failed. The timeout is 30 s now, and the job's own `homelab-usb-mount.service` (not
 sandboxed, because a mount made inside a sandboxed unit vanishes with it) mounts a stick the boot
 gave up on. Proved by unmounting node3's stick and starting the job: it mounted and copied.
-**Not yet tried:** a second reboot with the fix in (node1, node2 and node4 have not rebooted with
-sticks at all), and the alert on a stick that disappears between two nightly runs
-([below](#usb-alerts)).
+Two boots with the fix in mounted the stick by themselves: node2 on 2026-12-22 and node1 on
+2026-12-25. **Not yet tried:** a reboot of node3 or node4 since the fix, and the alert on a stick
+that disappears between two nightly runs ([below](#usb-alerts)).
+
+node4's stick has one more folder, `/srv/usb-backup/recovery/`, with a copy of the controller's
+[recovery bundle](controller-recovery.md). It was put there by hand; the job never touches it.
 
 Each machine has one 57.7 GB Kingston stick, ext4, label `HLBACKUP`, mounted at `/srv/usb-backup`
 by label (`nofail`, so a missing stick never stops a boot; the boot waits up to 30 s for a slow

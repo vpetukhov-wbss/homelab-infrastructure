@@ -717,6 +717,13 @@ node3's host key is pinned on them. node3's store is not reachable with those ke
 refuses to write unless the filesystem labelled `HLBACKUP` is mounted, and an empty mount point is
 immutable, so a missing stick cannot fill the system disk.
 
+**The recovery bundle on sticks** (since 2026-12-25). node4's stick also holds the controller's
+[recovery bundle](secrets-management.md) in `/srv/usb-backup/recovery/` (root only), and so does
+the installer stick. It holds every key of the platform and is encrypted with the homelab
+password, so its safety is that password's strength. The installer stick also carries the
+Wi-Fi network's key in a readable file: whoever finds it near the house can join the LAN. Wipe
+it, or keep it locked away.
+
 ### Sync key (SFTP mirror and backup)
 
 One dedicated ed25519 key, generated on node1. On node3 it is accepted only for the
