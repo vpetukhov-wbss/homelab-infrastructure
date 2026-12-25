@@ -37,6 +37,7 @@
             cmd: >-
               {{ playbook_dir }}/../../scripts/make-recovery-bundle.sh
               --etc-wireguard-tar {{ recovery_work.path }}/etc-wireguard.tar
+              --repo {{ inventory_dir | dirname }}
           register: recovery_bundle
           changed_when: true
 
