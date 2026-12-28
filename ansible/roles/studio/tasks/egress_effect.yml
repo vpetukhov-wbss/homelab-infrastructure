@@ -1,0 +1,34 @@
+---
+# Effect, not intent: from INSIDE the app container (user app, no capability), along the attacker's path, what
+# opens and what does not. Each target has a control from node4 itself, so a service that is down proves nothing.
+- name: Put the rules on the network as it is now (the deploy may have created or recreated it)
+  ansible.builtin.command: /usr/local/sbin/studio-egress apply
+  register: studio_egress_reapply
+  changed_when: "'studio-egress: changed' in studio_egress_reapply.stdout"
+  when: not ansible_check_mode
+
+- name: Assert that the guard sits on the bridge the network has, with exactly one jump into each chain
+  ansible.builtin.command: /usr/local/sbin/studio-egress check
+  register: studio_egress_check
+  changed_when: false
+  failed_when: studio_egress_check.rc != 0 or 'in place on br' not in studio_egress_check.stdout
+  when: not ansible_check_mode
+
+- name: Probe the guard from inside the app container
+  ansible.builtin.command: /usr/local/sbin/studio-egress probe
+  register: studio_probe
+  changed_when: false
+  failed_when: false
+  when: not ansible_check_mode
+
+- name: Show the probe
+  ansible.builtin.debug:
+    msg: "{{ studio_probe.stdout_lines }}"
+  when: not ansible_check_mode
+
+- name: Assert that the guard holds and that the app still reaches what it needs
+  ansible.builtin.assert:
+    that: studio_probe.rc == 0
+    fail_msg: "The egress guard does not hold, or it broke what the app needs: {{ studio_probe.stdout_lines }}"
+    quiet: true
+  when: not ansible_check_mode

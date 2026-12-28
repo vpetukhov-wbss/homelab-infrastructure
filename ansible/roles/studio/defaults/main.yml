@@ -29,3 +29,20 @@ studio_build_cache_keep: 6gb
 
 # How long a deploy waits for the app's active run to end before it gives up (minutes).
 studio_idle_wait_minutes: 20
+
+# What the two containers may reach (docs/runbooks/studio.md, "Egress guard"): their own network, the
+# replies to what came in through the edge, a private DNS server if the host has one, and the Internet.
+# Not the overlay, the LAN, the other Docker networks or node4's own addresses: the app runs a headless
+# Chromium that loads the shop's pages, and a page it renders can make it connect inward. The rules are
+# keyed on the project's bridge, which the guard finds by asking Docker for the network (br-<its id>); the
+# bridge's name is NOT pinned in the compose override: a changed network option makes Compose recreate the
+# network and only stop and start the containers, which then lose the `db` alias (2026-12-28, see the runbook).
+studio_egress_drop_cidrs:
+  - 0.0.0.0/8
+  - 10.0.0.0/8        # the overlay (10.44.0.0/16 and the owner's devices) and any other private range
+  - 100.64.0.0/10     # carrier-grade NAT
+  - 127.0.0.0/8
+  - 169.254.0.0/16    # link-local
+  - 172.16.0.0/12     # the other Docker networks on this host
+  - 192.168.0.0/16    # the LAN, and the Docker networks the daemon draws from 192.168.0.0/16
+  - 224.0.0.0/3       # multicast and the reserved range, with the broadcast address

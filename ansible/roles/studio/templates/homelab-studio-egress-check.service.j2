@@ -1,0 +1,9 @@
+# Managed by Ansible (homelab), role studio. Fails (once) when the guard was missing or did not follow the project's
+# bridge (the network was recreated): a failed unit is what homelab-check turns into an alert on the owner's phone.
+[Unit]
+Description=Check that the guard on Studio's containers is in place
+After=homelab-studio-egress.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/studio-egress check

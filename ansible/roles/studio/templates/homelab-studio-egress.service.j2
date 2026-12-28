@@ -1,0 +1,20 @@
+# Managed by Ansible (homelab), role studio. The rules that keep Studio's containers from the overlay, the LAN and
+# node4's own addresses (docs/runbooks/studio.md, "Egress guard"). They are not saved anywhere, so this unit puts them
+# back at every boot, and again whenever Docker restarts (PartOf): Docker is the one that may rebuild the chains.
+# `systemctl stop` takes the guard away: that is the rollback.
+[Unit]
+Description=Studio's containers cannot reach the overlay, the LAN or node4 itself
+Documentation=file:///usr/local/sbin/studio-egress
+After=docker.service
+Requires=docker.service
+PartOf=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/studio-egress apply
+ExecReload=/usr/local/sbin/studio-egress apply
+ExecStop=/usr/local/sbin/studio-egress remove
+
+[Install]
+WantedBy=multi-user.target

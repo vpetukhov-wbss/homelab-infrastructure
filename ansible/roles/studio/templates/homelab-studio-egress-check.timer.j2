@@ -1,0 +1,11 @@
+# Managed by Ansible (homelab), role studio.
+[Unit]
+Description=Check that the guard on Studio's containers is in place, every two minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=2min
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target

@@ -9,6 +9,13 @@ surviving a recreate, an encrypted backup restored by the drill, and the way bac
 not yet added the key that signs it, [Releasing](#releasing)). **Not done:** the real recording (ElevenLabs and
 CakeShop settings, [Real recording](#real-recording)).
 
+**2026-12-28:** the [egress guard](#egress-guard) is deployed and was tested along the attacker's path: the containers can no
+longer open the overlay, the LAN or node4's own addresses. The release after `cc19596` (the admin page for the integrations,
+`9118c5c` on the private repository's `main`) is **not deployed**: the deployer refuses it because GitHub's merge carries no
+SSH signature, and the signed release waits for the owner's write key ([Releasing](#releasing)). Applying the guard the first
+time failed and took Studio down for about six minutes; what happened, and what stops it from happening again, is in
+[Tested (2026-12-28)](#tested-2026-12-28).
+
 The owner's brief was a real deployment with no real CakeShop order and no ElevenLabs credit. None was made: every
 run so far was in simulation mode with the project's local voice.
 
@@ -45,6 +52,7 @@ is shown by the release record (below) instead.
 | the owner's browser on a device on `wg1` (`10.44.1.0/24`) or a server | node1 `10.44.0.1:443`, name `studio.homelab.<domain>` | the sign-in page and the API | HTTPS, certificate of the private wildcard | the private listener serves the overlay only; the public listener aborts the name |
 | node1's Caddy `10.44.0.1` | node4 `10.44.0.4:5187` → container 8080 | the proxied request | HTTP over `wg1` | **overlay guard**: every other source on `wg1` is dropped for this port (`overlay_guard_port_sources`); the app itself admits only that peer and only the exact `Host` (its second boundary) |
 | the app | `db:5432` | its database | PostgreSQL on the project's own Compose network | nothing is published |
+| the app (its browser, the speech and shop calls) | the Internet; **not** the overlay, the LAN or node4's own addresses | the speech provider's API, the test shop's pages and API | HTTPS | the [egress guard](#egress-guard) rejects the private ranges |
 | node4 (root) | `github.com:22` | the read-only fetch of the private repository | SSH, host keys pinned for root | outbound only |
 | node4 (the builder) | package registries, GitHub (the public client) | a build downloads packages | HTTPS | outbound only, while a build runs |
 | node4 (`studio-backup`) | node3 `10.44.0.3`, the company drop box | the nightly copy | rsync over SSH | the box that already exists; no new port |
@@ -59,6 +67,44 @@ once the checks passed; ufw and Fail2Ban were active and `sshd -T` unchanged.
 `scripts/probe-as-device.sh` from `10.44.1.250` (a device range address) passed 25 of 25, among them "studio by name:
 certificate valid, 200". The edge role also checked the name resolves to `10.44.0.1`, answers over the overlay and is
 not served on the public listener's 443 or 80.
+
+## Egress guard
+
+**Deployed 2026-12-28** (role `studio`, `tasks/egress.yml`). The app runs a headless Chromium that loads the shop's pages, and a
+page it renders can make the browser connect inward. Measured on 2026-12-28 from inside the app container (user `app`, no
+capability), before the guard: node1's Caddy, node3's PostgreSQL, node2's Redis, node4's own sshd on the overlay, the bridge and
+the LAN address, and the router all opened. The overlay guard lets every Compose bridge through on purpose (`br-+`) and ufw opens
+node4's sshd to any source, so only passwords and logins stood in the way.
+
+| Part | What |
+|---|---|
+| program | `/usr/local/sbin/studio-egress` (`apply`, `check`, `probe`, `remove`; root) |
+| units | `homelab-studio-egress.service` puts the rules back at every boot and whenever Docker restarts (`PartOf=docker.service`); `homelab-studio-egress-check.timer` rechecks every two minutes and fails its unit once if anything had to be put back, which `homelab-check` turns into the usual alert |
+| forward path | `DOCKER-USER` sends traffic **from the project's bridge** to the chain `HOMELAB-STUDIO-EGRESS`: to the same bridge, and replies to what came in (conntrack), pass; `0.0.0.0/8`, `10/8`, `100.64/10`, `127/8`, `169.254/16`, `172.16/12`, `192.168/16` and `224/3` are **rejected** (ICMP admin-prohibited, so a page fails at once and nothing hangs); a private DNS server of the host stays reachable on port 53; the rest, the Internet, goes as before |
+| input path | `INPUT` sends traffic from the bridge to node4's own addresses to `HOMELAB-STUDIO-INPUT`: replies only, the rest rejected |
+| what still works | the database (the same bridge), DNS through Docker's resolver, HTTPS to the speech provider and to the shop, and node1's Caddy reaching the app through Docker's NAT (the app's replies are established traffic) |
+| the bridge | **asked of Docker every time** (`br-` and the first 12 characters of the network's id), never pinned. The rules are written atomically per chain (`iptables-restore --noflush`); exactly one jump into each chain; the jumps of an old bridge are removed once the new one is in place. A recreated network gets a new bridge: the next recheck moves the jumps and fails once |
+| ports and cost | none opened or published: the guard only refuses. A few firewall rules and a check every two minutes: no CPU or memory worth counting |
+
+**Check it** (root, on node4): `studio-egress check` exits 1, and puts things right, if a jump or a rule is missing or doubled.
+`studio-egress probe` goes along the attacker's path: from **inside** the app container it tries the other servers' sshd over the
+overlay, node1's Caddy, node4's sshd on the overlay, LAN and bridge addresses and the router, each against a control from node4
+itself (a target that is down for everybody proves nothing and is not counted), and then what must still work: the database, DNS and
+HTTPS to the speech provider. The playbook runs it and fails if the guard does not hold or if something the app needs broke.
+
+**Rollback:** `systemctl disable --now homelab-studio-egress-check.timer homelab-studio-egress.service` (stopping the service runs
+`studio-egress remove`: the jumps and the chains), or `studio-egress remove` by hand. Nothing else changes.
+
+**Why the bridge's name is not pinned.** The first version pinned it in the compose override (`com.docker.network.bridge.name`),
+so that the rules could exist before the network does. A changed network option makes Compose recreate the network and **only stop
+and start the containers**; started again, the database container had lost its service-name alias, `db` no longer resolved, the
+app crashed in a loop, and `studio-deploy`'s own way back, which restores the old option and so recreates the network once more,
+ended the same way (2026-12-28; Studio was down from 18:21:53 to 18:27:46 UTC). Reproduced on a scratch project (Docker 29.10.0,
+Compose 5.8.0): after the option is added, a plain `up -d` leaves `aliases=[]` and the sibling container cannot resolve `db`; after
+it is removed again, the same; `up -d --force-recreate` gives `aliases=[<name> db]` and the name resolves, in both directions.
+Hence: nothing in the role touches the network's options, and the way back of `studio-deploy` recreates the containers fresh. A
+release that changes the compose file's network section (the file is pinned by hash and read before it is accepted) would need
+`--force-recreate` in the forward switch too: today only the way back has it.
 
 ## Cost
 
@@ -106,7 +152,8 @@ the deployer; see its header):
 4. stops the app, dumps the database (`pg_dump -Fc`), reads the dump back (`pg_restore --list`), keeps the last 3;
 5. starts the new image and waits for the app to be healthy, for the running image to carry the commit, for
    `/health/ready` inside the container and for the way through node1's Caddy;
-6. on a failure puts the old files and image back; when the new release had changed the database (the migrations
+6. on a failure puts the old files and image back and starts the old containers fresh (`--force-recreate`:
+   [why](#egress-guard)); when the new release had changed the database (the migrations
    differ) and the old release is not healthy on it, it restores the dump. It always ends with an error, so the deployer
    refuses the commit.
 
@@ -287,6 +334,35 @@ On node4, along the owner's path unless stated. None of these used a real shop, 
 - **Pulse**: all four listings above as the owner and as a stranger (a forged public address): the Sites list gives the four
   public sites without Studio, and `/api/v1/sites/studio.json` answers 404 to the stranger and 200 to the owner.
 
+## Tested (2026-12-28)
+
+On node4. None of these used a real shop, a real voice or a credit.
+
+- **The guard on a throwaway network** (its own chains, so that the live ones were not touched; two containers, one named `db`):
+  `apply` said `changed`, a second `apply` `unchanged`; `check` passed; `probe` from inside the container refused all eight targets
+  (each open from node4) and kept the database, DNS and HTTPS to the speech provider; the network was recreated, the next `check`
+  found the guard on the old bridge, moved it and exited 1, the one after exited 0 with exactly one jump per chain; `remove` left no
+  rule.
+- **The guard on the live network** (`studio.yml`): the same `probe` from inside the app container, eight targets refused and the
+  rest working. Like for like with the measurement before it (a plain TCP connect from inside the container): node1's Caddy,
+  node3's PostgreSQL, node2's Redis, node4's sshd on the overlay, bridge and LAN addresses and the router's port 80 went from open to
+  refused, each still open from node4; the Internet, `db` and ElevenLabs by name stayed as they were. The role converged (changed 1,
+  then 0 and 0, after an unstable order of the probe's peer list was sorted).
+- **Under the guard**: `studio-acceptance begin --demo` (through the edge, a simulation run of 106 s, four MP4 files and their
+  subtitles) as before it; `scripts/probe-as-device.sh` from a device's range, 26 of 26, `studio by name` 200.
+- **The new admin screens' test** (`studio-acceptance integrations`) against the running `cc19596`, which does not have them: it
+  fails on exactly the missing pieces, as it must (the client's scripts do not carry the screens' routes; the settings answer 404),
+  so it will mean something when it passes on the next release.
+- **An incident, the first application of the guard**: with the bridge's name pinned in the override, `studio.yml` ran
+  `studio-deploy`; Compose recreated the network and only stopped and started the two containers; the database container had lost
+  the alias `db`, the app crash-looped on "Resource temporarily unavailable" (the name did not resolve) and the way back failed the
+  same way: `ROLLBACK FAILED` in the journal, Studio down from 18:21:53 to 18:27:46 UTC. Recovered with
+  `docker compose up -d --force-recreate --wait` in `/srv/studio` (the same files; the volumes stayed): the session from before, the
+  project and the four MP4 files were byte for byte the same (`studio-acceptance reopen`). The test made beforehand had shown that
+  the containers were not recreated, not that the sibling could still resolve them. Then the pin was removed, the guard made to
+  follow the network's own bridge, the way back made to recreate the containers, and the journal got a line saying what was done by
+  hand.
+
 ## Known gaps
 
 - **A reboot of node4 has not been tried.** Both containers have `restart: unless-stopped`, Docker and containerd are enabled,
@@ -298,11 +374,12 @@ On node4, along the owner's path unless stated. None of these used a real shop, 
 - **The database container has the project's compose settings only**: no `cap_drop`, no `no-new-privileges` (the official image's
   entrypoint starts as root and drops to `postgres`). It publishes nothing and has a private network. Adding them is a change
   to the reviewed compose file or to the override, and a test of the entrypoint.
-- **The containers reach the overlay, the LAN and the Internet.** A plain TCP connect from inside the app container on
-  2026-12-22 opened node3's PostgreSQL and Gitea, node2's Redis, Seq, the Pulse receiver and node4's sshd over the overlay,
-  the router and the Internet (LocalStack and MongoDB did not answer): only their passwords and logins stand in the way, as for
-  every container on node4. It matters before the real recording, when the browser inside loads the shop's pages: rules in
-  `DOCKER-USER` for the project's network are the fix ([posture](../security/posture.md#known-gaps), plan R4.8).
+- **The egress guard is new.** It closes what [the measurement of 2026-12-28](#egress-guard) showed. What is left: IPv4 only (the
+  project's network has no IPv6); the Internet stays open on purpose, so a page the browser renders can still make it call any
+  public host; a reboot of node4 has not been tried (the unit and the timer are enabled, but between Docker's start and the
+  unit's there are seconds in which the rules are not yet there, and only a reboot shows the order); the network has been recreated
+  only on a throwaway project, not the live one; the forward switch of `studio-deploy` does not recreate containers fresh
+  ([why](#egress-guard)).
 - **The deployer's GitHub token is wider than these pages said**: it reads Actions on all 31 repositories of the owner's account,
   not on the three it serves ([posture](../security/posture.md#known-gaps)). Re-issuing it for the chosen repositories is the
   owner's step in the browser.
@@ -320,4 +397,6 @@ Take it apart in the reverse order, none of it touching the data: remove `studio
 and `systemctl disable --now homelab-deploy@studio.timer`; `systemctl disable --now studio-backup.timer`; `docker compose stop` in
 `/srv/studio` (never `down -v`: the volumes hold the data; the node3 copies expire after 14 days); remove the entry from
 `overlay_guard_port_sources` and run `security.yml --limit node4-laptop` under the firewall rollback timer; remove the three
-lines from `pulse.yml`; delete the deploy key (and the write key, if made) in GitHub and the key files.
+lines from `pulse.yml`; delete the deploy key (and the write key, if made) in GitHub and the key files. The egress guard goes
+with `systemctl disable --now homelab-studio-egress-check.timer homelab-studio-egress.service`, then delete the three units and
+`/usr/local/sbin/studio-egress`.

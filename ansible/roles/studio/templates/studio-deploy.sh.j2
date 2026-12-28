@@ -52,6 +52,11 @@ newimage="wbss-content-studio:git-$new"
 dc() { (cd "$DIR" && docker compose "$@"); }
 # Starts what the files say and waits for the health checks; the output stays in a file only root reads.
 up() { dc up -d --wait --wait-timeout 240 "$@" > "$STATE/last-up.log" 2>&1; }
+# The same, with every container made anew (their volumes stay). The way back uses it: when the files it restores
+# describe another network than the one that exists, Compose recreates the network and only stops and starts the
+# containers, which then lose their service-name aliases: the app could not find `db`, and the way back failed
+# too (2026-12-28; reproduced on a scratch project in docs/runbooks/studio.md).
+up_fresh() { dc up -d --force-recreate --wait --wait-timeout 240 > "$STATE/last-up.log" 2>&1; }
 carried() { docker inspect "$1" --format '{% raw %}{{ index .Config.Labels "org.opencontainers.image.revision" }}{% endraw %}' 2> /dev/null || true; }
 health() { docker inspect "$1" --format '{% raw %}{{ if .State.Health }}{{ .State.Health.Status }}{{ else }}none{{ end }}{% endraw %}' 2> /dev/null || echo none; }
 sql() { dc exec -T db psql -X -A -t -U studio -d studio -c "$1"; }
@@ -184,13 +189,13 @@ back() {
   dc stop --timeout 30 studio > /dev/null 2>&1 || true
   local after
   after=$(sql 'select count(*) from "__EFMigrationsHistory"' 2> /dev/null || echo unknown)
-  if up && verify "$old"; then
+  if up_fresh && verify "$old"; then
     drop_prev
     journal "refused $new, back on $old (database kept, $migrations_before to $after migrations)"
     fail "$new was refused and $old runs again; the database was kept ($migrations_before to $after migrations), the failing app's last lines are in $STATE/last-failure.log"
   fi
   if [[ $migrations_before =~ ^[0-9]+$ && $after =~ ^[0-9]+$ && $migrations_before != "$after" && -s $dump ]]; then
-    if restore_db && up && verify "$old"; then
+    if restore_db && up_fresh && verify "$old"; then
       drop_prev
       journal "refused $new, back on $old with the dump restored"
       fail "$new was refused; the database was restored from $dump and $old runs again"
