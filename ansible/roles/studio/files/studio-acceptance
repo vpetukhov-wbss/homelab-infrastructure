@@ -8,6 +8,16 @@
                                      only root reads, for `reopen`.
   studio-acceptance reopen           after a restart of the app: the same session still works, the project
                                      and the run's files are still there, then sign out.
+  studio-acceptance integrations     the administrator's page (/admin/integrations) and its API, without a
+                                     secret and without a paid call: the client carries the screens, the
+                                     settings are admin-only and guarded (CSRF, origin, version, a fresh sign-in),
+                                     no key is ever returned, the shared staging is refused as a target, a seller
+                                     login is refused while isolation is not confirmed, a made-up speech key
+                                     reaches the provider and is refused there (so the egress guard lets HTTPS
+                                     out), and the harmless shop settings are saved for the next command.
+  studio-acceptance integrations-after-restart
+                                     after a restart of the app: those settings are still there (the protected
+                                     file and the key ring persisted) and the shop session is gone, as documented.
 
 It goes through the edge, by the name, as a device does: the app admits nothing else. The access
 code is read from login.env (root only) and is never printed, logged or kept.
@@ -15,6 +25,7 @@ code is read from login.env (root only) and is never printed, logged or kept.
 import http.cookiejar
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -26,6 +37,9 @@ STATE = os.environ.get("STUDIO_STATE", "/var/lib/studio")
 JAR = os.path.join(STATE, "acceptance.cookies")
 MEMO = os.path.join(STATE, "acceptance.json")
 EDITIONS = ["bg-16x9", "bg-9x16", "en-16x9", "en-9x16"]
+ADMIN = "/api/v1/admin/integrations"
+SHARED_STAGING = "https://staging.cakes-bg.com"   # the one shop the app knows by default; it is shared, so it must be refused
+INTEGRATIONS_MEMO = os.path.join(STATE, "acceptance-integrations.json")
 
 
 def read_env(name, key):
@@ -225,11 +239,193 @@ def reopen():
             os.unlink(path)
 
 
+# --- The administrator's page and its API ---------------------------------------------------------------------
+
+def field(data, *names):
+    """A field of a JSON object whatever its casing (an anonymous C# type keeps the names it was given)."""
+    if not isinstance(data, dict):
+        return None
+    lower = {key.lower(): value for key, value in data.items()}
+    for name in names:
+        if name.lower() in lower:
+            return lower[name.lower()]
+    return None
+
+
+def problem(body):
+    """The code of an error answer: the app returns ProblemDetails whose title is the code."""
+    try:
+        return field(json.loads(body), "title")
+    except (ValueError, TypeError):
+        return None
+
+
+def sign_in():
+    """A new session through the edge, as `begin` makes one; the code is read from login.env and never printed."""
+    status, anonymous = session()
+    if not check(status == 200 and bool(anonymous.get("csrf")), "an anonymous session carries a CSRF token"):
+        return None
+    code = read_env("login.env", "Studio__LocalKey")
+    status, _ = call("POST", "/api/v1/session/local", {"code": code}, writes(anonymous["csrf"]))
+    del code
+    check(status == 204, "sign-in with the access code succeeds (204)")
+    status, signed = session()
+    if not check(status == 200 and signed.get("canEdit") is True, "the signed-in session may edit"):
+        return None
+    return signed["csrf"]
+
+
+def sign_out(csrf):
+    status, _ = call("POST", "/api/v1/session/logout", {}, writes(csrf))
+    check(status == 204, "sign-out succeeds (204)")
+
+
+def read_settings():
+    status, body = call("GET", ADMIN + "/")
+    if not check(status == 200, f"the integration settings answer 200 (got {status})"):
+        return None, body
+    try:
+        return json.loads(body), body
+    except ValueError:
+        check(False, "the integration settings are JSON")
+        return None, body
+
+
+def screens():
+    """The client carries the administrator's screens: its scripts (and the chunks they load) call the API routes."""
+    status, html = call("GET", "/admin/integrations")
+    if not check(status == 200 and "<studio-root" in html, "/admin/integrations serves the Angular page"):
+        return
+    queue = re.findall(r'(?:src|href)="/?([^"#?]+\.js)"', html)
+    seen, text = set(), ""
+    while queue and len(seen) < 80:
+        name = queue.pop(0)
+        if name in seen:
+            continue
+        seen.add(name)
+        status, script = call("GET", "/" + name)
+        if status != 200:
+            continue
+        text += script
+        queue += [n for n in re.findall(r"[./]((?:chunk|main)-[A-Za-z0-9_-]+\.js)", script) if n not in seen]
+    missing = [route for route in ("elevenlabs/voices", "cakeshop/check", "cakeshop/login", "elevenlabs/disconnect")
+               if route not in text]
+    check(not missing, f"the client's {len(seen)} scripts carry the screens' API routes" +
+          (f" (missing: {', '.join(missing)})" if missing else ""))
+
+
+def integrations():
+    jar.clear()
+    status, _ = call("GET", ADMIN + "/")
+    check(status in (401, 403), f"an anonymous request for the integration settings is refused (got {status})")
+    screens()
+    csrf = sign_in()
+    if not csrf:
+        return
+    view, raw = read_settings()
+    if view is None:
+        return
+    eleven, shop = field(view, "elevenLabs") or {}, field(view, "cakeShop") or {}
+    version = field(view, "version")
+    check(isinstance(version, str) and len(version) == 32, "the settings carry a version, the lock of every write")
+    status, body = call("GET", "/api/v1/order-demo/plan")
+    plan_characters = field(json.loads(body), "characters") if status == 200 else None
+    characters = field(view, "characters")
+    check(isinstance(characters, int) and characters > 0 and characters == plan_characters,
+          f"the script is {characters} characters, as the order plan says (the speech is charged on these)")
+    check(field(eleven, "model") == "eleven_flash_v2_5", "the speech model is eleven_flash_v2_5")
+    check(SHARED_STAGING in (field(shop, "origins") or []), "the shared staging is among the offered shops")
+    check(not [k for k in eleven if "key" in k.lower() and k.lower() != "haskey"],
+          "the speech settings have no field that could hold the key (only whether there is one)")
+    key_before = field(eleven, "hasKey")
+    managed_before = field(shop, "managed")
+
+    payload = {"version": version, "origin": SHARED_STAGING, "productId": 28, "isolated": False}
+    status, _ = call("PUT", ADMIN + "/cakeshop", payload, {"X-Studio-Request": "1", "Origin": ORIGIN})
+    check(status == 403, f"a settings write without the CSRF token is refused (got {status})")
+    status, _ = call("PUT", ADMIN + "/cakeshop", payload, writes(csrf, "https://evil.example.test"))
+    check(status == 403, f"a settings write from another origin is refused (got {status})")
+    status, body = call("PUT", ADMIN + "/cakeshop", {**payload, "version": "0" * 32}, writes(csrf))
+    check(status == 409 and problem(body) == "settings_changed",
+          f"a write with a stale version is refused ({status} {problem(body)})")
+
+    # The harmless setting: the app's own defaults, written down. It proves the protected file is written and read.
+    status, body = call("PUT", ADMIN + "/cakeshop", payload, writes(csrf))
+    check(status == 200, f"the shop settings are saved (got {status})")
+    if status != 200:
+        return
+    view = json.loads(body)
+    shop = field(view, "cakeShop") or {}
+    version = field(view, "version")
+    check(field(shop, "managed") is True and field(shop, "origin") == SHARED_STAGING
+          and field(shop, "productId") == 28 and field(shop, "isolated") is False,
+          "the saved shop settings read back (managed, the default origin, product 28, isolation not confirmed)")
+
+    status, body = call("POST", ADMIN + "/cakeshop/check", {"version": version}, writes(csrf), timeout=90)
+    code = problem(body) if status != 200 else field(json.loads(body), "status")
+    check(status == 422 and code in ("stage_marker", "stage_product", "stage_api_marker"),
+          f"the shared staging is refused as a target, as it carries no isolation marker ({status} {code})")
+    if code in ("stage_unreachable", "stage_api"):
+        print("  the page could not be read at all: is the egress guard too strict, or is the shop down?")
+    status, body = call("POST", ADMIN + "/cakeshop/login",
+                        {"version": version, "email": "acceptance@example.invalid", "password": "not-a-real-password"},
+                        writes(csrf))
+    check(status == 422 and problem(body) == "stage",
+          f"a seller login is refused while isolation is not confirmed, before anything is sent ({status} {problem(body)})")
+
+    made_up = "acceptance-not-a-key-" + uuid.uuid4().hex
+    status, body = call("POST", ADMIN + "/elevenlabs/voices", {"version": version, "apiKey": made_up}, writes(csrf), timeout=90)
+    code = problem(body)
+    check(status == 422 and code == "voice_denied",
+          f"a made-up speech key is refused by the provider itself ({status} {code}): HTTPS to it works and nothing is saved")
+    if code == "voice_unavailable":
+        print("  the provider could not be reached: DNS, or the egress guard is too strict")
+    view, raw = read_settings()
+    if view is not None:
+        eleven = field(view, "elevenLabs") or {}
+        check(made_up not in raw and field(eleven, "hasKey") == key_before, "the made-up key was not stored and is not in any answer")
+        check(field(eleven, "managed") is not True or key_before is not None, "no speech setting was changed by these checks")
+    save_state_to(INTEGRATIONS_MEMO, version=field(view, "version") if view else None,
+                  managed_before=managed_before, key_before=key_before)
+    sign_out(csrf)
+
+
+def integrations_after_restart():
+    jar.clear()
+    if not os.path.exists(INTEGRATIONS_MEMO):
+        raise SystemExit("FAIL: nothing to compare with: run `studio-acceptance integrations` first")
+    with open(INTEGRATIONS_MEMO, encoding="utf-8") as handle:
+        memo = json.load(handle)
+    csrf = sign_in()
+    if not csrf:
+        return
+    view, _ = read_settings()
+    if view is None:
+        return
+    shop = field(view, "cakeShop") or {}
+    check(field(shop, "managed") is True and field(shop, "origin") == SHARED_STAGING and field(shop, "productId") == 28
+          and field(shop, "isolated") is False,
+          "the saved shop settings survived the restart (the protected file and the key ring persisted)")
+    check(field(shop, "hasSession") is False, "the shop session did not survive: a fresh login is needed, as documented")
+    check(field(view, "version") != memo.get("version"), "the process started again (the settings have a new version)")
+    sign_out(csrf)
+
+
+def save_state_to(path, **values):
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+        json.dump(values, handle)
+
+
 def main():
-    if len(sys.argv) < 2 or sys.argv[1] not in ("begin", "reopen"):
+    if len(sys.argv) < 2 or sys.argv[1] not in ("begin", "reopen", "integrations", "integrations-after-restart"):
         raise SystemExit(__doc__)
     if sys.argv[1] == "begin":
         begin("--demo" in sys.argv[2:])
+    elif sys.argv[1] == "integrations":
+        integrations()
+    elif sys.argv[1] == "integrations-after-restart":
+        integrations_after_restart()
     else:
         reopen()
     if failures:

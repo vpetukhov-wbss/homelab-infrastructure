@@ -1,0 +1,53 @@
+---
+# The guard on what Studio's containers may reach (docs/runbooks/studio.md#egress-guard). Installed before the
+# deploy and applied again after it (egress_effect.yml): the rules follow the network's own bridge, which Docker
+# names and which exists only once the first deploy has created the network. The network's options are not touched
+# on purpose: Compose recreates a network whose options changed and only stops and starts the containers, which
+# then lose the `db` alias (2026-12-28).
+
+- name: Read the port sshd listens on here (the probe tries it from inside the container)
+  ansible.builtin.command: sshd -T
+  register: studio_sshd
+  changed_when: false
+  check_mode: false
+
+- name: Keep the first port
+  ansible.builtin.set_fact:
+    studio_sshd_port: "{{ studio_sshd.stdout_lines | select('match', '^port ') | map('regex_replace', '^port ', '') | first }}"
+
+- name: Install the guard and its units
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+    validate: "{{ item.validate | default(omit) }}"
+  loop:
+    - {src: studio-egress.sh.j2, dest: /usr/local/sbin/studio-egress, mode: "0700", validate: "bash -n %s"}
+    - {src: homelab-studio-egress.service.j2, dest: /etc/systemd/system/homelab-studio-egress.service, mode: "0644"}
+    - {src: homelab-studio-egress-check.service.j2, dest: /etc/systemd/system/homelab-studio-egress-check.service, mode: "0644"}
+    - {src: homelab-studio-egress-check.timer.j2, dest: /etc/systemd/system/homelab-studio-egress-check.timer, mode: "0644"}
+  loop_control:
+    label: "{{ item.dest }}"
+
+- name: Put the rules in place now (atomic, idempotent)
+  ansible.builtin.command: /usr/local/sbin/studio-egress apply
+  register: studio_egress_apply
+  changed_when: "'studio-egress: changed' in studio_egress_apply.stdout"
+  when: not ansible_check_mode
+
+# The unit puts the rules back at every boot and whenever Docker restarts; the timer rechecks them and fails the
+# check unit once if anything had to be put back, which homelab-check turns into an alert.
+- name: Enable the guard and its recheck
+  ansible.builtin.systemd:
+    name: "{{ item.name }}"
+    enabled: true
+    state: started
+    daemon_reload: true
+  loop:
+    - {name: homelab-studio-egress.service}
+    - {name: homelab-studio-egress-check.timer}
+  loop_control:
+    label: "{{ item.name }}"
+  when: not ansible_check_mode

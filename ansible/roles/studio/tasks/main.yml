@@ -137,6 +137,10 @@
     accept_hostkey: false
   when: not (ansible_check_mode and studio_ssh_config is changed)
 
+# --- What the containers may reach: installed here, put on the network's bridge again after the deploy ---------
+- name: Install and apply the egress guard
+  ansible.builtin.include_tasks: egress.yml
+
 # --- Run ---------------------------------------------------------------------------------------
 # A first installation builds the image (some minutes, under its ceiling), runs the project's init.sh
 # and starts the stack; later runs only converge the settings. Never a newer release back to the pin:
@@ -237,3 +241,7 @@
     follow_redirects: none
     status_code: [400, 403, 404, 421]
   when: not ansible_check_mode
+
+# What the containers may reach, from the inside (the rules are put on the network as the deploy left it).
+- name: Probe the egress guard along the attacker's path
+  ansible.builtin.include_tasks: egress_effect.yml

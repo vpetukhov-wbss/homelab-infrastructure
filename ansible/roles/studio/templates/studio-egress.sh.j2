@@ -1,0 +1,230 @@
+#!/bin/bash
+# Managed by Ansible (homelab), role studio. Run as root: by homelab-studio-egress.service (at boot and
+# again whenever Docker restarts), by its two-minute recheck, and by the role.
+#
+#   studio-egress apply    put the rules in place (atomic per chain, idempotent); says "changed" or "unchanged"
+#   studio-egress check    the rules and the project's bridge are as they should be; if not, put the rules
+#                          back and fail once, so that the failed unit raises the alert
+#   studio-egress probe    along the attacker's path: from INSIDE the app container, what opens and what not
+#   studio-egress remove   take the guard away (the rollback; `systemctl stop homelab-studio-egress` does the same)
+#
+# Why (docs/runbooks/studio.md, "Egress guard"): the app runs a headless Chromium that loads the shop's pages,
+# and a page it renders can make it connect inward. Measured on 2026-12-28, before this guard, from inside
+# the app container (user app, no capability): node1's Caddy, node3's PostgreSQL, node2's Redis, node4's own
+# sshd (on the overlay address, on the bridge address and on the LAN address) and the router all opened.
+# The overlay guard lets every compose bridge through on purpose (br-+), and ufw opens sshd to anywhere.
+#
+# The rules are keyed on the project's bridge, which is asked of Docker every time (the network's own bridge,
+# br-<first 12 characters of its id>), so they hold whatever subnet Docker draws. The name is NOT pinned in the
+# compose override: Compose answers a changed network option by recreating the network and only stopping and
+# starting the containers, which then lose the service-name alias (the app could not resolve `db`; the deploy's
+# own way back failed the same way, 2026-12-28). A recreated network gets a new bridge: the recheck moves
+# the jumps to it and fails once, so that the alert tells.
+#   forward  (DOCKER-USER, ahead of Docker's own rules, from the bridge): traffic that stays inside the project's
+#            network and the replies to what came in through the edge pass; the private ranges are refused
+#            (the overlay, the LAN, the other Docker networks, link-local, carrier-grade NAT); a private DNS
+#            server of the host stays reachable on port 53; what is left, the Internet, goes as before.
+#   input    (from the bridge to node4's own addresses): replies only, the rest refused.
+# The published port needs neither: node1's Caddy reaches the app through Docker's NAT and the app's replies are
+# established traffic. A refusal is a REJECT, so that a page that reaches for a private address fails at once.
+set -Eeuo pipefail
+export LC_ALL=C
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+NETWORK={{ studio_project }}_default
+APP={{ studio_project }}-studio-1
+FWD=HOMELAB-STUDIO-EGRESS
+INP=HOMELAB-STUDIO-INPUT
+NDROP={{ studio_egress_drop_cidrs | length }}
+DROP=({{ studio_egress_drop_cidrs | join(' ') }})
+REFUSE=(-j REJECT --reject-with icmp-admin-prohibited)
+
+log() { echo "studio-egress: $*"; }
+
+# The project's bridge. Prints its name; returns 1 when the network does not exist (nothing to guard yet: before
+# the first deploy, or between a `down` and an `up`) and 2 when the network exists but the kernel has no such
+# bridge (a name this script does not understand: loud, never a guard of nothing).
+bridge() {
+  local id name
+  id=$(docker network inspect "$NETWORK" --format '{% raw %}{{.Id}}{% endraw %}' 2> /dev/null) || return 1
+  [ -n "$id" ] || return 1
+  name=$(docker network inspect "$NETWORK" --format '{% raw %}{{index .Options "com.docker.network.bridge.name"}}{% endraw %}' 2> /dev/null || true)
+  [ -n "$name" ] || name="br-${id:0:12}"
+  [ -d "/sys/class/net/$name" ] || return 2
+  echo "$name"
+}
+
+# Jumps from DOCKER-USER or INPUT into the guard's chains on any interface but KEEP: the network was recreated
+# and the old bridge is gone. KEEP is first put in place by the caller, so there is no moment without a jump.
+drop_jumps() {
+  local chain=$1 target=$2 keep=${3:-} iface
+  while read -r iface; do
+    [ "$iface" != "$keep" ] || continue
+    iptables -w 10 -D "$chain" -i "$iface" -j "$target" || true
+  done < <(iptables -w 10 -S "$chain" 2> /dev/null | sed -n "s/^-A $chain -i \([^ ]*\) -j $target\$/\1/p")
+}
+
+# The servers Docker's resolver forwards the container's lookups to are the host's own upstream ones; the
+# stub address of systemd-resolved is no upstream. Only those inside a refused range need a way through.
+private_resolvers() {
+  python3 -I - "${DROP[@]}" << 'PY'
+import ipaddress
+import re
+import sys
+
+nets = [ipaddress.ip_network(c) for c in sys.argv[1:]]
+found = []
+for path in ("/run/systemd/resolve/resolv.conf", "/etc/resolv.conf"):
+    try:
+        text = open(path, encoding="utf-8").read()
+    except OSError:
+        continue
+    for value in re.findall(r"^nameserver\s+([0-9.]+)\s*$", text, re.M):
+        address = ipaddress.ip_address(value)
+        if not address.is_loopback and address not in found and any(address in n for n in nets):
+            found.append(address)
+print("\n".join(str(a) for a in found))
+PY
+}
+
+# What the rules are, for "changed" or "unchanged" and for the recheck.
+state() {
+  iptables -w 10 -S "$FWD" 2> /dev/null || true
+  iptables -w 10 -S "$INP" 2> /dev/null || true
+  iptables -w 10 -S DOCKER-USER 2> /dev/null | grep -e "-j $FWD" || true
+  iptables -w 10 -S INPUT 2> /dev/null | grep -e "-j $INP" || true
+}
+
+apply() {
+  local before after rules resolver cidr br rc=0
+  before=$(state)
+  br=$(bridge) || rc=$?
+  if [ "$rc" = 1 ]; then
+    # Nothing runs on a network that does not exist: only the jumps of an earlier bridge could be left.
+    drop_jumps DOCKER-USER "$FWD"
+    drop_jumps INPUT "$INP"
+    log "the network $NETWORK does not exist yet: nothing to guard"
+    return 0
+  fi
+  [ "$rc" = 0 ] || { echo "studio-egress: the network $NETWORK has no bridge in the kernel; nothing was guarded" >&2; return 1; }
+  rules=$(
+    echo '*filter'
+    echo ":$FWD - [0:0]"
+    echo ":$INP - [0:0]"
+    echo "-A $FWD -o $br -j RETURN"
+    echo "-A $FWD -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN"
+    for resolver in $(private_resolvers); do
+      echo "-A $FWD -d $resolver/32 -p udp --dport 53 -j RETURN"
+      echo "-A $FWD -d $resolver/32 -p tcp --dport 53 -j RETURN"
+    done
+    for cidr in "${DROP[@]}"; do echo "-A $FWD -d $cidr ${REFUSE[*]}"; done
+    echo "-A $FWD -j RETURN"
+    echo "-A $INP -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN"
+    echo "-A $INP ${REFUSE[*]}"
+    echo COMMIT
+  )
+  # A declared chain is emptied and refilled inside one transaction: there is no moment without rules.
+  printf '%s\n' "$rules" | iptables-restore -w 10 --noflush
+  iptables -w 10 -C DOCKER-USER -i "$br" -j "$FWD" 2> /dev/null || iptables -w 10 -I DOCKER-USER 1 -i "$br" -j "$FWD"
+  iptables -w 10 -C INPUT -i "$br" -j "$INP" 2> /dev/null || iptables -w 10 -I INPUT 1 -i "$br" -j "$INP"
+  drop_jumps DOCKER-USER "$FWD" "$br"
+  drop_jumps INPUT "$INP" "$br"
+  after=$(state)
+  if [ "$before" = "$after" ]; then log unchanged; else log changed; fi
+}
+
+remove() {
+  local chain
+  drop_jumps DOCKER-USER "$FWD"
+  drop_jumps INPUT "$INP"
+  for chain in "$FWD" "$INP"; do
+    iptables -w 10 -F "$chain" 2> /dev/null && iptables -w 10 -X "$chain" 2> /dev/null || true
+  done
+  log removed
+}
+
+# Exactly one jump into each chain, from the interface the network has NOW, and the chains as apply writes them.
+check() {
+  local bad="" refused br rc=0 njump
+  br=$(bridge) || rc=$?
+  if [ "$rc" = 1 ]; then log "the network $NETWORK does not exist: nothing to guard"; return 0; fi
+  if [ "$rc" != 0 ]; then
+    bad="$bad; the network $NETWORK has no bridge in the kernel"
+  else
+    iptables -w 10 -C DOCKER-USER -i "$br" -j "$FWD" 2> /dev/null || bad="$bad; DOCKER-USER does not send $br to $FWD"
+    iptables -w 10 -C INPUT -i "$br" -j "$INP" 2> /dev/null || bad="$bad; INPUT does not send $br to $INP"
+    njump=$(iptables -w 10 -S DOCKER-USER 2> /dev/null | grep -c -e "-j $FWD" || true)
+    [ "$njump" = 1 ] || bad="$bad; DOCKER-USER has $njump jumps to $FWD, not 1"
+    njump=$(iptables -w 10 -S INPUT 2> /dev/null | grep -c -e "-j $INP" || true)
+    [ "$njump" = 1 ] || bad="$bad; INPUT has $njump jumps to $INP, not 1"
+  fi
+  refused=$(iptables -w 10 -S "$FWD" 2> /dev/null | grep -c -e '-j REJECT' || true)
+  [ "$refused" = "$NDROP" ] || bad="$bad; $FWD refuses $refused ranges, not $NDROP"
+  iptables -w 10 -S "$INP" 2> /dev/null | grep -q -e "^-A $INP -j REJECT" || bad="$bad; $INP does not refuse"
+  if [ -z "$bad" ]; then log "in place on $br"; return 0; fi
+  echo "studio-egress: PROBLEM${bad}" >&2
+  apply || true
+  return 1
+}
+
+# The single quotes are meant: the inner bash expands $0 (the host) and $1 (the port).
+# shellcheck disable=SC2016
+tcp_open() { timeout 4 bash -c 'exec 3<>/dev/tcp/$0/$1' "$1" "$2" 2> /dev/null; }
+# shellcheck disable=SC2016
+tcp_open_inside() { docker exec "$APP" timeout 4 bash -c 'exec 3<>/dev/tcp/$0/$1' "$1" "$2" 2> /dev/null < /dev/null; }
+
+# A target counts only when node4 itself can open it: one that is down for everybody proves nothing.
+probe() {
+  local failed=0 guarded=0 label host port outside inside verdict gateway ip code
+  docker exec "$APP" true 2> /dev/null < /dev/null || { echo "the app container is not running"; return 1; }
+  gateway=$(docker network inspect "$NETWORK" --format '{% raw %}{{range .IPAM.Config}}{{.Gateway}}{{end}}{% endraw %}')
+  printf '%-50s %-22s %-8s %s\n' "target" "address" "node4" "app container"
+  while IFS='|' read -r label host port; do
+    [ -n "$label" ] || continue
+    [ "$host" != BRIDGE_GATEWAY ] || host=$gateway
+    if tcp_open "$host" "$port"; then outside=open; else outside=closed; fi
+    if tcp_open_inside "$host" "$port"; then inside=open; else inside=closed; fi
+    if [ "$outside" = closed ]; then
+      verdict="no control: closed for node4 too, not counted"
+    elif [ "$inside" = open ]; then
+      verdict="REACHABLE: NOT GUARDED"
+      failed=$((failed + 1))
+    else
+      verdict="refused, as it should be"
+      guarded=$((guarded + 1))
+    fi
+    printf '%-50s %-22s %-8s %-8s %s\n' "$label" "$host:$port" "$outside" "$inside" "$verdict"
+  done << 'TARGETS'
+{% for peer in groups['homelab'] | difference([inventory_hostname]) | sort %}
+{{ peer }} sshd over the overlay|{{ hostvars[peer].wg_overlay_ip }}|{{ hostvars[peer].ansible_port | default(22) }}
+{% endfor %}
+the edge's Caddy over the overlay|{{ studio_edge_ip }}|443
+node4 sshd on its overlay address|{{ wg_overlay_ip }}|{{ studio_sshd_port }}
+node4 sshd on its LAN address|{{ ansible_default_ipv4.address }}|{{ studio_sshd_port }}
+node4 sshd on the project's own bridge address|BRIDGE_GATEWAY|{{ studio_sshd_port }}
+the router, the LAN's gateway|{{ ansible_default_ipv4.gateway }}|80
+TARGETS
+  # What it must still do: its own database, DNS through Docker's resolver, and HTTPS to the speech provider.
+  if tcp_open_inside db 5432; then printf '%-50s %-22s %s\n' "its own database" "db:5432" "open, as it should be"
+  else printf '%-50s %-22s %s\n' "its own database" "db:5432" "CLOSED: BROKEN"; failed=$((failed + 1)); fi
+  ip=$(docker exec "$APP" getent hosts api.elevenlabs.io 2> /dev/null < /dev/null | awk 'NR == 1 {print $1}' || true)
+  if [ -n "$ip" ]; then printf '%-50s %-22s %s\n' "DNS: api.elevenlabs.io" "$ip" "resolves, as it should"
+  else printf '%-50s %-22s %s\n' "DNS: api.elevenlabs.io" "-" "DOES NOT RESOLVE: BROKEN"; failed=$((failed + 1)); fi
+  code=$(docker exec "$APP" curl -sS -o /dev/null -m 10 -w '%{http_code}' https://api.elevenlabs.io/ 2> /dev/null < /dev/null || true)
+  if [[ $code =~ ^[1-5][0-9][0-9]$ ]]; then printf '%-50s %-22s %s\n' "HTTPS: the speech provider" "api.elevenlabs.io:443" "answers $code, as it should"
+  else printf '%-50s %-22s %s\n' "HTTPS: the speech provider" "api.elevenlabs.io:443" "NO ANSWER: BROKEN"; failed=$((failed + 1)); fi
+  if [ "$guarded" -lt 4 ]; then
+    echo "only $guarded target(s) could be tested against a control: that is too few to say the guard holds"
+    failed=$((failed + 1))
+  fi
+  if [ "$failed" -ne 0 ]; then echo "PROBE FAILED ($failed)"; return 1; fi
+  echo "probe passed: $guarded targets refused, the database, DNS and the speech provider still work"
+}
+
+case "${1:-}" in
+  apply) apply ;;
+  check) check ;;
+  probe) probe ;;
+  remove) remove ;;
+  *) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac
