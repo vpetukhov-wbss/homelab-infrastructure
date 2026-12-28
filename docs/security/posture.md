@@ -381,13 +381,24 @@ lists in `ansible/roles/geoblock/files/`, runbook [`geoblock.md`](../runbooks/ge
   dropped (the counters rose by 3 and 3) and a neutral source got its replies; on node1
   the same two sources were dropped the same way (3 and 3). The role
   refuses to load while a WireGuard peer's public address is on a list.
-- **Not verified:** that it survives a reboot (the unit is enabled and ordered before
-  Docker; a reboot needs the owner's go-ahead).
+- **Survives a reboot:** seen, though not by a planned test. node2 (boot 2026-12-27 09:48 UTC) and node1
+  (boots 2026-12-28 04:30 and 20:48 UTC, after hard stops that left no shutdown in the journal) came back with
+  the table and its hook: the same 719 + 161 Israeli and 40 Cato elements, the unit enabled and active, read
+  back on 2026-12-28. node3 and node4 have not been rebooted since the deploy, so their boot is still unseen.
 - **Limits:** it is a source filter, not a country detector. A Cato customer's dedicated
   egress addresses are not published, so a Cato client on one gets through. An Israeli
   user behind a VPN or a non-Israeli address does too. Replies from a listed address to
   an outgoing connection of ours are dropped as well. Lists age: rebuild with
   `scripts/refresh-geoblock-lists.py` (nothing does it on a schedule yet).
+- **A gap found on 2026-12-28, not yet closed.** Cato's Production PoP guide lists six single addresses that
+  `cato-v4.txt` does not hold (two in the Philippines, two in Mexico and two in Israel, which the Israeli list
+  covers), and BGP shows Cato's two autonomous systems announcing seven /24s that are on neither list: six
+  registered in India (118.94.83, 118.94.84, 118.94.85, 118.94.91, 118.95.139 and 118.95.141) and 135.84.0.0.
+  Checked against everything that holds an address (the 25 addresses that opened Pulse's page, Caddy's /24s of
+  the 126 lines it keeps, node4's SSH journal since 2026-11-22, fail2ban's bans on node1 and node4): none came from
+  a Cato range, listed or not, and no counted site has had a visit from India, the Philippines, Mexico or Israel.
+  To close it, extend the lists and run the role on all four nodes, node4's with a rollback armed first
+  ([runbook](../runbooks/geoblock.md)); that waits for the owner's go-ahead.
 
 ### netconsole (node3)
 
@@ -517,6 +528,15 @@ log on node1 (*Caddy's logs*, below), and Pulse's nginx on node4 keeps none (*Wh
   Internet: HTTPS to the five registries' public lists, no secret, the same network sandbox as the pipelines
   producer (IPv4 only, every private range denied but the resolver's stub), the counter's account and directory.
   A flaw in reading those lists could change a visitor's country, nothing more.
+- **Places** (*planned, not deployed*, off by default; [runbook](../runbooks/pulse.md#sites-visits-and-the-map),
+  *Visits by city and kind of network*). With `pulse_visit_places: true` the counter also counts each visit by the
+  city its address is listed in and the kind of network, from DB-IP's free lists, a count a day for each site and
+  place with no address and no browser's name, in `/var/lib/pulse-visits/places/`. What changes in the posture:
+  one more unit that reaches the Internet, `pulse-places.service` (HTTPS to DB-IP's download server, no secret,
+  the sandbox of the table of countries); a 45 MB table the counter maps read-only (its digest is checked before
+  it is believed, and a damaged one is refused, not half used); and counts that are finer than a country. They stay
+  on node1, are read there by root only, and reach neither the receiver nor any page: at city level a count of one
+  on a small site points at a person, so they must not be put on a public page without a floor of visits.
 - **Checked live** (2026-12-22): Caddy is connected to the counter; the counter's two files hold no address,
   link, browser's name or host name; a stranger gets `null` for the visits and requests of the company's site,
   over HTTP and over the live connection alike, no traffic of the recipients' portal and a 404 for a private site;

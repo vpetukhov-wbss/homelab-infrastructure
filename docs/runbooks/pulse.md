@@ -444,7 +444,8 @@ duration, who, whether it began a visit, its country) stay in its memory for the
 
 **What is kept, and where.** No address, link or browser's name is kept by the count:
 - the counter keeps in memory the digests of today's visitors and the last minute's requests, and on disk
-  (`/var/lib/pulse-visits/state.json`) only today's counts, so that a restart loses none;
+  (`/var/lib/pulse-visits/state.json`) only today's counts, so that a restart loses none; with the places on
+  (planned, below) also the counts of each day by city and kind of network, never an address;
 - while the counter is away (a restart, a deploy, a node built from scratch), Caddy writes the same shortened
   lines to its own log, which Docker keeps by size (3 × 10 MB), and connects again by itself, at most every
   10 s. Seen on 2026-12-22: when a deploy restarted the counter, 11 lines (10 of them checks) went there in 3.4 s,
@@ -464,6 +465,62 @@ duration, who, whether it began a visit, its country) stay in its memory for the
 month from the public lists of the five registries (AFRINIC, APNIC, ARIN, LACNIC, RIPE NCC); the first table is
 built at deploy. A failed or thin download leaves the table from before. It is where an address is registered,
 not where its user is: a cloud's addresses count for the cloud's country.
+
+**Visits by city and kind of network** (*planned, not deployed*: written and tried on 2026-12-28, off by default;
+it goes live only on the owner's „да“, with `pulse_visit_places: true` in `inventory/group_vars/all/pulse.yml`
+and a [deploy](#deploy)). The owner asked for more than a country after a look at where visitors come from. With
+it on, the counter counts each visit (the lab's own are left out) also by the **city its address is listed in**
+and the **kind of network** it belongs to, and keeps nothing that points at a person:
+- *Where it comes from.* DB-IP's two free lists, IP to City Lite and IP to ASN Lite (CC BY 4.0, no account; the
+  attribution "IP Geolocation by DB-IP, https://db-ip.com" is printed by the report and must go with any figure
+  taken from them onto a page). `pulse-places.timer` runs on the 5th of each month (the lists come out in the
+  first days of it; the update falls back to the month before) and downloads them, some 90 MB. `pulse_agent.places`
+  builds `/var/lib/pulse-visits/places-v4.bin` from the IPv4 rows: 3.2 million city ranges and 120,000 network
+  ranges, 45 MB, only the ranges that hold the first address of some /24, since the counter sees a /24 and nothing
+  finer. The unit has the sandbox of the table of countries' (HTTPS to the Internet, IPv4 only, every private
+  range denied, no secret). A failed or thin download leaves the table from before; a new table is read back and
+  used (`ExecStartPost`, under the same system-call filter as the counter) before the unit counts as done.
+- *The kinds of network.* `operator` (what is none of the others), `hosting` (a cloud or a data centre, **a guess
+  from the operator's name**: a keyword list, so a data centre with another name shows as an operator and a VPN in
+  one as hosting), `gateway` (Netskope and Zscaler: the traffic of many employees leaves from the gateway, and the
+  city is the gateway's), `cato` (Cato Networks' two autonomous systems, 13150 and 138627) and `unknown` (the list
+  of networks has no row for the address).
+- *What is kept.* For each UTC day, site, place (country, region, city) and kind of network, two counts: the
+  visits of browsers and the visits of programs. `/var/lib/pulse-visits/places/<date>.json`, written every minute
+  and at a stop, `0600` for the counter's account, at most 300 places for a site and day (the rest are counted as
+  one "other"), 400 days. No address, no link, no browser's name. The agent's sample, the receiver and the
+  dashboard are as they were, so the public contract does not change and none of it leaves node1. A restart of
+  the counter goes on from the day's file, as it does from the state.
+- *Reading it.* On node1, `sudo pulse-visit-places report [--days 7] [--site ALIAS] [--top 12]`: for each site the
+  networks, countries and cities, browsers and programs apart, and a line marked `!!` if a visit came from an
+  address of Cato Networks that the [geoblock](geoblock.md) does not list, which means its list is missing a
+  range. `sudo pulse-visit-places check` reads the table back and looks two addresses up. To rebuild it now:
+  `sudo systemctl start pulse-places.service` (not as root by hand: the counter's account could not read what root
+  wrote).
+- *The role checks* that the table is built and reads back, and that the counter, under its own restrictions, holds
+  it mapped (`/proc/<counter>/maps`): a table it could not read is said only in its journal, and counts nothing.
+- *Limits.* A city is where the address is **listed**, not where its user sits: a mobile operator's addresses are
+  listed at its gateways (a phone in a village shows as the nearest gateway's town), a company's proxy at the proxy.
+  DB-IP's list of networks lags the routing table: one of Cato's /24s (135.84.0.0) had a city and no network on
+  2026-12-28, and is `unknown`. IPv6 is not looked up (`unknown`). **Not for a public page**: on a small site a
+  city with one visit points at a person; a public figure would be by country, as now, or by city above a minimum.
+  The history lives on the edge's node; if the edge moves, so must `/var/lib/pulse-visits/places/`. It is not in
+  the backup.
+- *Cost*, tried on node1 on 2026-12-28 in a copy of the planned units (Python 3.10, `MemoryMax=256M`, a state
+  directory of its own, removed afterwards; the live counter was not touched): the update once a month 93 s, 91 s
+  of CPU, 105 MB of memory at most, 45 MB written; reading the table in (it checks the digest of all of it) 0.4 s;
+  the counter 20.7 MB at its start with the table mapped, 21.6 MB after nine lookups, since the table is read where
+  a lookup lands and not held; a lookup 14 µs once its pages are in memory and about 11 ms from the spinning disk
+  when they are not, once for each new visit and not for each request.
+- *Tried.* The update from DB-IP's real files inside the unit's restrictions, and the counter inside its own with the
+  real table and nine made-up lines through its socket: a cloud, a program, an operator, an address of Cato's that the
+  geoblock does not list, an address with no network and an IPv6 one came out as expected, the lab's own address was
+  left out, and the day's file held no address and no browser's name. The tests (`test_places.py`,
+  `test_visit_places.py`) pass on Python 3.14 and, on node1, 3.10. Not tried: the role's own first run, only its
+  check mode with the switch off (it changes nothing but the new code and the counter's restart that follows it)
+  and on.
+- *Off again.* `pulse_visit_places: false` and a [deploy](#deploy): the timer, its units and the command go, the
+  counter stops counting by place at its restart, and the table and the days stay where they are, inert.
 
 **Cost** (2026-12-22, measured live on node1 and node4 after midnight, with little traffic; the disk is an
 estimate):

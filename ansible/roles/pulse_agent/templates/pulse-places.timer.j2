@@ -1,0 +1,13 @@
+[Unit]
+Description=Rebuild the table of cities and networks for HomeLab Pulse once a month
+
+[Timer]
+# DB-IP puts a month's lists out in the first days of the month: the 5th finds them there. Until then, or if
+# they are late, the update falls back to the month before.
+OnCalendar=*-*-05 03:30:00
+RandomizedDelaySec=3h
+# A month missed while the machine was off is made up at the next start.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

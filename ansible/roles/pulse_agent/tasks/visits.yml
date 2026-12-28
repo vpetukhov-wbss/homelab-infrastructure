@@ -61,6 +61,80 @@
       changed_when: true
       when: not pulse_agent_countries.stat.exists and not ansible_check_mode
 
+# Where an address is listed (its city) and what kind of network it belongs to, from DB-IP's free lists
+# (module pulse_agent.places; the runbook has the licence and the limits). Built here, before the counter
+# starts, so that the counter has the table from its first line. Off unless the owner has asked for it
+# (pulse_agent_visit_places); the counter then counts each visit by place as well, without the address.
+- name: Provide the table of cities and networks
+  when: pulse_agent_visit_places | bool and pulse_agent_visits | length > 0
+  block:
+    - name: Create the account that owns it (the table of countries has made it already)
+      ansible.builtin.user:
+        name: pulse-visits
+        group: pulse-agent
+        system: true
+        create_home: false
+        shell: /usr/sbin/nologin
+
+    - name: Install its units
+      ansible.builtin.template:
+        src: "{{ item }}.j2"
+        dest: "/etc/systemd/system/{{ item }}"
+        owner: root
+        group: root
+        mode: "0644"
+      loop:
+        - pulse-places.service
+        - pulse-places.timer
+
+    - name: Enable the monthly rebuild
+      ansible.builtin.systemd_service:
+        name: pulse-places.timer
+        daemon_reload: true
+        enabled: true
+        state: started
+      ignore_errors: "{{ ansible_check_mode }}"
+
+    # To read what has been counted: `sudo pulse-visit-places report`. Only report and check: an update
+    # run by root would leave a table the counter's account cannot read (use the unit for that).
+    - name: Install the command that reads the counts
+      ansible.builtin.copy:
+        content: |
+          #!/bin/sh
+          # Managed by Ansible (homelab): the visits by city and kind of network (role pulse_agent).
+          #   pulse-visit-places report [--days N] [--site ALIAS] [--top N]
+          #   pulse-visit-places check
+          # Run it as root. To rebuild the table now: systemctl start pulse-places.service
+          case "$1" in
+            report | check) command=$1; shift ;;
+            *) echo "usage: pulse-visit-places report [--days N] [--site ALIAS] [--top N] | check" >&2; exit 2 ;;
+          esac
+          cd /opt/pulse-agent || exit 1
+          exec {{ pulse_agent_python_path }} -B -m pulse_agent.places "$command" /var/lib/pulse-visits "$@"
+        dest: /usr/local/sbin/pulse-visit-places
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Look for the table
+      ansible.builtin.stat:
+        path: /var/lib/pulse-visits/places-v4.bin
+      register: pulse_agent_places
+
+    # The first one now, not at the next month: without it no visit has a place. It reads the table back
+    # and uses it before it succeeds (ExecStartPost), under the restrictions the counter runs with.
+    - name: Build it for the first time
+      ansible.builtin.command:
+        argv: [systemctl, start, pulse-places.service]
+      changed_when: true
+      when: not pulse_agent_places.stat.exists and not ansible_check_mode
+
+    - name: Require a table that reads back and answers
+      ansible.builtin.command:
+        argv: [/usr/local/sbin/pulse-visit-places, check]
+      changed_when: false
+      when: not ansible_check_mode
+
 - name: Count the visits
   when: pulse_agent_visits | length > 0
   block:
@@ -89,10 +163,14 @@
         - {path: /run/pulse-visits, mode: "0750"}
         - {path: /run/pulse-visits/in, mode: "0700"}
 
-    # It holds the names of the private sites, so only root reads it; the unit gets a copy.
+    # It holds the names of the private sites, so only root reads it; the unit gets a copy. `places` is
+    # there only where it is on: the file, and so the counter, stays as it was where it is not.
     - name: Write the names whose visits are counted
+      vars:
+        pulse_agent_visits_settings: >-
+          {{ {'hosts': pulse_agent_visits} | combine({'places': true} if pulse_agent_visit_places | bool else {}) }}
       ansible.builtin.copy:
-        content: "{{ {'hosts': pulse_agent_visits} | to_nice_json }}\n"
+        content: "{{ pulse_agent_visits_settings | to_nice_json }}\n"
         dest: /etc/pulse-agent/visits.json
         owner: root
         group: root
@@ -152,6 +230,19 @@
               - pulse_agent_visits_counts.stat.gr_name == 'pulse-agent'
             fail_msg: See `journalctl -u pulse-visits` on {{ inventory_hostname }}.
             quiet: true
+
+        # The effect of the places: the counter, under its own restrictions, has read the table and holds
+        # it mapped. A table it could not read is only said in its journal, and counts nothing by place.
+        - name: Require that the counter has the table of places
+          when: pulse_agent_visit_places | bool
+          ansible.builtin.shell: |
+            pid=$(systemctl show pulse-visits.service -p MainPID --value)
+            [ "${pid:-0}" -gt 0 ] && grep -q '/var/lib/pulse-visits/places-v4.bin' "/proc/$pid/maps"
+          register: pulse_agent_visits_places_mapped
+          changed_when: false
+          until: pulse_agent_visits_places_mapped.rc == 0
+          retries: 5
+          delay: 2
 
         # Caddy connects by itself, at its start and, after a restart of the counter, with its next
         # line: the lab's checks send one every few seconds. Until role edge has given Caddy the
@@ -242,3 +333,39 @@
       ansible.builtin.systemd_service:
         daemon_reload: true
       when: pulse_agent_countries_removed.changed
+
+# Where the visits are not counted by place (or not counted at all). The counter stops counting them at its
+# next start, which it has just had if the setting was written; what was counted stays on disk.
+- name: Remove the table of cities and networks from a node that does not count the visits by place
+  when: not (pulse_agent_visit_places | bool and pulse_agent_visits | length > 0)
+  block:
+    - name: Look for its timer
+      ansible.builtin.stat:
+        path: /etc/systemd/system/pulse-places.timer
+      register: pulse_agent_places_unit
+
+    - name: Stop and disable it
+      ansible.builtin.systemd_service:
+        name: pulse-places.timer
+        enabled: false
+        state: stopped
+      when: pulse_agent_places_unit.stat.exists
+
+    # The table (/var/lib/pulse-visits/places-v4.bin) and the days that were counted
+    # (/var/lib/pulse-visits/places/) are left in place, inert: the counts are the owner's to keep or to
+    # delete, and the table is a large download if the feature comes back.
+    - name: Remove its units and the command that reads the counts
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/systemd/system/pulse-places.service
+        - /etc/systemd/system/pulse-places.timer
+        - /usr/local/sbin/pulse-visit-places
+      register: pulse_agent_places_removed
+
+    # Not a handler: the removal is over when this block is, not at the end of the play.
+    - name: Forget the removed units  # noqa: no-handler
+      ansible.builtin.systemd_service:
+        daemon_reload: true
+      when: pulse_agent_places_removed.changed

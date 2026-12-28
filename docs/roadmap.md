@@ -493,6 +493,13 @@ Each service goes through `/service-onboard`, which produces:
     ([runbook](runbooks/pulse.md#sites-visits-and-the-map)). The map of bans under it, drawn without its card
     since it went live, got it back. After the owner's question about the far side: what is behind the globe
     shows faintly through it, a sideways drag turns it, and the request itself is a bright head with a tail.
+  - [ ] Visits by city and kind of network (the owner's question of 2026-12-28, which of the sites' visitors are
+    from where): written and tried on node1 in a copy of the planned units, off by default on branch
+    `feat/visit-places`; **not merged, not deployed**. It counts each visit by the city its address is listed in
+    and by the kind of network (operator, cloud, company gateway, Cato Networks) from DB-IP's free lists, a count a
+    day for each site and place, with no address, and it is read on node1 with `sudo pulse-visit-places report`.
+    Going live is the owner's „да“ (`pulse_visit_places: true` and a deploy); the dashboard shows nothing of it
+    ([runbook](runbooks/pulse.md#sites-visits-and-the-map)).
   - [ ] Sites page, **step 3**: numbers from the sites themselves (orders, documents, commits). It needs read-only
     accounts in the sites. Not started; waits for the owner's own decision.
   - [ ] Collectors for backup age, Vault's seal, quorum and replication lag, and a RabbitMQ

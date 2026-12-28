@@ -64,6 +64,8 @@
          dict(pulse_visits_sites | map(attribute='fqdn') | zip(pulse_visits_sites | map(attribute='alias')))
          | combine(dict(pulse_visits_other_names | map(attribute='1')
                         | zip(pulse_visits_other_names | map(attribute='0.alias')))) }}
+    # Also by city and kind of network, where the owner has said so (inventory/group_vars/all/pulse.yml).
+    pulse_agent_visit_places: "{{ pulse_visit_places | default(false) }}"
     pulse_agent_tls_host: "{{ pulse_node.tls.host | default('') }}"
     pulse_agent_tls_server_name: "{{ pulse_node.tls.server_name | default('') }}"
     pulse_agent_gitea_health_url: "{{ pulse_node.gitea.url | default('') }}"
