@@ -368,9 +368,14 @@ Each service goes through `/service-onboard`, which produces:
   ([runbook](runbooks/studio.md)). Not done:
   - [ ] A reboot of node4 (the owner's go-ahead) and a restore into the live database.
   - [ ] The first release through GitHub: the owner adds the write key that `scripts/studio-release.sh setup` makes.
-  - [ ] The real recording: a test shop's account and the restricted ElevenLabs key, in the owner's hands
-    ([runbook](runbooks/studio.md#real-recording)). Before it, rules in `DOCKER-USER` for what its container may reach
-    (the overlay, the LAN and the Internet answered a plain connect on 2026-12-22; [posture](security/posture.md#known-gaps)).
+  - [ ] The real recording: an isolated test shop, its test account, and the restricted ElevenLabs key, in the owner's hands
+    ([runbook](runbooks/studio.md#real-recording)); the admin page for them is in the release `9118c5c`, which waits for the
+    write key above.
+  - [x] Rules for what its container may reach, 2026-12-28 (the overlay, the LAN and node4's own addresses answered a plain
+    connect before; eight of eight targets are refused from inside now, each open from node4;
+    [runbook](runbooks/studio.md#egress-guard)). Its first application failed and took Studio down for six minutes
+    ([tested](runbooks/studio.md#tested-2026-12-28)); the Internet stays open on purpose, a reboot has not shown the rules back
+    in time ([posture](security/posture.md#known-gaps)).
   - [ ] The deployer's GitHub token limited to the three repositories it serves (it reads Actions on all 31 of the
     owner's; [posture](security/posture.md#known-gaps)).
 - [x] **LocalStack**: decided 2026-12-06: the last community image, pinned by digest and

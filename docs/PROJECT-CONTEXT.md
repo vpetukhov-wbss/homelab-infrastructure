@@ -258,7 +258,8 @@ overlay guard now takes a per-port source (`overlay_guard_port_sources`): on `wg
 node1 is dropped for `10.44.0.4:5187`, so another node, or the owner's devices, cannot reach the app
 past Caddy. And the app itself admits only node1's address under the exact name; the bare overlay
 address answers 400. That is also why Pulse has no `direct` check for it. Its database publishes no
-port. The checks along the attacker's path are in the runbook.
+port. The checks along the attacker's path are in the runbook. Since 2026-12-28 its containers cannot open the overlay, the LAN
+or node4's own addresses either: rules in `DOCKER-USER` and `INPUT` for the project's bridge ([runbook](runbooks/studio.md#egress-guard)).
 
 Gitea is administration: since 2026-12-05 it answers only the overlay and the owner's
 devices (plan R4.5), and since 2026-12-07 at `https://git.homelab.<domain>`; the old
@@ -833,6 +834,17 @@ booted without a watchdog. The role now asks which driver owns `watchdog0`.
   Redis, Gitea, Seq, node4's sshd, the router and the Internet. The same holds for every container on
   node4; it counts for Studio because a headless browser there will load other people's pages. Test it
   from inside (`docker exec`), and put rules in `DOCKER-USER` before such a container gets real work.
+  Done for Studio on 2026-12-28 (`studio-egress`, the runbook's "Egress guard"); the CI jobs' network still needs it.
+- **Recreating a Compose network without recreating its containers loses their service names.** Changing a
+  network option (the bridge's name, to key firewall rules on it) made Compose 5.8 recreate the network and only
+  stop and start the two Studio containers; the database container came back with `aliases=[]`, so `db` no longer
+  resolved, the app crash-looped on "Resource temporarily unavailable" (`getaddrinfo` EAI_AGAIN, which looks like a
+  network fault, not a missing name), and `studio-deploy`'s way back, which restores the old option and recreates the
+  network again, ended the same way: Studio was down for six minutes (2026-12-28). The test beforehand had shown
+  that the containers were not recreated, not that a sibling still found them. Reproduced on a scratch project, in both
+  directions; `up -d --force-recreate` is the fix, the way back now uses it, and nothing in the role touches the network's
+  options any more (the guard asks Docker for the bridge instead). A check of the effect after a change like this is a
+  lookup of the sibling's name from inside, not the container's age.
 - **One field that says who may open a site and who is told of it will break one of the two.** Pulse's
   `pulse_sites[].access` first meant both. To show Content Studio to strangers it was set to `public` (2026-12-23):
   the page then listed it under "Open to everyone" although only WireGuard reaches it, and the agent's template
@@ -1214,8 +1226,10 @@ a link.
   deployer is enrolled; nothing yet has gone through it. Not tried: a reboot of node4, and the
   real recording (ElevenLabs and CakeShop), which is the owner's. Found on the way and written down
   as gaps, not changed: the deployer's GitHub token reaches all 31 of the owner's repositories (its
-  right is Actions-read only), and the app container can open connections to the overlay, the LAN and
-  the Internet.
+  right is Actions-read only), and the app container could open connections to the overlay, the LAN and
+  the Internet (closed on 2026-12-28 for the overlay, the LAN and node4's own addresses: `studio-egress`,
+  8 of 8 targets refused from inside the container, each open from node4). The release after it, the admin
+  page for the integrations (`9118c5c`), waits for the owner's write key; the deployer refuses it, unsigned.
 
 ### Outstanding
 
@@ -1231,7 +1245,7 @@ a link.
 | **The company's site** | Live behind the edge since 2026-12-07, public through the router's forward the same day, the administration on the overlay only ([runbook](runbooks/company-site.md)). Left: the kit's check from outside the home; the kit's own "Before launch" gates; its secrets (`settings.env`) into ansible-vault or the recovery bundle; an alert on its backup's age; the owner's confirmation of the legal form and full address. The owner made the first administration account on 2026-12-07. |
 | **TheBulgariaWeLost** | Live and private since 2026-12-07 ([runbook](runbooks/bulgaria-archive.md)). Left: the first administrator (the owner's step); a restore onto the live stack has not been run; whether it goes public is the owner's decision. |
 | **The Cunning Bears' test copy** | Live and public since 2026-12-13 ([runbook](runbooks/cunning-bears-test.md)). Left: the first administrator (the owner's step). It is started by hand, with no role, and has no backup, on purpose. |
-| **Content Studio** | Live and private since 2026-12-22 ([runbook](runbooks/studio.md)). Left, the owner's: read the access code in their own terminal; the write key that lets the signed release commit reach the private repository (until then no release can deploy by itself); the ElevenLabs and CakeShop settings for a real recording; the go-ahead to reboot node4, which has not been tried for this stack; a new GitHub token for three repositories only. Mine, before the real recording: rules in `DOCKER-USER` for what the container may reach. |
+| **Content Studio** | Live and private since 2026-12-22 ([runbook](runbooks/studio.md)). Left, the owner's: read the access code in their own terminal; the write key that lets the signed release commit reach the private repository (until then no release can deploy by itself, and the admin page for the integrations, `9118c5c`, stays undeployed); the ElevenLabs and CakeShop settings for a real recording, and an isolated test shop for the capture (none exists yet, and this account has no access to the shop's host or repository); the go-ahead to reboot node4, which has not been tried for this stack (nor the egress guard's order against Docker's start); a new GitHub token for three repositories only. Done 2026-12-28: rules for what the container may reach ([runbook](runbooks/studio.md#egress-guard)). |
 | **Remote access over WireGuard** | Works for the Windows laptop and the iPhone (2026-12-05, tested from outside the house); the Mac's file is made, not imported ([runbook](runbooks/remote-access.md)). Port 2345 stays open until the owner decides to close it. |
 | **node1 stops on its own** | Ten stops without a shutdown record since 2026-11-05, four of them since 12-05 (12-08, 12-09 twice, 12-11). Most ended in a reboot after two to four minutes; two stayed off until someone powered the machine on, the last for 85 minutes on 2026-12-11 ([incident](#2026-12-11-node1-stopped-and-stayed-off-for-85-minutes)). The disk is fine. The socket it is plugged into, the power supply and memtest86+ are the owner's (plan R2.6); whether the edge stays on this machine is open. |
 | **Backup key offline (`age`), off-site copy** | Design decision on where the key and the off-site copy live. |
