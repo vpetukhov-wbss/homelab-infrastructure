@@ -367,10 +367,11 @@ Each service goes through `/service-onboard`, which produces:
   a release, a pipeline and a private site (the twelfth), and in the alerts, the sticks and the monthly drill
   ([runbook](runbooks/studio.md)). Not done:
   - [ ] A reboot of node4 (the owner's go-ahead) and a restore into the live database.
-  - [ ] The first release through GitHub: the owner adds the write key that `scripts/studio-release.sh setup` makes.
-  - [ ] The real recording: an isolated test shop, its test account, and the restricted ElevenLabs key, in the owner's hands
-    ([runbook](runbooks/studio.md#real-recording)); the admin page for them is in the release `9118c5c`, which waits for the
-    write key above.
+  - [x] The first release through GitHub, 2026-12-29: `44a1a4e` (the signed tree of `9118c5c`, the admin page for the
+    integrations), with the write key the owner added; the session, the project, the videos and the database survived it,
+    and the saved settings survived a restart ([tested](runbooks/studio.md#tested-2026-12-29)).
+  - [ ] The real recording: an isolated test shop, its test account, and the restricted ElevenLabs key, in the owner's hands,
+    set on the admin page `/admin/integrations` ([runbook](runbooks/studio.md#real-recording)).
   - [x] Rules for what its container may reach, 2026-12-28 (the overlay, the LAN and node4's own addresses answered a plain
     connect before; eight of eight targets are refused from inside now, each open from node4;
     [runbook](runbooks/studio.md#egress-guard)). Its first application failed and took Studio down for six minutes
