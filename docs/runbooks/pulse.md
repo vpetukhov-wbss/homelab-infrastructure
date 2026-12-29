@@ -445,7 +445,7 @@ duration, who, whether it began a visit, its country) stay in its memory for the
 **What is kept, and where.** No address, link or browser's name is kept by the count:
 - the counter keeps in memory the digests of today's visitors and the last minute's requests, and on disk
   (`/var/lib/pulse-visits/state.json`) only today's counts, so that a restart loses none; with the places on
-  (planned, below) also the counts of each day by city and kind of network, never an address;
+  (since 2026-12-29, below) also the counts of each day by city and kind of network, never an address;
 - while the counter is away (a restart, a deploy, a node built from scratch), Caddy writes the same shortened
   lines to its own log, which Docker keeps by size (3 × 10 MB), and connects again by itself, at most every
   10 s. Seen on 2026-12-22: when a deploy restarted the counter, 11 lines (10 of them checks) went there in 3.4 s,
@@ -466,9 +466,9 @@ month from the public lists of the five registries (AFRINIC, APNIC, ARIN, LACNIC
 built at deploy. A failed or thin download leaves the table from before. It is where an address is registered,
 not where its user is: a cloud's addresses count for the cloud's country.
 
-**Visits by city and kind of network** (*planned, not deployed*: written and tried on 2026-12-28, off by default;
-it goes live only on the owner's „да“, with `pulse_visit_places: true` in `inventory/group_vars/all/pulse.yml`
-and a [deploy](#deploy)). The owner asked for more than a country after a look at where visitors come from. With
+**Visits by city and kind of network** (**live on node1 since 2026-12-29**, on the owner's „да“:
+`pulse_visit_places: true` in `inventory/group_vars/all/pulse.yml` and a [deploy](#deploy); written and tried on
+2026-12-28). The owner asked for more than a country after a look at where visitors come from. With
 it on, the counter counts each visit (the lab's own are left out) also by the **city its address is listed in**
 and the **kind of network** it belongs to, and keeps nothing that points at a person:
 - *Where it comes from.* DB-IP's two free lists, IP to City Lite and IP to ASN Lite (CC BY 4.0, no account; the
@@ -516,9 +516,13 @@ and the **kind of network** it belongs to, and keeps nothing that points at a pe
   real table and nine made-up lines through its socket: a cloud, a program, an operator, an address of Cato's that the
   geoblock does not list, an address with no network and an IPv6 one came out as expected, the lab's own address was
   left out, and the day's file held no address and no browser's name. The tests (`test_places.py`,
-  `test_visit_places.py`) pass on Python 3.14 and, on node1, 3.10. Not tried: the role's own first run, only its
-  check mode with the switch off (it changes nothing but the new code and the counter's restart that follows it)
-  and on.
+  `test_visit_places.py`) pass on Python 3.14 and, on node1, 3.10.
+- *Live, 2026-12-29.* The role's check mode, then its run on node1 (changed 8: the code, the units, the command,
+  the first build, the names file and one restart of the counter) and on the other three (the code only). The first
+  build took 91 s of CPU and left a table of 44.7 MB (3,198,882 city ranges, 119,823 network ranges); `check` read
+  it back; the counter started with it (its journal names both tables) and holds it mapped; the timer's next run is
+  on 2027-01-05. Within minutes the day's file held its first two visits (146 bytes, no address and no browser's
+  name), and `report` showed them by network, country and city.
 - *Off again.* `pulse_visit_places: false` and a [deploy](#deploy): the timer, its units and the command go, the
   counter stops counting by place at its restart, and the table and the days stay where they are, inert.
 
