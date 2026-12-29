@@ -15,6 +15,7 @@
     <Content Include="../../../agent/src/pulse_agent/transport.py" Link="Fixtures/pulse_agent/transport.py" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../../agent/src/pulse_agent/snapshots.py" Link="Fixtures/pulse_agent/snapshots.py" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../../agent/src/pulse_agent/countries.py" Link="Fixtures/pulse_agent/countries.py" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../../agent/src/pulse_agent/places.py" Link="Fixtures/pulse_agent/places.py" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../../agent/src/pulse_agent/visits_counter.py" Link="Fixtures/pulse_agent/visits_counter.py" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../../agent/src/pulse_agent/collectors/__init__.py" Link="Fixtures/pulse_agent/collectors/__init__.py" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../../agent/src/pulse_agent/collectors/docker.py" Link="Fixtures/pulse_agent/collectors/docker.py" CopyToOutputDirectory="PreserveNewest" />
