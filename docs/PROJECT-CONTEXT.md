@@ -59,13 +59,15 @@ Two more measured facts, both found on 2026-11-21:
 - **node2 has no second data disk.** Its `sdb` is a forgotten Windows 11 installer USB
   stick — a boot-order hazard, not storage. Remove it before node2's next reboot.
 
-**A fifth machine arrived on 2026-12-25 and is not part of the platform yet:** a Dell
-Latitude E6410, a laptop of 2010 with a Core i5 vPro. Its installer stick is ready
-([`installer/README.md`](../installer/README.md)) under the name `node5`. It is not
-installed, and it has no role ([roadmap](roadmap.md#decisions-pending-owner)). Nobody has
-logged in to it, so these facts are the model's, not measured: 2 cores and 4 threads with
-SSE4.2 and AES but **no AVX**, two DDR3 slots for at most 8 GB, gigabit Ethernet. Read its
-RAM, disk and battery on the machine before giving it a role, then add its column above.
+**A fifth machine is prepared and not yet in service:** `node5-gateway`, a Dell Latitude E6410
+(2010), which is to take over node1's gateway role because node1 stops on its own
+([runbook](runbooks/gateway-move.md); add its column above once it does). Measured on
+2026-12-29: Core i5 M520, 2 cores and 4 threads with SSE4.2 and AES, **no AVX**; 3715 MB RAM;
+a 250 GB WD Scorpio Black **HDD** (227 G root, SMART passed, about 720,000 head parks, above the
+usual rating, so watch that count); NIC at 100 Mb/s; battery at about 45% of its design.
+Ubuntu 24.04.5 installed by hand, static at `192.168.0.106`, SSH 2222. Its installer stick
+([`installer/README.md`](../installer/README.md)) did not boot on it from one USB stick; the
+cause is not known.
 
 Four facts from that table drive almost every decision:
 
