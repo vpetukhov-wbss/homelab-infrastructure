@@ -1,0 +1,30 @@
+---
+# Also run on its own by playbooks/gateway-stage.yml, so a new gateway builds before it serves.
+- name: Create the Caddy build directory
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0750"
+  loop:
+    - "{{ stack_dir }}"
+    - "{{ stack_dir }}/caddy-build"
+
+- name: Template the Caddy build
+  ansible.builtin.template:
+    src: caddy.Dockerfile.j2
+    dest: "{{ stack_dir }}/caddy-build/Dockerfile"
+    mode: "0644"
+
+# The tag carries a hash of the inputs (defaults/main.yml), so a changed pin means a
+# missing tag, and only that triggers a build.
+- name: Look for the current Caddy build
+  ansible.builtin.command: docker image inspect --format x {{ edge_caddy_image }}
+  register: edge_caddy_build
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Build Caddy with the Cloudflare plugin (a few minutes on this node)
+  ansible.builtin.command: docker build --tag {{ edge_caddy_image }} {{ stack_dir }}/caddy-build
+  when: edge_caddy_build.rc != 0 and not ansible_check_mode
+  changed_when: true

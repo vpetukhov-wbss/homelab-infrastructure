@@ -48,6 +48,65 @@
   ansible.builtin.debug:
     var: smart_health.stdout_lines
 
+# --- Never sleep -----------------------------------------------------------------
+# A laptop that suspends with its lid closed is a server that is down. The installer
+# stick sets exactly this; a machine installed by hand (node5) does not have it.
+- name: Mask every way to sleep
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    masked: true
+  loop: [sleep.target, suspend.target, hibernate.target, hybrid-sleep.target]
+  become: true
+
+- name: Create logind's drop-in directory
+  ansible.builtin.file:
+    path: /etc/systemd/logind.conf.d
+    state: directory
+    mode: "0755"
+  become: true
+
+- name: Ignore the lid
+  ansible.builtin.copy:
+    dest: /etc/systemd/logind.conf.d/00-homelab-server.conf
+    # Byte for byte what installer/autoinstall/autoinstall.template.yaml writes.
+    content: |
+      [Login]
+      HandleLidSwitch=ignore
+      HandleLidSwitchExternalPower=ignore
+      HandleLidSwitchDocked=ignore
+    mode: "0644"
+  become: true
+  register: logind_conf
+
+# Not a handler: the effective state is read below. Sessions survive a logind restart.
+- name: Restart logind for the lid setting  # noqa: no-handler
+  ansible.builtin.systemd:
+    name: systemd-logind
+    state: restarted
+  become: true
+  when: logind_conf.changed
+
+- name: Read what logind does with the lid and whether sleep is possible
+  ansible.builtin.shell:
+    cmd: |
+      busctl get-property org.freedesktop.login1 /org/freedesktop/login1 \
+        org.freedesktop.login1.Manager HandleLidSwitch HandleLidSwitchExternalPower
+      systemctl is-enabled sleep.target suspend.target hibernate.target hybrid-sleep.target
+      exit 0
+    executable: /bin/bash
+  register: sleep_state
+  changed_when: false
+  check_mode: false
+
+- name: Assert that neither the lid nor anything else suspends the machine
+  ansible.builtin.assert:
+    that: >-
+      sleep_state.stdout_lines ==
+      ['s "ignore"', 's "ignore"', 'masked', 'masked', 'masked', 'masked']
+    fail_msg: "{{ sleep_state.stdout_lines }}"
+    quiet: true
+  when: not ansible_check_mode
+
 # --- Hardware watchdog -----------------------------------------------------------
 # NOT /etc/modules-load.d: systemd-modules-load honours Ubuntu's watchdog blacklist,
 # so the driver silently never loaded at boot (found by rebooting node1, 2026-11-21).

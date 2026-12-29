@@ -1,0 +1,364 @@
+---
+# Move the gateway from one machine to another: quiesce the old one, carry its state across,
+# park it on an address of its own with its services off, and give the new one the gateway's
+# address. Then playbooks/gateway-converge.yml brings the services up from the repository.
+# Rollback is this play with the two swapped and gateway_copy_state=false.
+# Runbook: docs/runbooks/gateway-move.md.
+#
+# The two machines are named in the git-ignored inventory/local.yml, each with its own
+# host-key alias and park address. "node1-gateway" stays the name of the role.
+#
+#   ~/homelab/.venv/bin/ansible-playbook -i ../inventory/hosts.yml -i ../inventory/local.yml \
+#     playbooks/gateway-move.yml \
+#     -e gateway_from=node1-lenovo -e gateway_to=node5-gateway -e gateway_confirmed=true
+
+- name: Check the request
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Require both machines and the go-ahead
+      ansible.builtin.assert:
+        that:
+          - gateway_from is defined and gateway_to is defined and gateway_from != gateway_to
+          - gateway_from in groups['homelab'] and gateway_to in groups['homelab']
+          - gateway_confirmed | default(false) | bool
+        fail_msg: >-
+          Run with -e gateway_from=... -e gateway_to=... -e gateway_confirmed=true
+          (docs/runbooks/gateway-move.md).
+        quiet: true
+
+    - name: Stay clear of the night's exports and backup
+      ansible.builtin.assert:
+        that: now(utc=true).hour not in [23, 0]
+        fail_msg: The exports run at 23:40 UTC and the backup at 00:00; move after 01:00 UTC.
+        quiet: true
+
+- name: Check both machines before touching either
+  hosts: "{{ gateway_from | default('none') }}:{{ gateway_to | default('none') }}"
+  gather_facts: true
+  any_errors_fatal: true
+  vars:
+    gateway_ip: "{{ hostvars['node1-gateway'].lan_address.split('/')[0] }}"
+  tasks:
+    - name: Require that the old machine holds the gateway's address and the new one does not
+      ansible.builtin.assert:
+        that: (gateway_ip in ansible_facts.all_ipv4_addresses) == (inventory_hostname == gateway_from)
+        fail_msg: "{{ inventory_hostname }} has {{ ansible_facts.all_ipv4_addresses }}"
+        quiet: true
+
+    - name: Require that nothing else holds the park address
+      ansible.builtin.command: ping -c 2 -W 1 {{ gateway_park_address.split('/')[0] }}
+      register: gateway_park_taken
+      changed_when: false
+      failed_when: gateway_park_taken.rc == 0
+      when: gateway_park_address.split('/')[0] not in ansible_facts.all_ipv4_addresses
+
+    - name: Require the gateway's images on the new machine
+      ansible.builtin.command: docker image inspect --format x {{ item }}
+      loop:
+        - "{{ image_vault }}"
+        - "{{ image_sftp }}"
+        - "{{ rabbitmq_image }}"
+        - "{{ image_redis }}"
+      changed_when: false
+      become: true
+      when: inventory_hostname == gateway_to
+
+    - name: Look for the Caddy build on the new machine
+      ansible.builtin.command: docker images --quiet homelab/caddy
+      register: gateway_caddy
+      changed_when: false
+      become: true
+      when: inventory_hostname == gateway_to
+
+    - name: Require the Caddy build
+      ansible.builtin.assert:
+        that: gateway_caddy.stdout | length > 0
+        fail_msg: No homelab/caddy image; run playbooks/gateway-stage.yml first.
+        quiet: true
+      when: inventory_hostname == gateway_to
+
+- name: A last backup of the old machine
+  hosts: "{{ gateway_from | default('none') }}"
+  gather_facts: false
+  any_errors_fatal: true
+  tasks:
+    # The backup counts exports older than a few hours as missing, and node3 makes them at night.
+    - name: Make node3 export a fresh set first
+      ansible.builtin.systemd_service:
+        name: homelab-exports.service
+        state: started
+      delegate_to: "{{ groups['data_replica'][0] }}"
+      become: true
+      when: gateway_copy_state | default(true) | bool
+
+    - name: Run the nightly backup now
+      ansible.builtin.systemd_service:
+        name: homelab-backup.service
+        state: started
+      become: true
+      when: gateway_copy_state | default(true) | bool
+
+- name: Stop everything that writes on the old machine (downtime starts)
+  hosts: "{{ gateway_from | default('none') }}"
+  gather_facts: false
+  any_errors_fatal: true
+  tasks:
+    - name: Find the homelab timers and services  # noqa: command-instead-of-module
+      ansible.builtin.command: >-
+        systemctl list-unit-files --no-legend --plain
+        homelab-*.timer pulse-*.timer lsyncd.service pulse-visits.service homelab-netconsole.service
+        homelab-geoblock.service
+      register: gateway_units
+      changed_when: false
+      failed_when: gateway_units.rc not in [0, 1]
+
+    # systemctl itself: lsyncd is a SysV unit, which the systemd module does not disable.
+    - name: Stop and disable them  # noqa: command-instead-of-module
+      ansible.builtin.command: systemctl disable --now {{ item.split() | first }}
+      loop: "{{ gateway_units.stdout_lines }}"
+      loop_control:
+        label: "{{ item.split() | first }}"
+      become: true
+      changed_when: true
+
+    # Stopped, not removed: with restart=unless-stopped they stay down.
+    - name: Stop the containers
+      ansible.builtin.shell:
+        cmd: set -o pipefail && docker ps --quiet | xargs --no-run-if-empty docker stop --time 60
+        executable: /bin/bash
+      become: true
+      changed_when: true
+
+    - name: Assert that no container runs
+      ansible.builtin.command: docker ps --quiet
+      register: gateway_running
+      changed_when: false
+      failed_when: gateway_running.stdout | length > 0
+      become: true
+
+- name: Carry the state across
+  hosts: "{{ gateway_from | default('none') }}"
+  gather_facts: false
+  any_errors_fatal: true
+  vars:
+    gateway_stash: /run/homelab-move          # tmpfs on both machines and the controller
+    gateway_local_stash: "/run/user/{{ lookup('ansible.builtin.pipe', 'id -u') }}/homelab-move"
+    gateway_stack: "/home/{{ ansible_user }}/stacks/edge"
+    gateway_parts: [edge.tar, sentinel.tar, caddy.tar, visits.tar, backups.tar, wg1.private, SHA256SUMS]
+  tasks:
+    - name: Archive, move and restore  # noqa: name[template]
+      when: gateway_copy_state | default(true) | bool
+      become: true
+      # --diff would print wg1's private key as it is copied.
+      diff: false
+      block:
+        - name: Create the stash on the old machine
+          ansible.builtin.file:
+            path: "{{ gateway_stash }}"
+            state: directory
+            mode: "0700"
+
+        - name: Find Caddy's data volume
+          ansible.builtin.command: docker volume inspect --format {% raw %}'{{.Mountpoint}}'{% endraw %} edge_caddy_data
+          register: gateway_caddy_volume
+          changed_when: false
+
+        # sentinel.conf carries the Sentinel's id; a new id on the same address would leave the
+        # old entry in the other two. The visit counter's geo tables are left out (built again).
+        - name: Archive Vault, SFTP, Sentinel, the certificates, the visit counts, the backups and wg1's key
+          ansible.builtin.shell:
+            cmd: |
+              set -euo pipefail
+              umask 077
+              tar --numeric-owner -cpf {{ gateway_stash }}/edge.tar -C {{ gateway_stack }} \
+                vault-data vault-tls sftp_data sftp_hostkeys
+              tar --numeric-owner -cpf {{ gateway_stash }}/sentinel.tar -C /home/{{ ansible_user }}/stacks/sentinel conf
+              tar --numeric-owner -cpf {{ gateway_stash }}/caddy.tar -C {{ gateway_caddy_volume.stdout }} .
+              tar --numeric-owner -cpf {{ gateway_stash }}/visits.tar -C /var/lib/pulse-visits \
+                --exclude=./countries-v4.txt --exclude=./places-v4.bin .
+              tar --numeric-owner -cpf {{ gateway_stash }}/backups.tar -C /home/{{ ansible_user }}/backups .
+              cp /etc/wireguard/wg1.private {{ gateway_stash }}/wg1.private
+              cd {{ gateway_stash }}
+              sha256sum edge.tar sentinel.tar caddy.tar visits.tar backups.tar wg1.private > SHA256SUMS
+            executable: /bin/bash
+          changed_when: true
+
+        - name: Bring the archives to the controller's memory
+          ansible.builtin.fetch:
+            src: "{{ gateway_stash }}/{{ item }}"
+            dest: "{{ gateway_local_stash }}/"
+            flat: true
+          loop: "{{ gateway_parts }}"
+
+        - name: Create the stash on the new machine
+          ansible.builtin.file:
+            path: "{{ gateway_stash }}"
+            state: directory
+            mode: "0700"
+          delegate_to: "{{ gateway_to }}"
+
+        - name: Copy them to the new machine
+          ansible.builtin.copy:
+            src: "{{ gateway_local_stash }}/{{ item }}"
+            dest: "{{ gateway_stash }}/{{ item }}"
+            mode: "0600"
+          loop: "{{ gateway_parts }}"
+          delegate_to: "{{ gateway_to }}"
+
+        - name: Restore them there
+          ansible.builtin.shell:
+            cmd: |
+              set -euo pipefail
+              cd {{ gateway_stash }}
+              sha256sum --check --quiet SHA256SUMS
+              install -d -o {{ ansible_user }} -g {{ ansible_user }} -m 0750 \
+                /home/{{ ansible_user }}/stacks {{ gateway_stack }}
+              for d in vault-data vault-tls sftp_data sftp_hostkeys; do
+                if [ -e {{ gateway_stack }}/$d ]; then
+                  mv {{ gateway_stack }}/$d {{ gateway_stack }}/$d.before-move.$(date +%s)
+                fi
+              done
+              tar --numeric-owner -xpf edge.tar -C {{ gateway_stack }}
+              install -d -o {{ ansible_user }} -g {{ ansible_user }} -m 0750 \
+                /home/{{ ansible_user }}/stacks/sentinel
+              if [ -e /home/{{ ansible_user }}/stacks/sentinel/conf ]; then
+                mv /home/{{ ansible_user }}/stacks/sentinel/conf \
+                  /home/{{ ansible_user }}/stacks/sentinel/conf.before-move.$(date +%s)
+              fi
+              tar --numeric-owner -xpf sentinel.tar -C /home/{{ ansible_user }}/stacks/sentinel
+              docker volume create --label com.docker.compose.project=edge \
+                --label com.docker.compose.volume=caddy_data edge_caddy_data >/dev/null
+              volume=$(docker volume inspect --format {% raw %}'{{.Mountpoint}}'{% endraw %} edge_caddy_data)
+              find "$volume" -mindepth 1 -delete
+              tar --numeric-owner -xpf caddy.tar -C "$volume"
+              # Root's for now: the counter's unit takes it over (the converge asserts it).
+              install -d -m 0750 /var/lib/pulse-visits
+              tar -xpf visits.tar -C /var/lib/pulse-visits
+              chown root:root /var/lib/pulse-visits
+              install -d -m 0700 /home/{{ ansible_user }}/backups /etc/wireguard
+              tar -xpf backups.tar -C /home/{{ ansible_user }}/backups
+              install -m 0600 wg1.private /etc/wireguard/wg1.private
+            executable: /bin/bash
+          delegate_to: "{{ gateway_to }}"
+          changed_when: true
+
+      always:
+        - name: Remove the stash from both machines
+          ansible.builtin.file:
+            path: "{{ gateway_stash }}"
+            state: absent
+          loop: "{{ [gateway_from, gateway_to] }}"
+          delegate_to: "{{ item }}"
+
+        - name: Remove the stash from the controller
+          ansible.builtin.file:
+            path: "{{ gateway_local_stash }}"
+            state: absent
+          delegate_to: localhost
+          become: false
+
+- name: Park the old machine with its services off
+  hosts: "{{ gateway_from | default('none') }}"
+  gather_facts: true
+  any_errors_fatal: true
+  tasks:
+    # Masked, not only disabled: docker.service wants wg-quick@wg1, so any start of Docker
+    # would bring up a second copy of the gateway's identity. Docker itself stays on: its
+    # containers were stopped by hand and stay so (restart: unless-stopped), and a move
+    # back needs it. The converge unmasks wg1 on the machine that gets the role.
+    - name: Turn WireGuard off and keep it off
+      ansible.builtin.systemd_service:
+        name: wg-quick@wg1.service
+        state: stopped
+        enabled: false
+        masked: true
+      become: true
+
+    - name: Move it to its park address
+      ansible.builtin.include_role:
+        name: lan_address
+      vars:
+        lan_address: "{{ gateway_park_address }}"
+        lan_address_move: true
+        lan_gateway: "{{ hostvars['node1-gateway'].lan_gateway }}"
+
+- name: Give the new machine the gateway's address
+  hosts: "{{ gateway_to | default('none') }}"
+  gather_facts: true
+  any_errors_fatal: true
+  tasks:
+    - name: Make sure Docker runs and starts at boot
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        state: started
+        enabled: true
+      loop: [docker.socket, docker.service]
+      become: true
+
+    - name: Move it to the gateway's address
+      ansible.builtin.include_role:
+        name: lan_address
+      vars:
+        lan_address: "{{ hostvars['node1-gateway'].lan_address }}"
+        lan_address_move: true
+        lan_gateway: "{{ hostvars['node1-gateway'].lan_gateway }}"
+
+# Right after the address, before anything that could stop the play: the converge connects
+# under node1-gateway, and ssh would refuse the new machine while the old key is pinned.
+- name: Let the gateway's host-key name follow the new machine
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Read the keys pinned for the new machine
+      ansible.builtin.command: ssh-keygen -F {{ hostvars[gateway_to].gateway_key_alias }}
+      register: gateway_keys
+      changed_when: false
+
+    - name: Forget the old machine's keys under the role's name
+      ansible.builtin.known_hosts:
+        name: node1-gateway
+        state: absent
+
+    - name: Pin the new machine's keys under it
+      ansible.builtin.known_hosts:
+        name: node1-gateway
+        key: "node1-gateway {{ item.split()[1] }} {{ item.split()[2] }}"
+      loop: "{{ gateway_keys.stdout_lines | reject('match', '^#') | list }}"
+      loop_control:
+        label: "{{ item.split()[1] }}"
+
+# The router and the servers must learn the new hardware address for the old IP. With an
+# empty neighbour table the new machine asks for each of them from that address, and they
+# learn it from the question; with an old entry it would not ask, and they would keep
+# answering the old machine. A silent one is reported, not fatal: the move is done.
+- name: Announce the new machine
+  hosts: "{{ gateway_to | default('none') }}"
+  gather_facts: false
+  tasks:
+    - name: Forget the neighbours learnt before the move
+      ansible.builtin.command: ip neigh flush all
+      changed_when: true
+      become: true
+
+    - name: Reach the router and the servers from the new address
+      ansible.builtin.command: ping -c 2 -W 2 {{ item }}
+      loop:
+        - "{{ hostvars['node1-gateway'].lan_gateway }}"
+        - "{{ hostvars['node2'].ansible_host }}"
+        - "{{ hostvars['node3-data'].ansible_host }}"
+        - "{{ controller_lan_ip }}"
+      register: gateway_reach
+      until: gateway_reach is success
+      retries: 10
+      delay: 3
+      changed_when: false
+      ignore_errors: true
+
+    - name: Next
+      ansible.builtin.debug:
+        msg: >-
+          {{ inventory_hostname }} holds the gateway's address. Now, with the normal inventory:
+          ansible-playbook playbooks/gateway-converge.yml

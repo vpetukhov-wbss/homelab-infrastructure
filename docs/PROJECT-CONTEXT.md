@@ -861,8 +861,25 @@ booted without a watchdog. The role now asks which driver owns `watchdog0`.
   database and the files of one moment; the container check of `alerts` sees "paused" if its sample falls
   inside, and then "recovered". Known for TheBulgariaWeLost and now Studio, accepted for seconds a night.
 
+### An active unit does not mean its routes are there
+
+`homelab-overlay-guard` is a oneshot that stays `active` after it has run. `systemd-networkd`
+removes routes it did not create whenever it restarts or configures a link again, so the
+guard's `unreachable` routes disappeared while the unit kept reading `active`: on node2,
+node3 and node4 at different times since 2026-12-15, and on node5 five minutes after it was
+installed, when an update restarted networkd. The `firewall` role now sets
+`ManageForeignRoutes=no` and restarts the guard when a route is missing
+([posture](security/posture.md#known-gaps) says which hosts have that). Ask for the effect
+(`ip route show type unreachable`), not for the unit.
+
 ### Toolchain mechanics
 
+- **A branch deployed but not merged is undone by the next run from `main`.** node4's guard
+  carried a rule of `feat/route-racoon-edge` (2026-12-29); `security.yml` from `main` would
+  have removed it and opened the port to the whole overlay. Run a fleet-wide playbook with
+  `--check` first, and read what it would change on the hosts you did not mean.
+- **`-e flag=true` is the string "true".** ansible-core refuses a string as a condition, so
+  `when: flag` fails where `when: flag | bool` works.
 - **Run ansible from `ansible/`.** `ansible.cfg` points at `../inventory/hosts.yml`;
   the real inventory lives at the **repository root**, not under `ansible/`.
 - **Ansible ad-hoc `-a` chokes on Docker Go templates** (`{{.Names}}`) because Jinja

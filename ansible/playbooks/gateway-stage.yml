@@ -1,0 +1,182 @@
+---
+# Prepare the machine that takes over the gateway, without touching any other node
+# (docs/runbooks/gateway-move.md). Safe to run again. From ansible/, with the staging
+# inventory on top of the real one (group gateway_new):
+#   ~/homelab/.venv/bin/ansible-playbook -i ../inventory/hosts.yml -i ../inventory/local.yml \
+#     playbooks/gateway-stage.yml
+#
+# It gets no WireGuard here: at the move it takes over node1's identity. Until then nothing
+# on it may talk to 10.44.0.x, a range that also exists inside the ISP; the overlay guard
+# makes it unreachable. wg-quick@wg1 shows as failed until the move (Docker asks for it).
+
+# The gateway listens on 2222 (node1 does, and the owner's devices use it). The installer
+# sets it with --ssh-port; this is that for a machine installed by hand, under a dead-man
+# timer that brings back port 22 if the new one cannot be reached.
+- name: Listen on the gateway's SSH port
+  hosts: gateway_new
+  gather_facts: false
+  tasks:
+    - name: Look for sshd on the inventory's port
+      ansible.builtin.command: timeout 5 bash -c '</dev/tcp/{{ ansible_host }}/{{ ansible_port }}'
+      delegate_to: localhost
+      register: gateway_port_open
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Move sshd there from 22
+      when: gateway_port_open.rc != 0
+      block:
+        - name: Talk to it on 22 until then
+          ansible.builtin.set_fact:
+            gateway_port: "{{ ansible_port }}"
+            ansible_port: 22
+
+        - name: Let the local network reach the new port
+          community.general.ufw:
+            rule: allow
+            from_ip: "{{ lan_cidr }}"
+            port: "{{ gateway_port }}"
+            proto: tcp
+          become: true
+
+        - name: Set the port
+          ansible.builtin.copy:
+            dest: /etc/ssh/sshd_config.d/00-homelab-port.conf
+            content: |
+              Port {{ gateway_port }}
+            mode: "0644"
+          become: true
+
+        - name: Check the configuration
+          ansible.builtin.command: sshd -t
+          changed_when: false
+          become: true
+
+        - name: Arm the way back
+          ansible.builtin.command: >-
+            systemd-run --collect --unit=homelab-ssh-rollback --on-active=180 sh -c
+            'rm -f /etc/ssh/sshd_config.d/00-homelab-port.conf; systemctl enable --now ssh.socket;
+            systemctl restart ssh.service'
+          changed_when: true
+          become: true
+
+        # Classic ssh.service instead of socket activation, as the installer does.
+        - name: Restart sshd on the new port  # noqa: command-instead-of-module
+          ansible.builtin.shell: >-
+            systemctl disable --now ssh.socket && systemctl enable ssh.service
+            && systemctl restart ssh.service
+          changed_when: true
+          become: true
+
+        - name: Follow it
+          ansible.builtin.set_fact:
+            ansible_port: "{{ gateway_port }}"
+
+        - name: Drop the connection to the old port
+          ansible.builtin.meta: reset_connection
+
+        - name: Reach it on the new port
+          ansible.builtin.wait_for_connection:
+            timeout: 60
+
+        - name: Disarm the way back
+          ansible.builtin.systemd_service:
+            name: homelab-ssh-rollback.timer
+            state: stopped
+          become: true
+
+        - name: Close port 22 to the local network
+          community.general.ufw:
+            rule: allow
+            from_ip: "{{ lan_cidr }}"
+            port: "22"
+            proto: tcp
+            delete: true
+          become: true
+
+- name: Close password logins and filter inbound first
+  hosts: gateway_new
+  gather_facts: true
+  pre_tasks:
+    - name: The owner's devices log in here as on the other servers
+      ansible.posix.authorized_key:
+        user: "{{ ansible_user }}"
+        key: "{{ item }}"
+      loop: "{{ owner_ssh_public_keys }}"
+  roles:
+    - ssh_hardening
+    - firewall
+    - fail2ban
+
+- name: Updates, base packages, Docker, host hardening
+  hosts: gateway_new
+  gather_facts: true
+  pre_tasks:
+    - name: Install pending updates before it carries anything
+      ansible.builtin.apt:
+        upgrade: dist
+        update_cache: true
+      become: true
+  roles:
+    - docker
+    - base_packages
+    - host_hardening
+    - lxd_disabled
+
+- name: Fetch the images and build Caddy ahead of the move
+  hosts: gateway_new
+  gather_facts: true
+  vars:
+    stack_dir: "/home/{{ ansible_user }}/stacks/edge"
+  tasks:
+    # The docker group, added above, needs a new login.
+    - name: Start a new SSH session
+      ansible.builtin.meta: reset_connection
+
+    - name: Pull the gateway's pinned images
+      ansible.builtin.command: docker pull {{ item }}
+      loop:
+        - "{{ image_vault }}"
+        - "{{ image_sftp }}"
+        - "{{ rabbitmq_image }}"
+        - "{{ image_redis }}"
+      register: gateway_pulled
+      changed_when: "'Downloaded newer image' in gateway_pulled.stdout"
+
+    - name: Build Caddy
+      ansible.builtin.include_role:
+        name: edge
+        tasks_from: caddy-build
+
+    - name: Read the failed units  # noqa: command-instead-of-module
+      ansible.builtin.command: systemctl --failed --no-legend --plain --no-pager
+      register: gateway_failed
+      changed_when: false
+
+    - name: Assert that nothing failed but the WireGuard that comes with the move
+      ansible.builtin.assert:
+        that: >-
+          gateway_failed.stdout_lines | map('split') | map('first')
+          | difference(['wg-quick@wg1.service']) | length == 0
+        fail_msg: "{{ gateway_failed.stdout_lines }}"
+        quiet: true
+
+# A DHCP address could change before the move. The park address is outside the router's pool,
+# and the change rehearses, on the hardware, what the move does with the gateway's address.
+- name: Give it a fixed address of its own until the move
+  hosts: gateway_new
+  gather_facts: true
+  tasks:
+    - name: Move it to its park address
+      ansible.builtin.include_role:
+        name: lan_address
+      vars:
+        lan_address: "{{ gateway_park_address }}"
+        lan_address_move: true
+
+    - name: Say where it is now
+      ansible.builtin.debug:
+        msg: >-
+          {{ inventory_hostname }} is at {{ gateway_park_address.split('/')[0] }}; set that as
+          its ansible_host in inventory/local.yml.

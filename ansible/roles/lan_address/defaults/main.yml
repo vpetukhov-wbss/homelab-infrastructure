@@ -16,6 +16,11 @@ lan_ipv6: true
 # aside to <path>.pre-homelab, which netplan and networkd ignore, and restored by the
 # rollback script.
 lan_address_superseded: []
+# true moves the host to lan_address instead of pinning the one it holds (the gateway move,
+# docs/runbooks/gateway-move.md): the address must be free, and Ansible follows it there.
+lan_address_move: false
+# Asked from the new address right after a move, so that they learn who holds it now.
+lan_address_announce: "{{ [lan_gateway] + ([controller_lan_ip] if controller_lan_ip is defined else []) }}"
 # If the host stops answering after the change, it reverts to its previous network
 # configuration after this many seconds.
 lan_address_rollback_seconds: 180
