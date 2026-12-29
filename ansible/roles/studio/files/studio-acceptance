@@ -308,8 +308,16 @@ def screens():
             continue
         text += script
         queue += [n for n in re.findall(r"[./]((?:chunk|main)-[A-Za-z0-9_-]+\.js)", script) if n not in seen]
+    def carries(route):
+        # Since web 248b1e9 the client builds the disconnect route from its parts ("/" + kind + "/disconnect")
+        # and calls it with the provider's name: that call counts as the route.
+        if route in text:
+            return True
+        kind, _, action = route.partition("/")
+        return f'"/{action}"' in text and re.search(rf'{action}\([^)]*"{kind}"\)', text) is not None
+
     missing = [route for route in ("elevenlabs/voices", "cakeshop/check", "cakeshop/login", "elevenlabs/disconnect")
-               if route not in text]
+               if not carries(route)]
     check(not missing, f"the client's {len(seen)} scripts carry the screens' API routes" +
           (f" (missing: {', '.join(missing)})" if missing else ""))
 

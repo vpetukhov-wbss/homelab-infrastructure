@@ -575,8 +575,8 @@ Pulse; a failed write never stops a deploy.
 ### Content Studio
 
 WBSS Content Studio, the owner's video studio (one user, one worker, its own PostgreSQL 17), has run on node4 since
-2026-12-22 at the private repository's release `cc19596` ([runbook](../runbooks/studio.md)). What stands in front of it,
-checked on the live system that day:
+2026-12-22 at the private repository's release `cc19596`, and since 2026-12-29 at `44a1a4e` ([runbook](../runbooks/studio.md)).
+What stands in front of it, checked on the live system on 2026-12-22:
 
 - **One port, one peer.** `10.44.0.4:5187/tcp`, Docker-published. The [overlay guard](#the-overlay-guard--the-control-that-actually-keeps-services-private)
   drops every source on `wg1` but node1's Caddy; ufw has no rule for it (Docker's publishing bypasses ufw). The app's own check
@@ -620,10 +620,10 @@ checked on the live system that day:
   public Services and Pipelines screens under the alias `studio` (containers, memory, a 7-character commit, successful
   releases only), as the company site's do. The Compose project and container names show only in the owner's view.
 
-**Proposed, not made:** the private repository's own merges are made in GitHub's page and signed by GitHub, which the
+**In use since 2026-12-29:** the private repository's own merges are made in GitHub's page and signed by GitHub, which the
 deployer refuses, so a release is a signed commit with `main`'s tree on top, pushed by `scripts/studio-release.sh` with a
-**write** deploy key for that one repository (`~/.ssh/github-studio-release`, no passphrase, the owner's account). Once the
-owner adds its public half, any process of that account can push to that repository's `main`; the release key's signature
+**write** deploy key for that one repository (`~/.ssh/github-studio-release`, no passphrase, the owner's account). The owner
+added its public half on 2026-12-29, so any process of that account can push to that repository's `main`; the release key's signature
 and CI still gate what deploys, and the key reaches no other repository. The same account already holds the release key, the
 vault password and sudo, so this is no new reach on node4.
 

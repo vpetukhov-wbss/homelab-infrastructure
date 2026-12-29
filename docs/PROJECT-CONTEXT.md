@@ -1223,13 +1223,15 @@ a link.
   encrypted copy of the data and, apart, of the keys goes to node3 and the four sticks, and the drill
   restored it into a throwaway stack in 12 s. A failed release goes back by itself (tested with
   fake releases). Pulse shows it (application, release, pipeline, a private site) and node4's
-  deployer is enrolled; nothing yet has gone through it. Not tried: a reboot of node4, and the
+  deployer is enrolled; nothing had gone through it by then. Not tried: a reboot of node4, and the
   real recording (ElevenLabs and CakeShop), which is the owner's. Found on the way and written down
   as gaps, not changed: the deployer's GitHub token reaches all 31 of the owner's repositories (its
   right is Actions-read only), and the app container could open connections to the overlay, the LAN and
   the Internet (closed on 2026-12-28 for the overlay, the LAN and node4's own addresses: `studio-egress`,
-  8 of 8 targets refused from inside the container, each open from node4). The release after it, the admin
-  page for the integrations (`9118c5c`), waits for the owner's write key; the deployer refuses it, unsigned.
+  8 of 8 targets refused from inside the container, each open from node4). The deployer refused the next
+  merge (`9118c5c`, the admin page for the integrations), unsigned; its signed release `44a1a4e` went
+  through GitHub and the deployer on 2026-12-29 with the owner's write key, and the session, the files and
+  the settings survived the switch and a restart.
 
 ### Outstanding
 
@@ -1245,7 +1247,7 @@ a link.
 | **The company's site** | Live behind the edge since 2026-12-07, public through the router's forward the same day, the administration on the overlay only ([runbook](runbooks/company-site.md)). Left: the kit's check from outside the home; the kit's own "Before launch" gates; its secrets (`settings.env`) into ansible-vault or the recovery bundle; an alert on its backup's age; the owner's confirmation of the legal form and full address. The owner made the first administration account on 2026-12-07. |
 | **TheBulgariaWeLost** | Live and private since 2026-12-07 ([runbook](runbooks/bulgaria-archive.md)). Left: the first administrator (the owner's step); a restore onto the live stack has not been run; whether it goes public is the owner's decision. |
 | **The Cunning Bears' test copy** | Live and public since 2026-12-13 ([runbook](runbooks/cunning-bears-test.md)). Left: the first administrator (the owner's step). It is started by hand, with no role, and has no backup, on purpose. |
-| **Content Studio** | Live and private since 2026-12-22 ([runbook](runbooks/studio.md)). Left, the owner's: read the access code in their own terminal; the write key that lets the signed release commit reach the private repository (until then no release can deploy by itself, and the admin page for the integrations, `9118c5c`, stays undeployed); the ElevenLabs and CakeShop settings for a real recording, and an isolated test shop for the capture (none exists yet, and this account has no access to the shop's host or repository); the go-ahead to reboot node4, which has not been tried for this stack (nor the egress guard's order against Docker's start); a new GitHub token for three repositories only. Done 2026-12-28: rules for what the container may reach ([runbook](runbooks/studio.md#egress-guard)). |
+| **Content Studio** | Live and private since 2026-12-22 ([runbook](runbooks/studio.md)). Left, the owner's: read the access code in their own terminal; the ElevenLabs and CakeShop settings for a real recording, on the admin page `/admin/integrations` (live since 2026-12-29, release `44a1a4e`), and an isolated test shop for the capture (none exists yet, and this account has no access to the shop's host or repository); the go-ahead to reboot node4, which has not been tried for this stack (nor the egress guard's order against Docker's start); a new GitHub token for three repositories only. Done 2026-12-28: rules for what the container may reach ([runbook](runbooks/studio.md#egress-guard)). |
 | **Remote access over WireGuard** | Works for the Windows laptop and the iPhone (2026-12-05, tested from outside the house); the Mac's file is made, not imported ([runbook](runbooks/remote-access.md)). Port 2345 stays open until the owner decides to close it. |
 | **node1 stops on its own** | Ten stops without a shutdown record since 2026-11-05, four of them since 12-05 (12-08, 12-09 twice, 12-11). Most ended in a reboot after two to four minutes; two stayed off until someone powered the machine on, the last for 85 minutes on 2026-12-11 ([incident](#2026-12-11-node1-stopped-and-stayed-off-for-85-minutes)). The disk is fine. The socket it is plugged into, the power supply and memtest86+ are the owner's (plan R2.6); whether the edge stays on this machine is open. |
 | **Backup key offline (`age`), off-site copy** | Design decision on where the key and the off-site copy live. |

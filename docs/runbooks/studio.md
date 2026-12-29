@@ -5,14 +5,17 @@
 `https://studio.homelab.<domain>/produce`, only from the overlay and the owner's devices. Checked along the owner's
 path on the same day: sign-in, a saved project and four test videos in simulation mode, the files and the session
 surviving a recreate, an encrypted backup restored by the drill, and the way back of a failed release (below,
-[Tested](#tested-2026-12-22)). **Not tested:** a reboot of node4, and a release that goes through GitHub (the owner has
-not yet added the key that signs it, [Releasing](#releasing)). **Not done:** the real recording (ElevenLabs and
+[Tested](#tested-2026-12-22)). **Not tested:** a reboot of node4. **Not done:** the real recording (ElevenLabs and
 CakeShop settings, [Real recording](#real-recording)).
 
+**2026-12-29:** the first release through GitHub is live: `44a1a4e`, a signed commit with the tree of `9118c5c` (the
+private repository's #132, the admin page for the integrations; web client `248b1e9`). It went from the push to running in
+about ten minutes, the switch itself took 12 s, and the session, the project, the four test videos and the database survived
+it ([Tested (2026-12-29)](#tested-2026-12-29)).
+
 **2026-12-28:** the [egress guard](#egress-guard) is deployed and was tested along the attacker's path: the containers can no
-longer open the overlay, the LAN or node4's own addresses. The release after `cc19596` (the admin page for the integrations,
-`9118c5c` on the private repository's `main`) is **not deployed**: the deployer refuses it because GitHub's merge carries no
-SSH signature, and the signed release waits for the owner's write key ([Releasing](#releasing)). Applying the guard the first
+longer open the overlay, the LAN or node4's own addresses. The deployer refused `9118c5c` (GitHub's merge carries no SSH
+signature); its signed release `44a1a4e` followed on 2026-12-29 ([Releasing](#releasing)). Applying the guard the first
 time failed and took Studio down for about six minutes; what happened, and what stops it from happening again, is in
 [Tested (2026-12-28)](#tested-2026-12-28).
 
@@ -193,8 +196,9 @@ scripts/studio-release.sh release    # shows what goes live, asks, signs, checks
 The script reads the repository's name from the deployer's own settings, so it is in no file of this repository. It refuses a
 tip that does not descend from the running commit and never pushes with force. Tested against a local origin with the real
 release key (it signs, the deployer's `allowed_signers` accepts the commit, a tip that is already signed is left alone, a
-running commit that is not an ancestor is refused, a bad name is refused); **not yet against GitHub**, because the owner
-has not added the write key.
+running commit that is not an ancestor is refused, a bad name is refused), and against GitHub on 2026-12-29: `44a1a4e`
+(3 commits, 24 files, no change to `compose.yaml`, no new migration) was pushed at 13:23 UTC, CI passed, and node4 built
+it in two and a half minutes and switched at 13:33.
 
 Then, within about five minutes of CI turning green, node4 builds the image (about six minutes, even for a commit with the
 same tree: the revision label is the commit), waits for an idle moment, dumps the database and switches.
@@ -273,24 +277,25 @@ with the project's local voice, and the downloads are in "Резултати".
 
 ## Real recording
 
-**Not done, and not needed to accept the infrastructure.** What it takes, from the project's `infra/local/START-BG.md` and
-`docs/operations/pilot.md`, is the owner's, in this order:
+**Not done, and not needed to accept the infrastructure.** Since `44a1a4e` the settings are made in the browser, over
+WireGuard, at `/admin/integrations` (**Интеграции**), and kept in a protected file in the media volume, encrypted with the key
+ring in the keys volume: the backup carries both. The project's `infra/local/START-BG.md` section 4 is the guide. In this
+order, all of it the owner's:
 
-1. A separate test shop for CakeShop Commerce, isolated from real customers, payments, messages and production, with a test
-   shopkeeper account that has the role **Shopkeeper** only and a second factor. The project's guide section 2 is for the
-   shop's administrator.
-2. In ElevenLabs a restricted API key (Text to Speech and Voices read, with a credit limit) and one voice ID for BG and one for
-   EN (the same voice may serve both).
-3. On a trusted computer with a browser: the same commit of the private repository, Python 3.12 and Playwright 1.62.0 in a
-   virtual environment, then `python -I -B infra/homelab/prepare-connect.py /absolute/path/to/a-new-private-folder`. It opens
-   the browser for the shop sign-in and its second factor and for the voice consent, and writes `production.json` and
-   `storage-state.json`.
-4. Only those two files go to `/srv/studio/private/` on node4 over SSH or SFTP; the folder on the computer is deleted
-   afterwards. Then the app's user gets read access, and Studio alone restarts:
-   `uid=$(docker compose exec -T studio id -u); setfacl -m "u:$uid:r" private/production.json private/storage-state.json;
-   docker compose restart studio`, in `/srv/studio`, with no run going.
-5. The shop session is short-lived: sign out of the test account when done, and do not keep `storage-state.json`. The backup
-   leaves it out on purpose and keeps `production.json` (which holds the ElevenLabs key) encrypted in the keys file.
+1. A separate test shop for CakeShop Commerce, isolated from real customers, payments, messages and production, that sends
+   the `x-wbss-stage` header, with a test account that has the role **Shopkeeper** only and a second factor. Studio refuses
+   the shared staging and refuses a seller login until isolation is confirmed.
+2. In ElevenLabs a restricted API key (Text to Speech and Voices read, with a credit limit).
+3. In Studio, within 15 minutes of signing in: the shop's address and the test product, **Запази магазина**, **Провери
+   магазина**; the isolation box only once the isolation is confirmed independently; the shopkeeper's login and its six-digit
+   code; the key, **Зареди гласовете**, a voice for BG and one for EN, **Провери и запази**.
+4. **Създай видео → Тестов магазин → Провери връзките.** A restart of Studio ends the shop session: log in to the shop again.
+
+**The older way**, from the project's `docs/operations/pilot.md`, is only for a build without the page: a helper on a trusted
+computer with a browser (`infra/homelab/prepare-connect.py`, Python 3.12 and Playwright 1.62.0) writes `production.json` and
+`storage-state.json`, and only those two files go to `/srv/studio/private/` over SSH or SFTP, readable by the app's user
+(`setfacl -m "u:$uid:r"`), then `docker compose restart studio` with no run going. A setting made on the page overrides those
+files, and disconnecting a provider on the page blocks them too. The backup leaves `storage-state.json` out on purpose.
 
 The first paid capture is the owner's decision at the page ("Запиши и озвучи"): it confirms a test order and speech
 credits. Nothing in this deployment starts one.
@@ -363,13 +368,30 @@ On node4. None of these used a real shop, a real voice or a credit.
   follow the network's own bridge, the way back made to recreate the containers, and the journal got a line saying what was done by
   hand.
 
+## Tested (2026-12-29)
+
+The release `44a1a4e` on node4, through the edge by its name. No real shop, no real voice, no credit.
+
+- **Before:** `studio-acceptance begin --demo` on `cc19596` passed (a simulation run of 111 s, four MP4 files and their subtitles).
+- **The release:** `scripts/studio-release.sh release` signed the tree of `9118c5c` on top of it and pushed it with the write
+  key; both workflows passed on the commit; the deployer built the image, dumped the database (4 migrations before and after)
+  and switched in 12 s. The database container was not touched. Pulse showed the deploy `live` at `44a1a4e`.
+- **After:** `studio-acceptance reopen`: the session from before the release still worked, the project was there and the four
+  MP4 files were byte for byte the same. `studio-acceptance integrations`: the admin page and its API, without a secret and
+  without a paid call, passed after one fix to the test itself: the new client builds the disconnect route from its parts
+  (`"/" + kind + "/disconnect"`), so the literal `elevenlabs/disconnect` was not in its scripts although the button calls it.
+- **Restart:** `docker compose restart studio` with no run going (healthy after 9 s), then
+  `studio-acceptance integrations-after-restart`: the saved shop settings survived (the protected file and the key ring), the
+  shop session did not, as documented. The egress guard was still active, and `studio.yml` (changed 1, the test program)
+  probed it again from inside the app container.
+- **The owner's path:** `scripts/probe-as-device.sh` from a device's range, 26 of 26, `studio by name` 200 with a valid
+  certificate.
+
 ## Known gaps
 
 - **A reboot of node4 has not been tried.** Both containers have `restart: unless-stopped`, Docker and containerd are enabled,
   and the app waits for the database's health check; whether the stack is back by itself is shown only by a reboot, which the
   owner has to allow.
-- **No release has gone through GitHub yet**: the write key for the signed commit is the owner's one step
-  ([Releasing](#releasing)). Until then the deployer reports `current` for `cc19596`.
 - **The restore on the live data has not run**, only on throwaway copies.
 - **The database container has the project's compose settings only**: no `cap_drop`, no `no-new-privileges` (the official image's
   entrypoint starts as root and drops to `postgres`). It publishes nothing and has a private network. Adding them is a change

@@ -4,7 +4,8 @@
 > Its first real deploy, the signed merge `025d9ec`, came after CI passed. The company site
 > joined on 2026-12-07: its live directory moved (the hold point, below) and its first
 > release is the signed commit `772571a`. WBSS Content Studio joined on 2026-12-22 (enrolled at its
-> release `cc19596`; no release has gone through the deployer yet, see [Releasing](#releasing)).
+> release `cc19596`); its first release through the deployer, the signed commit `44a1a4e`, went live on 2026-12-29
+(see [Releasing](#releasing)).
 
 node4 looks at each app's live branch every five minutes and deploys a new commit by
 itself, but only one that it can trust. Nothing pushes into the homelab: there is no
@@ -168,7 +169,7 @@ already the new ones).
 | Release key | `~/.ssh/homelab-release` in the owner's account | sign commits; the deployer trusts its public half only |
 | Company deploy key | `/root/.ssh/deploy-company`, used through the `github-deploy-company` host alias | read the company repository; nothing else |
 | Studio deploy key | `/root/.ssh/deploy-studio`, used through the `github-deploy-studio` host alias (role `studio` makes it) | read Studio's private repository; nothing else |
-| Studio release key (**proposed, not made yet**) | `~/.ssh/github-studio-release` in the owner's account, host alias `github-studio-release` (`scripts/studio-release.sh setup`) | **push** to Studio's repository, that one only; a push deploys nothing without the release key's signature and green CI |
+| Studio release key for pushes (made 2026-12-28, added in GitHub with write access, first used 2026-12-29) | `~/.ssh/github-studio-release` in the owner's account, host alias `github-studio-release` (`scripts/studio-release.sh setup`) | **push** to Studio's repository, that one only; a push deploys nothing without the release key's signature and green CI |
 
 GitHub's SSH host keys are pinned for root from GitHub's API over verified TLS, not
 scanned.
