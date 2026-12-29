@@ -97,11 +97,10 @@ $P -i ../inventory/hosts.yml -i ../inventory/local.yml playbooks/gateway-move.ym
 ~/homelab/.venv/bin/ansible node3-data -b -m command \
   -a 'cp -a /srv/homelab-sync/data/sftp-mirror /srv/homelab-sync/data/sftp-mirror.before-rollback'
 $P playbooks/gateway-converge.yml
-$P playbooks/backup.yml            # the move disabled its backup and USB timers
+# Now the owner unseals Vault (the backup fails on a sealed one) and moves the stick back.
+$P playbooks/backup.yml            # the move disabled the backup and USB timers
 $P playbooks/usb-backup.yml --limit node1-gateway
 ```
-
-Then the owner unseals Vault and moves the stick back (before the last two commands).
 
 ### If the new machine is dead
 
@@ -113,7 +112,11 @@ $P -i ../inventory/hosts.yml -i ../inventory/local.yml playbooks/lan.yml --limit
   -e lan_address=192.168.0.101/24 -e lan_address_move=true
 ssh-keygen -R node1-gateway
 ssh-keygen -F node1-lenovo | awk '!/^#/ { $1 = "node1-gateway"; print }' >> ~/.ssh/known_hosts
+# node3's mirror may be the only copy of the SFTP files changed since the move: keep it.
+~/homelab/.venv/bin/ansible node3-data -b -m command \
+  -a 'cp -a /srv/homelab-sync/data/sftp-mirror /srv/homelab-sync/data/sftp-mirror.before-rollback'
 $P playbooks/gateway-converge.yml
+# Now the owner unseals Vault and moves the stick back.
 $P playbooks/backup.yml
 $P playbooks/usb-backup.yml --limit node1-gateway
 ```
@@ -128,7 +131,7 @@ its own timer after three minutes.
 | Stopped | State | Recover |
 |---|---|---|
 | before "Stop everything that writes" | nothing changed | fix and run again |
-| after it, before parking | old machine still on `.101`, containers stopped | `gateway-converge.yml`, `backup.yml` and `usb-backup.yml --limit node1-gateway` start everything again |
+| after it, before parking | old machine still on `.101`, containers stopped | `gateway-converge.yml`, then (Vault unsealed) `backup.yml` and `usb-backup.yml --limit node1-gateway` start everything again |
 | old machine parked, new one not on `.101` | nobody holds `.101` | set `node1-lenovo` `ansible_host` to `.105`, then the command below, then the three of the row above |
 | new machine on `.101`, converge failed | the move itself is done | fix and run `gateway-converge.yml` again, or roll back |
 

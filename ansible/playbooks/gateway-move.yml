@@ -268,13 +268,26 @@
     # would bring up a second copy of the gateway's identity. Docker itself stays on: its
     # containers were stopped by hand and stay so (restart: unless-stopped), and a move
     # back needs it. The converge unmasks wg1 on the machine that gets the role.
-    - name: Turn WireGuard off and keep it off
+    # Stopped first, masked second: the module masks before it stops, and a masked unit has no
+    # ExecStop left, so wg1 would stay up while the task reports success (tried on the Dell).
+    - name: Turn WireGuard off
       ansible.builtin.systemd_service:
         name: wg-quick@wg1.service
         state: stopped
         enabled: false
+      become: true
+
+    - name: Keep it off
+      ansible.builtin.systemd_service:
+        name: wg-quick@wg1.service
         masked: true
       become: true
+
+    - name: Assert that the overlay interface is gone
+      ansible.builtin.command: ip link show wg1
+      register: gateway_wg_left
+      changed_when: false
+      failed_when: gateway_wg_left.rc == 0
 
     - name: Move it to its park address
       ansible.builtin.include_role:
