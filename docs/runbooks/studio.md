@@ -8,6 +8,10 @@ surviving a recreate, an encrypted backup restored by the drill, and the way bac
 [Tested](#tested-2026-12-22)). **Not tested:** a reboot of node4. **Not done:** the real recording (ElevenLabs and
 CakeShop settings, [Real recording](#real-recording)).
 
+**2026-12-29, evening:** release `03d2f45` is live: the backend and the client now come from the one private repository
+(a signed commit with the tree of `a86f152`, its #162). The client's code is the same as in `44a1a4e`; what changed is
+where it is built from ([Tested](#tested-2026-12-29-the-single-repository)). It is also the pin a new machine starts from.
+
 **2026-12-29:** the first release through GitHub is live: `44a1a4e`, a signed commit with the tree of `9118c5c` (the
 private repository's #132, the admin page for the integrations; web client `248b1e9`). It went from the push to running in
 about ten minutes, the switch itself took 12 s, and the session, the project, the four test videos and the database survived
@@ -24,10 +28,12 @@ run so far was in simulation mode with the project's local voice.
 
 ## What it is and where it runs
 
-The private repository has the backend (ASP.NET Core) and the Angular client (a public repository at a commit pinned in
-the backend's `infra/homelab/web-ref.txt`). They are one program on port 8080 in the container, with a Playwright and
-FFmpeg video runner inside it, and its own PostgreSQL 17. One owner, one worker; the project's own
-`docs/operations/pilot.md` is the contract this deployment follows.
+One private repository has both parts (since 2026-12-29, its ADR 0009): the ASP.NET Core backend in `src/server/` and the
+Angular client in `client/`. `build-image.sh` takes both from the same commit, so the image has one revision and the build
+reads nothing from another repository. They are one program on port 8080 in the container, with a Playwright and FFmpeg
+video runner inside it, and its own PostgreSQL 17. One owner, one worker; the project's own `docs/operations/pilot.md` is
+the contract this deployment follows. Until then the client came from the public repository `wbss-content-studio-web` at a
+pinned commit; nothing here uses that repository any more.
 
 It runs on node4 because that is the only machine with the memory and an SSD for it: the three servers have 2 cores,
 about 3 GB and spinning disks, and a Chromium render does not fit there ([PROJECT-CONTEXT §2](../PROJECT-CONTEXT.md)).
@@ -57,7 +63,7 @@ is shown by the release record (below) instead.
 | the app | `db:5432` | its database | PostgreSQL on the project's own Compose network | nothing is published |
 | the app (its browser, the speech and shop calls) | the Internet; **not** the overlay, the LAN or node4's own addresses | the speech provider's API, the test shop's pages and API | HTTPS | the [egress guard](#egress-guard) rejects the private ranges |
 | node4 (root) | `github.com:22` | the read-only fetch of the private repository | SSH, host keys pinned for root | outbound only |
-| node4 (the builder) | package registries, GitHub (the public client) | a build downloads packages | HTTPS | outbound only, while a build runs |
+| node4 (the builder) | package and container registries | a build downloads packages and base images | HTTPS | outbound only, while a build runs |
 | node4 (`studio-backup`) | node3 `10.44.0.3`, the company drop box | the nightly copy | rsync over SSH | the box that already exists; no new port |
 
 No ufw rule was added: Docker's publishing bypasses ufw, so what keeps the port private is the bind address and the
@@ -176,12 +182,15 @@ sudo bash -c 'cd /srv/deploy/studio && git fetch -q && git checkout --detach <fu
 
 **Check the running app along the owner's path**, from node4: `studio-acceptance begin --demo` (sign in through the edge,
 save a project, run the simulation, download the files) and later `studio-acceptance reopen` (the session, the project and
-the files are still there). They read the access code from `login.env` themselves and print none.
+the files are still there). Around a release, `settings-save` before and `settings-compare` after show that the integration
+settings did not change; both only read. `integrations` tests the admin page's writes by **saving the default shop over
+what is there**: not once the owner has saved real settings. All read the access code from `login.env` themselves and print
+none.
 
 ## Releasing
 
 The deployer takes a commit of the private repository's `main` only if it descends from the one running, carries an SSH
-signature of the release key, and its two workflows (`server.yml`, `homelab.yml`) have a green push run for that exact
+signature of the release key, and its three workflows (`server.yml`, `homelab.yml` and, since the client moved in, `web.yml`) have a green push run for that exact
 commit ([deploy-after-merge](deploy-after-merge.md#what-a-commit-must-be)). The repository's own merges are made in
 GitHub's page, which signs them itself, and the deployer refuses those. So a release is a **signed commit with the tree of
 `main`'s tip on top of it**, pushed to `main`, and then CI runs on it again:
@@ -386,6 +395,24 @@ The release `44a1a4e` on node4, through the edge by its name. No real shop, no r
   probed it again from inside the app container.
 - **The owner's path:** `scripts/probe-as-device.sh` from a device's range, 26 of 26, `studio by name` 200 with a valid
   certificate.
+
+## Tested (2026-12-29, the single repository)
+
+The release `03d2f45` on node4. No real shop, no real voice, no credit, no request to ElevenLabs.
+
+- **Before:** a backup by `studio-backup.service`, `settings-save`, `begin --demo` on `44a1a4e`, and a list of the row
+  counts and of the checksums of every media and key file.
+- **The release:** `scripts/studio-release.sh release`; the three workflows passed on the commit; the deployer built the
+  image from the one checkout and switched (91 s for the whole attempt). The image's revision and web-revision labels
+  are both `03d2f45`. The database container was not touched.
+- **Data:** the same before and after, line for line: 4 migrations, the row counts, 41 media files and the key file by
+  sha256, the settings files and the three volumes (created 2026-12-22). `reopen`: the old session still worked and the
+  four videos were byte for byte the same. `settings-compare`: the integration settings as before.
+- **The new build:** `begin --demo` again, a simulation run of 114 s with four MP4 files and their subtitles, then `reopen`.
+- **The pages:** `/produce` and `/admin/integrations` in a headless Chromium (a throwaway container of the live image, on
+  the host's network, through the edge), signed out and signed in: they render, with no script error and no failed request.
+- **The rest:** both containers healthy, no restart; the egress probe refused eight of eight targets;
+  `scripts/probe-as-device.sh` 26 of 26; Pulse showed the deploy `live` at `03d2f45` and both containers running.
 
 ## Known gaps
 

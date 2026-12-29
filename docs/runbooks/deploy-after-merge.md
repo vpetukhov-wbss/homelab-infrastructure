@@ -5,7 +5,7 @@
 > joined on 2026-12-07: its live directory moved (the hold point, below) and its first
 > release is the signed commit `772571a`. WBSS Content Studio joined on 2026-12-22 (enrolled at its
 > release `cc19596`); its first release through the deployer, the signed commit `44a1a4e`, went live on 2026-12-29
-(see [Releasing](#releasing)).
+(see [Releasing](#releasing)), and `03d2f45`, built from the one repository with the client in it, the same evening.
 
 node4 looks at each app's live branch every five minutes and deploys a new commit by
 itself, but only one that it can trust. Nothing pushes into the homelab: there is no
@@ -15,7 +15,7 @@ inbound port, no CI runner with a key to the servers, and no homelab credential 
 |---|---|---|---|---|
 | HomeLab Pulse (receiver and dashboard) | this repository's `main` | the commit changes what they are built from (`paths` in the role's defaults) and `.github/workflows/pulse.yml` passed | `playbooks/pulse-server.yml`: node4 only, with the hardware profiles the receiver already has; its role asserts health | the same playbook at the previous commit (its images are still on disk, tagged by tree) |
 | Company site | its repository's `main` | any new commit; `.github/workflows/build.yml` and `validate-setup.yml` passed | the kit's `scripts/deploy.sh`: a dump first, migrations, new containers, its own check | the kit's `scripts/rollback.sh <previous version>`; the database is not rolled back (the kit's rule: a migration leaves the previous version working) |
-| WBSS Content Studio | its private repository's `main` | any new commit; `.github/workflows/server.yml` and `homelab.yml` passed | `/usr/local/sbin/studio-deploy` ([runbook](studio.md#deploy)): builds the image if node4 has none, refuses a `compose.yaml` that is not the reviewed one, waits for an idle moment, dumps the database, switches, and checks inside the container and through node1's Caddy | the same program puts the old image and files back, and the dump when the migrations changed and the old release is not healthy on them; it then fails, so the commit is refused |
+| WBSS Content Studio | its private repository's `main` | any new commit; `.github/workflows/server.yml`, `homelab.yml` and `web.yml` passed | `/usr/local/sbin/studio-deploy` ([runbook](studio.md#deploy)): builds the image if node4 has none, refuses a `compose.yaml` that is not the reviewed one, waits for an idle moment, dumps the database, switches, and checks inside the container and through node1's Caddy | the same program puts the old image and files back, and the dump when the migrations changed and the old release is not healthy on them; it then fails, so the commit is refused |
 
 The Pulse agents on the four nodes are not deployed this way: they run as root there, so
 they stay a manual run of `playbooks/pulse.yml`.
