@@ -23,20 +23,40 @@ sudo nft list table inet homelab_geoblock | grep counter     # packets/bytes per
 systemctl is-active homelab-geoblock; systemctl is-enabled homelab-geoblock
 ~~~
 
-A rising counter is a source that tried and was dropped. To test the path, send a packet
-with a listed source from a network namespace joined to the host by a veth pair
-(`ip netns exec ... ping -I <listed address>`) and read the counter; a neutral source
-must still be answered.
+A rising counter is a source that tried and was dropped (the path test below adds its own
+packets to the counters). Test along the packet's path, on every node after a change:
+
+~~~bash
+cd ~/Projects/homelab-infrastructure/ansible
+~/homelab/.venv/bin/ansible homelab -b -m script -a ../scripts/test-geoblock-path.sh
+# Expect on each: "all 10 listed sources dropped, all 10 others answered"
+~~~
+
+A network namespace joined to the host by a veth pair sends one echo from each source that
+must be dropped (its counter must rise by exactly one, and the address must be a member of the
+set) and up to three from each that must be answered (the counters must stay still). The default
+sources are the edges of the networks added on 2026-12-29; give others with `--drop ADDRESS`
+and `--pass ADDRESS`. It leaves nothing behind. On 2026-12-29 a first run right after a reload
+twice lost a single echo with no drop counted (node3, node1), and a rerun passed: hence the three
+tries for a source that must be answered.
 
 ## Refresh the lists
 
 ~~~bash
-python3 -I scripts/refresh-geoblock-lists.py     # RIPE NCC for Israel, Cato's PoP guide
+python3 -I scripts/refresh-geoblock-lists.py     # both; or give `il` or `cato`
 git diff --stat ansible/roles/geoblock/files     # read it: a big change is a parse problem
 ~~~
 
-Then commit and run the playbook. The script stops on an empty list or one that shrank
-by half.
+| File | Source |
+|---|---|
+| `il-v4.txt`, `il-v6.txt` | the RIPE NCC registry's delegations for Israel |
+| `cato-v4.txt` | Cato's Production PoP Guide: the section of ranges it owns and every range or address of its per-PoP table |
+| `cato-bgp-v4.txt` | what AS13150 and AS138627 announce in BGP (RIPEstat's announced prefixes) and the guide does not list |
+
+Both Cato files make the one set `cato_v4`. Then commit, run the playbook (node4 with its
+rollback armed) and the path test on every node. The script stops on an empty list, one that
+shrank by half, a block wider than a /16, or fewer than 100 announced prefixes (262 + 5 on
+2026-12-29).
 
 ## Allow a source again
 
