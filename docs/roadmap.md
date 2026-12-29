@@ -370,6 +370,8 @@ Each service goes through `/service-onboard`, which produces:
   - [x] The first release through GitHub, 2026-12-29: `44a1a4e` (the signed tree of `9118c5c`, the admin page for the
     integrations), with the write key the owner added; the session, the project, the videos and the database survived it,
     and the saved settings survived a restart ([tested](runbooks/studio.md#tested-2026-12-29)).
+  - [x] One private repository for the backend and the client, 2026-12-29: `03d2f45` is built from it alone, its three
+    workflows gate the deploy and the data is unchanged ([tested](runbooks/studio.md#tested-2026-12-29-the-single-repository)).
   - [ ] The real recording: an isolated test shop, its test account, and the restricted ElevenLabs key, in the owner's hands,
     set on the admin page `/admin/integrations` ([runbook](runbooks/studio.md#real-recording)).
   - [x] Rules for what its container may reach, 2026-12-28 (the overlay, the LAN and node4's own addresses answered a plain
@@ -643,7 +645,7 @@ five minutes at each app's live branch. For a new commit it:
 |---|---|---|---|
 | Company site | its repository's `main` | any new commit; CI `Build` and `Validate setup` passed | the kit's `scripts/deploy.sh` (dump first, migrations, its own check), then `scripts/check.sh`; on failure `scripts/rollback.sh` (the database is not rolled back: the kit's rule is that a migration leaves the previous version working) |
 | HomeLab Pulse | this repository's `main` | the commit changes what the receiver and the dashboard are built from; `.github/workflows/pulse.yml` passed on push | `playbooks/pulse-server.yml` (node4 only; the agents on the four nodes stay a manual run), whose role asserts health; on failure the same at the previous commit |
-| WBSS Content Studio | its private repository's `main` | any new commit; `server.yml` and `homelab.yml` passed on push | `studio-deploy` (builds the image, dumps the database, switches, checks inside and through the edge); on failure it puts the old image, files and, if needed, the dump back ([runbook](runbooks/studio.md#deploy)). Enrolled at `cc19596`; **no release has gone through it yet**: the repository's merges are signed by GitHub and refused, so a release needs the write key the owner has not added |
+| WBSS Content Studio | its private repository's `main` | any new commit; `server.yml`, `homelab.yml` and `web.yml` passed on push | `studio-deploy` (builds the image, dumps the database, switches, checks inside and through the edge); on failure it puts the old image, files and, if needed, the dump back ([runbook](runbooks/studio.md#deploy)). Enrolled at `cc19596`; releases `44a1a4e` and `03d2f45` went through it on 2026-12-29, each a signed commit pushed by `scripts/studio-release.sh` |
 
 **Why the signature.** The deploy runs code from the repository as root on node4, the
 controller that holds every secret. Without the check, anyone who got into the GitHub

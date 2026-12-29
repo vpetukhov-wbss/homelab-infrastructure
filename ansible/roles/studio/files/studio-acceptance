@@ -19,6 +19,12 @@
                                      after a restart of the app: those settings are still there (the protected
                                      file and the key ring persisted) and the shop session is gone, as documented.
 
+  studio-acceptance settings-save    before a release: the integration settings as the administrator sees them, kept
+                                     in a file only root reads. It writes nothing to Studio and calls no provider.
+  studio-acceptance settings-compare after it: the same settings are still there, and the page and its client are
+                                     served. Read-only too, so it is safe when the owner has saved real settings,
+                                     which `integrations` is NOT: that one writes the default shop over them.
+
 It goes through the edge, by the name, as a device does: the app admits nothing else. The access
 code is read from login.env (root only) and is never printed, logged or kept.
 """
@@ -40,6 +46,7 @@ EDITIONS = ["bg-16x9", "bg-9x16", "en-16x9", "en-9x16"]
 ADMIN = "/api/v1/admin/integrations"
 SHARED_STAGING = "https://staging.cakes-bg.com"   # the one shop the app knows by default; it is shared, so it must be refused
 INTEGRATIONS_MEMO = os.path.join(STATE, "acceptance-integrations.json")
+SETTINGS_MEMO = os.path.join(STATE, "acceptance-settings.json")
 
 
 def read_env(name, key):
@@ -419,6 +426,52 @@ def integrations_after_restart():
     sign_out(csrf)
 
 
+def stored_settings():
+    """The settings without the version (it changes with every start of the process); read, never written."""
+    jar.clear()
+    csrf = sign_in()
+    if not csrf:
+        return None
+    view, _ = read_settings()
+    sign_out(csrf)
+    if view is None:
+        return None
+    return {key: value for key, value in view.items() if key.lower() != "version"}
+
+
+def flags(view):
+    """What is configured, as yes and no only: no address, login or other value is printed."""
+    eleven, shop = field(view, "elevenLabs") or {}, field(view, "cakeShop") or {}
+    return (f"speech managed={field(eleven, 'managed')} hasKey={field(eleven, 'hasKey')}; "
+            f"shop managed={field(shop, 'managed')} isolated={field(shop, 'isolated')} hasSession={field(shop, 'hasSession')}")
+
+
+def settings_save():
+    view = stored_settings()
+    if view is not None and not failures:
+        save_state_to(SETTINGS_MEMO, view=view)
+        ok("the settings are noted: " + flags(view))
+
+
+def settings_compare():
+    if not os.path.exists(SETTINGS_MEMO):
+        raise SystemExit("FAIL: nothing to compare with: run `studio-acceptance settings-save` first")
+    with open(SETTINGS_MEMO, encoding="utf-8") as handle:
+        before = json.load(handle)["view"]
+    screens()
+    view = stored_settings()
+    if view is None:
+        return
+    # A shop session lives in the process's memory only, so a new process has none.
+    def lasting(value):
+        if isinstance(value, dict):
+            return {key: lasting(item) for key, item in value.items() if key.lower() != "hassession"}
+        return value
+    changed = sorted(key for key in set(before) | set(view) if lasting(before.get(key)) != lasting(view.get(key)))
+    check(not changed, "the integration settings are as before: " + flags(view) +
+          (f" (changed: {', '.join(changed)})" if changed else ""))
+
+
 def save_state_to(path, **values):
     descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
@@ -426,16 +479,14 @@ def save_state_to(path, **values):
 
 
 def main():
-    if len(sys.argv) < 2 or sys.argv[1] not in ("begin", "reopen", "integrations", "integrations-after-restart"):
+    commands = {"reopen": reopen, "integrations": integrations, "integrations-after-restart": integrations_after_restart,
+                "settings-save": settings_save, "settings-compare": settings_compare}
+    if len(sys.argv) < 2 or sys.argv[1] not in ("begin", *commands):
         raise SystemExit(__doc__)
     if sys.argv[1] == "begin":
         begin("--demo" in sys.argv[2:])
-    elif sys.argv[1] == "integrations":
-        integrations()
-    elif sys.argv[1] == "integrations-after-restart":
-        integrations_after_restart()
     else:
-        reopen()
+        commands[sys.argv[1]]()
     if failures:
         print(f"{len(failures)} check(s) FAILED")
         raise SystemExit(1)

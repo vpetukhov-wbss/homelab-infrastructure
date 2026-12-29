@@ -76,9 +76,10 @@ deploy_apps:
     github_repo: "{{ deploy_studio_repo }}"
     branch: main
     dir: "{{ studio_checkout }}"
-    # The project's two push workflows on main: the local video API's tests and the HomeLab image with its
-    # private-HTTPS check. Both must have passed on the exact commit.
-    workflows: [.github/workflows/server.yml, .github/workflows/homelab.yml]
+    # The project's three push workflows on main: the local video API's tests, the HomeLab image with its
+    # private-HTTPS check, and the Angular client's lint, unit and browser tests (in the same repository
+    # since 2026-12-29). All must have passed on the exact commit.
+    workflows: [.github/workflows/server.yml, .github/workflows/homelab.yml, .github/workflows/web.yml]
     paths: []
     run_as: root
     # studio-deploy (role studio) builds the commit's image on node4 under a ceiling, waits for the app's run

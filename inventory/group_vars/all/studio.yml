@@ -19,10 +19,11 @@ studio_alias: github-deploy-studio
 studio_edge_ip: "{{ hostvars[groups['edge'] | first].wg_overlay_ip }}"
 
 # The release that a machine built from scratch starts from: a full commit of the private
-# repository's main (here REL-00, "Git-native HomeLab deployment behind private HTTPS", its #131).
+# repository's main (here the signed release of 2026-12-29, the tree of its #162: the first with the
+# Angular client in client/, so an older pin would need the former web repository again).
 # Once the deployer owns the app it moves by itself and this pin is only the starting point: the
 # role never takes a newer release back to it.
-studio_version: cc19596ce8375696ecea96dea604105ba1a8539a
+studio_version: 03d2f45512f7f9399ce3b456da271c5c85ea2361
 
 # The reviewed copy of the release's infra/homelab/compose.yaml (sha256). A release whose compose
 # file is any other is refused by studio-deploy, since that file decides what is published and

@@ -268,8 +268,8 @@ flowcharts: [apps/homelab-pulse/README.md](apps/homelab-pulse/README.md).
   Angular client, a Playwright and FFmpeg runner and a PostgreSQL of its own), on node4 and private
   behind the edge: only node1's Caddy can reach its port, a nightly encrypted copy goes to node3 and
   the USB sticks and its restore is drilled, and node4 deploys the private repository's signed, green
-  commits by itself (since 2026-12-22, in simulation mode only; a reboot of node4 and a release
-  through GitHub are not yet tried).
+  commits by itself (since 2026-12-22, in simulation mode only; a reboot of node4 is not yet
+  tried).
 
 **node4** was reinstalled headless on 2026-11-22 and is the controller again. Since
 2026-11-24 it has the firewall, the overlay guard and Fail2Ban, and it is on wg1;
