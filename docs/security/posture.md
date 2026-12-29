@@ -537,6 +537,15 @@ log on node1 (*Caddy's logs*, below), and Pulse's nginx on node4 keeps none (*Wh
   Internet: HTTPS to the five registries' public lists, no secret, the same network sandbox as the pipelines
   producer (IPv4 only, every private range denied but the resolver's stub), the counter's account and directory.
   A flaw in reading those lists could change a visitor's country, nothing more.
+- **Places** (*live on node1 since 2026-12-29*, on the owner's go-ahead; [runbook](../runbooks/pulse.md#sites-visits-and-the-map),
+  *Visits by city and kind of network*). With `pulse_visit_places: true` the counter also counts each visit by the
+  city its address is listed in and the kind of network, from DB-IP's free lists, a count a day for each site and
+  place with no address and no browser's name, in `/var/lib/pulse-visits/places/`. What changes in the posture:
+  one more unit that reaches the Internet, `pulse-places.service` (HTTPS to DB-IP's download server, no secret,
+  the sandbox of the table of countries); a 45 MB table the counter maps read-only (its digest is checked before
+  it is believed, and a damaged one is refused, not half used); and counts that are finer than a country. They stay
+  on node1, are read there by root only, and reach neither the receiver nor any page: at city level a count of one
+  on a small site points at a person, so they must not be put on a public page without a floor of visits.
 - **Checked live** (2026-12-22): Caddy is connected to the counter; the counter's two files hold no address,
   link, browser's name or host name; a stranger gets `null` for the visits and requests of the company's site,
   over HTTP and over the live connection alike, no traffic of the recipients' portal and a 404 for a private site;

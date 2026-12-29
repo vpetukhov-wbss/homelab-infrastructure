@@ -25,6 +25,10 @@ pulse_agent_sites_authority_container: ""
 # The visits to the sites, counted on the edge's node only: the edge's name of each counted site ->
 # its alias. Caddy there sends the counter a short line for each request (role edge, edge_visits).
 pulse_agent_visits: {}
+# Count each of those visits also by the city its address is listed in and the kind of network it belongs to
+# (DB-IP Lite, CC BY 4.0): a count for each day, site and place, without the address, kept on that node. Off
+# until the owner has said yes; pulse_visit_places (inventory/group_vars/all/pulse.yml) sets it.
+pulse_agent_visit_places: false
 # The public map of fail2ban's own bans (role fail2ban, jail sshd today): by jail and the banned
 # address's country, never the address. Off turns it off on this node only; on everywhere by default,
 # since fail2ban's sshd jail already runs on every node this role does.

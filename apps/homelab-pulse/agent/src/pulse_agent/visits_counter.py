@@ -6,6 +6,11 @@ and the address shortened to its first three parts. Of each line this keeps coun
 site, how it was answered and how long that took, whether a person, a program or the lab's own
 network asked, and the country the address is registered to. The line itself is let go.
 
+Where the owner has asked for it (role pulse_agent, pulse_agent_visit_places), a visit is also counted by the
+city its address is listed in and the kind of network it belongs to (module places): a count for each day,
+site, place and kind of network, in <state>/places/<date>.json, which the report of that module adds up. They
+hold no address either, and the receiver and the dashboard never see them.
+
 A visit is what one visitor asks of one site with no pause longer than half an hour. A visitor is
 known again by a digest of the shortened address and the browser's name, salted with a secret that
 is made at midnight (UTC) and never written anywhere: after midnight, or a restart, nobody can tell
@@ -37,7 +42,7 @@ from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import countries
+from . import countries, places
 from .collectors import visits as contract
 from .snapshots import write_snapshot
 
@@ -61,6 +66,10 @@ CLOCK_SKEW_SECONDS = 300
 MAX_LINE = 16 * 1024
 MAX_CONNECTIONS = 8
 MAX_VISITORS = 200_000
+# Places counted for one site on one day, the rest together: a scan from everywhere cannot fill the disk.
+MAX_PLACES = 300
+UNKNOWN_PLACE = "ZZ|||unknown"
+OTHER_PLACE = "ZZ|||other"
 # All the sites together, newest first, so that the reading stays well inside the agent's sample.
 MAX_MINUTE_ROWS = 60
 MAX_REQUEST_MARKS = 60
@@ -102,9 +111,14 @@ def _date(moment: float) -> str:
 class Visits:
     """The counts, and the digests that tell today's visitors apart; nothing else of them."""
 
-    def __init__(self, hosts: dict[str, str], table: countries.Table | None, now: float, saved: dict | None = None):
+    def __init__(self, hosts: dict[str, str], table: countries.Table | None, now: float, saved: dict | None = None,
+                 where: places.Table | None = None, kept_places: dict | None = None):
         self.hosts = hosts
         self.table = table
+        # The table of cities and networks; None where places are not counted or it is not made yet.
+        self.where = where
+        # Day -> site -> "country|region|city|network" -> [visits of browsers, visits of programs].
+        self.places: dict[str, dict[str, dict[str, list[int]]]] = {}
         self.today = _date(now)
         self._salt = os.urandom(32)
         # Digest -> when last seen; in the order last seen, so the oldest go first.
@@ -113,6 +127,7 @@ class Visits:
         self.days: dict[str, dict[str, dict[str, int]]] = {}
         self.requests: dict[str, deque] = {}
         self._restore(saved or {}, now)
+        self._restore_places(kept_places or {})
 
     def count(self, line: bytes, now: float) -> bool:
         """Count one line of the edge's log; False if it is not one to count."""
@@ -154,6 +169,8 @@ class Visits:
             if kind == "person":
                 per_site = self.days.setdefault(_date(when), {}).setdefault(alias, {})
                 per_site[code] = per_site.get(code, 0) + 1
+            if kind != "own" and self.where is not None:
+                self._place(alias, address, kind, when)
         self.requests.setdefault(alias, deque(maxlen=contract.MAX_REQUESTS * 4)).append(mark)
         return True
 
@@ -185,6 +202,8 @@ class Visits:
         self.minutes = {key: row for key, row in self.minutes.items() if key[1] >= oldest}
         keep = {self.today, _date(now - YESTERDAY_SECONDS)}
         self.days = {date: counted for date, counted in self.days.items() if date in keep}
+        # Written by the minute (_save_places), so that the days that go here are long on disk.
+        self.places = {date: counted for date, counted in self.places.items() if date in keep}
         for kept in self.requests.values():
             while kept and kept[0]["at"] <= now - REQUEST_SECONDS:
                 kept.popleft()
@@ -198,6 +217,26 @@ class Visits:
             "minutes": [[alias, minute, row] for (alias, minute), row in self.minutes.items()],
             "days": self.days,
         }
+
+    def _place(self, alias: str, address, kind: str, when: float) -> None:
+        """One more visit from the place and the kind of network this address is in; the address is not kept."""
+        try:
+            place = self.where.place(address) if self.where is not None else None
+        except (ValueError, IndexError):
+            # A table that passed its checks and still cannot answer is no reason to stop counting.
+            place = None
+        counted = self.places.setdefault(_date(when), {}).setdefault(alias, {})
+        key = place.key if place else UNKNOWN_PLACE
+        if key not in counted and len(counted) >= MAX_PLACES:
+            key = OTHER_PLACE
+        counted.setdefault(key, [0, 0])[0 if kind == "person" else 1] += 1
+
+    def _restore_places(self, kept: dict) -> None:
+        """What was counted today before a restart, as places.read_day gave it back."""
+        for day, sites in kept.items():
+            for alias, counted in sites.items():
+                if alias in self.hosts.values():
+                    self.places.setdefault(day, {})[alias] = dict(list(counted.items())[:MAX_PLACES])
 
     def _is_new(self, alias: str, address: str, agent: str, when: float) -> bool:
         digest = hashlib.blake2b(
@@ -269,6 +308,25 @@ def _load_table(path: Path) -> tuple[countries.Table | None, float]:
         return None, 0.0
 
 
+def _load_places(path: Path) -> tuple[places.Table | None, float]:
+    """The table of cities and networks, and when its file was made. A bad file is answered by None, and is not
+    read again until it is made again: reading it checks all of it."""
+    try:
+        made = path.stat().st_mtime
+    except OSError:
+        return None, 0.0
+    try:
+        return places.load(path), made
+    except (OSError, ValueError):
+        return None, made
+
+
+def _save_places(state_dir: Path, visits: Visits) -> None:
+    for day, sites in visits.places.items():
+        places.write_day(state_dir, day, sites)
+    places.prune(state_dir, visits.today)
+
+
 def _load_state(path: Path) -> dict | None:
     try:
         with path.open(encoding="utf-8") as stream:
@@ -297,14 +355,30 @@ def serve(settings: dict, socket_dir: Path, output: Path, state_dir: Path, stopp
     hosts = hosts_of(settings)
     table_path = state_dir / countries.TABLE
     table, table_time = _load_table(table_path)
-    visits = Visits(hosts, table, time.time(), _load_state(state_dir / STATE))
+    # Places are counted where the settings say so and the table is made; the day's file is read again
+    # after a restart, as the state is.
+    counting_places = settings.get("places") is True
+    places_path = state_dir / places.TABLE
+    where, where_time = _load_places(places_path) if counting_places else (None, 0.0)
+    started = time.time()
+    visits = Visits(hosts, table, started, _load_state(state_dir / STATE), where,
+                    {_date(started): places.read_day(state_dir, _date(started), lambda alias: alias in hosts.values())}
+                    if counting_places else None)
     listener = listen(socket_dir / SOCKET)
     selector = selectors.DefaultSelector()
     selector.register(listener, selectors.EVENT_READ, None)
     stopping = [] if stopping is None else stopping
+    if not counting_places:
+        places_said = "no places"
+    elif where is not None:
+        places_said = f"places from a table of {len(where)} ranges"
+    elif where_time:
+        places_said = "places, but the table of them cannot be read"
+    else:
+        places_said = "places, but no table of them yet"
     print(f"Counting the visits to {len(set(hosts.values()))} sites; "
           f"{'a table of ' + str(len(table)) + ' ranges' if table else 'no table of countries yet'}; "
-          "unavailable until Caddy connects", file=sys.stderr)
+          f"{places_said}; unavailable until Caddy connects", file=sys.stderr)
     write_at = save_at = table_at = 0.0
     connected_at: float | None = None  # monotonic: when a connection of Caddy's was last open
     sending = False
@@ -333,13 +407,26 @@ def serve(settings: dict, socket_dir: Path, output: Path, state_dir: Path, stopp
                 write_at = now + WRITE_SECONDS
             if now >= save_at:
                 _save_state(state_dir / STATE, visits)
+                if counting_places:
+                    _save_places(state_dir, visits)
                 save_at = now + SAVE_SECONDS
             if now >= table_at:
                 table_at = now + TABLE_SECONDS
                 if _changed(table_path, table_time):
                     visits.table, table_time = _load_table(table_path)
+                if counting_places and _changed(places_path, where_time):
+                    fresh, where_time = _load_places(places_path)
+                    if fresh is None:
+                        print("Places: the new table cannot be read; going on with the one before", file=sys.stderr)
+                    else:
+                        old, visits.where = visits.where, fresh
+                        if old is not None:
+                            old.close()
+                        print(f"Places: a table of {len(fresh)} ranges, made {fresh.made}", file=sys.stderr)
     finally:
         _save_state(state_dir / STATE, visits)
+        if counting_places:
+            _save_places(state_dir, visits)
         try:
             now = time.time()
             write_snapshot(output / SNAPSHOT, visits.snapshot(now) if connected() else unavailable(now))
@@ -348,6 +435,8 @@ def serve(settings: dict, socket_dir: Path, output: Path, state_dir: Path, stopp
         for key in list(selector.get_map().values()):
             key.fileobj.close()
         selector.close()
+        if visits.where is not None:
+            visits.where.close()
 
 
 def unavailable(now: float) -> dict[str, object]:
