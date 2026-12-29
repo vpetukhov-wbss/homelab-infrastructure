@@ -1,0 +1,7 @@
+# Cato Networks, announced in BGP by AS13150 and AS138627 (RIPEstat) and not in cato-v4.txt; rebuilt by scripts/refresh-geoblock-lists.py
+118.94.83.0/24
+118.94.84.0/23
+118.94.91.0/24
+118.95.139.0/24
+118.95.141.0/24
+135.84.0.0/24

@@ -6,16 +6,21 @@
 # keep these sources off them. ufw reload and Docker restarts do not touch this table.
 #
 # The lists live in files/ and are rebuilt by scripts/refresh-geoblock-lists.py:
-#   il-*.txt    Israel, from the RIPE NCC registry
-#   cato-v4.txt Cato Networks' published PoP ranges (a Cato customer's dedicated egress
-#               addresses are not published and cannot be listed)
+#   il-*.txt         Israel, from the RIPE NCC registry
+#   cato-v4.txt      what Cato Networks publishes in its Production PoP Guide (the ranges it owns
+#                    and the per-PoP table)
+#   cato-bgp-v4.txt  what Cato's autonomous systems announce in BGP and the guide does not list
+# Both Cato files make one set. A Cato customer's dedicated egress address that lies in neither
+# is published nowhere and cannot be listed.
 geoblock_table: homelab_geoblock
 geoblock_priority: -300
 geoblock_dir: /etc/homelab
 geoblock_ruleset: "{{ geoblock_dir }}/geoblock.nft"
 geoblock_il_v4: "{{ lookup('ansible.builtin.file', 'il-v4.txt').splitlines() | reject('match', '^#') | reject('equalto', '') | list }}"
 geoblock_il_v6: "{{ lookup('ansible.builtin.file', 'il-v6.txt').splitlines() | reject('match', '^#') | reject('equalto', '') | list }}"
-geoblock_cato_v4: "{{ lookup('ansible.builtin.file', 'cato-v4.txt').splitlines() | reject('match', '^#') | reject('equalto', '') | list }}"
+geoblock_cato_published_v4: "{{ lookup('ansible.builtin.file', 'cato-v4.txt').splitlines() | reject('match', '^#') | reject('equalto', '') | list }}"
+geoblock_cato_bgp_v4: "{{ lookup('ansible.builtin.file', 'cato-bgp-v4.txt').splitlines() | reject('match', '^#') | reject('equalto', '') | list }}"
+geoblock_cato_v4: "{{ geoblock_cato_published_v4 + geoblock_cato_bgp_v4 }}"
 
 # The role refuses to enforce if a WireGuard peer or the current SSH client of this play
 # sits on a list (a lock-out of the owner's own devices). Read from the live state, so

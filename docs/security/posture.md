@@ -367,7 +367,8 @@ private one on the overlay address. The legacy `wg0` port and its SSH rule were 
 ### Geoblock (Israel and Cato Networks)
 
 Added 2026-12-21 on the owner's order. Every packet whose **source** is an Israeli address
-(the RIPE NCC registry) or one of Cato Networks' published PoP ranges is dropped before
+(the RIPE NCC registry) or one of Cato Networks' ranges (published in its PoP guide, or
+announced by its autonomous systems in BGP) is dropped before
 anything else sees it: a separate nftables table, `inet homelab_geoblock`, hooked at the
 raw priority, ahead of conntrack, ufw and Docker's DNAT (so it also covers the ports
 Docker publishes, which ufw does not decide). Role `geoblock`, unit `homelab-geoblock`,
@@ -380,14 +381,33 @@ lists in `ansible/roles/geoblock/files/`, runbook [`geoblock.md`](../runbooks/ge
   with an Israeli source and one with a Cato source, sent from a network namespace, were
   dropped (the counters rose by 3 and 3) and a neutral source got its replies; on node1
   the same two sources were dropped the same way (3 and 3). The role
-  refuses to load while a WireGuard peer's public address is on a list.
-- **Not verified:** that it survives a reboot (the unit is enabled and ordered before
-  Docker; a reboot needs the owner's go-ahead).
+  refuses to load while a WireGuard peer's public address is on a list. On 2026-12-29, after
+  the Cato list grew (below), `scripts/test-geoblock-path.sh` ran on each of the four nodes: ten
+  sources inside the added networks were dropped (the counters rose by one each, each address a
+  member of `cato_v4`), and ten sources one step outside them or on no list were answered. The
+  four nodes hold the same sets (48 Cato elements after the kernel merged neighbours, 719 + 161
+  Israeli).
+- **Survives a reboot:** seen, though not by a planned test. node2 (boot 2026-12-27 09:48 UTC) and node1
+  (boots 2026-12-28 04:30 and 20:48 UTC, after hard stops that left no shutdown in the journal) came back with
+  the table and its hook: the same 719 + 161 Israeli and 40 Cato elements, the unit enabled and active, read
+  back on 2026-12-28. node3 and node4 have not been rebooted since the deploy, so their boot is still unseen.
 - **Limits:** it is a source filter, not a country detector. A Cato customer's dedicated
-  egress addresses are not published, so a Cato client on one gets through. An Israeli
+  egress addresses are not published: one inside a range Cato announces is dropped, one
+  elsewhere gets through. A network Cato starts to announce reaches the list only with the next
+  refresh, and Cato announces no IPv6, so there is no Cato IPv6 list. An Israeli
   user behind a VPN or a non-Israeli address does too. Replies from a listed address to
   an outgoing connection of ours are dropped as well. Lists age: rebuild with
   `scripts/refresh-geoblock-lists.py` (nothing does it on a schedule yet).
+- **The gap of 2026-12-28, closed on 2026-12-29.** The list held only the guide's section of owned
+  ranges. The guide's per-PoP table also names two /29s outside them (124.105.152.64/29 in the
+  Philippines, 189.206.87.104/29 in Mexico) and two Israeli addresses that the Israeli list already
+  covered, and Cato's two autonomous systems (AS13150, AS138627) announced seven /24s that were on
+  neither list: six registered in India and 135.84.0.0/24. The refresh script now reads the per-PoP table
+  and RIPEstat's announced prefixes as well: `cato-v4.txt` went from 40 to 44 entries, and
+  `cato-bgp-v4.txt` holds the announced blocks the guide does not list (six entries, seven /24s). Before
+  the change, on node3, sources in those networks were answered, so the gap was real. Checked on
+  2026-12-28 against everything that keeps an address (Pulse's visitor list, Caddy's /24s, node4's SSH
+  journal, fail2ban's bans): no visit had come from a Cato range, listed or not.
 
 ### netconsole (node3)
 
