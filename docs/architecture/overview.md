@@ -15,10 +15,10 @@ replaceable implementation details.
 
 Two constraints shape every decision here, and both are hardware-imposed:
 
-- **Four machines, no more.** Three repurposed desktops (two Lenovo, one Dell; 2-core,
-  ~3.7 GB RAM, spinning disks) plus one laptop. Roles are packed onto these four, not
-  spread across an idealised topology. A fifth, a Dell Latitude laptop, arrived on
-  2026-12-25; it is not installed and has no role ([roadmap](../roadmap.md#decisions-pending-owner)).
+- **Four machines in service.** Three repurposed servers (a Dell Latitude laptop, a Lenovo
+  and a Dell desktop; 2 cores, ~3.7 GB RAM, spinning disks) plus the controller laptop. Roles
+  are packed onto these four, not spread across an idealised topology. The Lenovo that was the
+  gateway until 2026-12-29 is parked beside them.
 - **Disk I/O is the ceiling.** The three servers have spinning HDDs. The single
   highest-value hardware upgrade would be one SATA SSD in the PostgreSQL primary.
 
@@ -26,7 +26,7 @@ Two constraints shape every decision here, and both are hardware-imposed:
 
 | Host | LAN | Overlay | OS | Role |
 |---|---|---|---|---|
-| `node1-gateway` | 192.168.0.101 | 10.44.0.1 | Ubuntu 22.04.5 | Edge: Caddy, Vault, SFTP primary, Sentinel, RabbitMQ, backup job |
+| `node1-gateway` | 192.168.0.101 | 10.44.0.1 | Ubuntu 24.04.5 | Edge: Caddy, Vault, SFTP primary, Sentinel, RabbitMQ, backup job. On the Dell Latitude since 2026-12-29 ([runbook](../runbooks/gateway-move.md)) |
 | `node2-data-replica` | 192.168.0.28 | 10.44.0.2 | Ubuntu 24.04 | PostgreSQL **primary**, Redis, Sentinel |
 | `node3-data` | 192.168.0.103 | 10.44.0.3 | Ubuntu 22.04.5 | PostgreSQL standby, Redis, SFTP mirror, Sentinel, **app host** (nginx + SQLite) |
 | laptop (`node4`) | 192.168.0.35 (Wi-Fi, static) | 10.44.0.4 | Ubuntu 26.04.1 | Ansible + Claude Code controller, headless since 2026-11-22, on `wg1` since 2026-11-24; one reboot left in [roadmap](../roadmap.md) M3 |

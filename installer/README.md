@@ -6,8 +6,9 @@ services) are applied afterwards from the inventory.
 
 **Status:** `node4` (ThinkPad L470) was installed from it on 2026-11-22, with Ubuntu Server
 **26.04.1 LTS**. On 2026-12-25 the stick was rebuilt for a fifth machine, a Dell Latitude
-E6410, and tested in a VM ([below](#tested-on-2026-12-25)); that machine is not installed
-yet. Older nodes run 22.04/24.04; versions are not aligned on purpose (see
+E6410, and tested in a VM ([below](#tested-on-2026-12-25)). On the Dell itself it did not boot
+from one USB stick, the cause is not known, and on 2026-12-29 the Dell was installed by hand with
+stock Ubuntu Server 24.04. Older nodes run 22.04/24.04; versions are not aligned on purpose (see
 `docs/PROJECT-CONTEXT.md` §2).
 
 | File | Purpose |

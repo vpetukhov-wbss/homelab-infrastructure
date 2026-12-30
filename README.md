@@ -36,7 +36,7 @@ One owner, four machines, and:
 
 | | node1 | node2 | node3 | node4 |
 |---|---|---|---|---|
-| Hardware | Lenovo desktop, Pentium G620 | Lenovo desktop, Pentium G630 | Dell OptiPlex 755, Core 2 Duo | ThinkPad L470, i5-6200U |
+| Hardware | Dell Latitude E6410 laptop, Core i5 M520 | Lenovo desktop, Pentium G630 | Dell OptiPlex 755, Core 2 Duo | ThinkPad L470, i5-6200U |
 | RAM / disk | 3.7 GB / 250 GB HDD | 3.7 GB / 250 GB HDD | 3.7 GB / 500 GB HDD | 7.3 GB / 256 GB SSD |
 | Network | wired | wired | wired | Wi-Fi |
 | Runs | **Edge**: Caddy, Vault, SFTP, RabbitMQ, Sentinel, backups | PostgreSQL **primary**, Redis, Sentinel | PostgreSQL standby, Redis, Sentinel, app host, Gitea + CI runner, SFTP mirror, backup copy | **Controller** (Ansible, Claude Code), headless since 2026-11-22, on wg1 since 2026-11-24. LocalStack since 2026-12-06; HomeLab Pulse, the company's site (behind the edge), MongoDB and my community archive since 2026-12-07; Seq, a log server, since 2026-12-15; WBSS Content Studio, my video studio, since 2026-12-22. Next: the rest of WireGuard remote access, then Vaultwarden |
@@ -331,7 +331,7 @@ docs/         handover context, architecture, security, roadmap, runbooks
 
 Early revisions of this repository planned Jenkins, Microsoft SQL Server, Terraform and
 seven machines. Jenkins and SQL Server were dropped to fit the hardware. Terraform was
-dropped because nothing provider-managed exists yet. Only four machines exist. Kubernetes
+dropped because nothing provider-managed exists yet. Four machines serve, and the old gateway is parked. Kubernetes
 is not used: four 2-core machines are served well enough by Docker Compose. See
 [PROJECT-CONTEXT §6](docs/PROJECT-CONTEXT.md#6-what-was-cut-and-why).
 

@@ -12,8 +12,11 @@ The router, DNS, the other nodes and the owner's devices are not changed. SSH to
 meets the new machine's host key once; SFTP keeps its old one. RabbitMQ starts empty (it held no
 queues or definitions of its own at the last check).
 
-**Status:** written on 2026-12-29 to move from node1 (Lenovo) to node5 (Dell Latitude E6410). The
-Dell is prepared (`gateway-stage.yml`, rebooted, at `.106`); the move itself has not run yet.
+**Status:** run on 2026-12-29, from node1 (Lenovo) to node5 (Dell Latitude E6410): the Dell is the
+gateway, the Lenovo is parked. The move play took 4 minutes and the converge 17; the public names
+were down about 7 minutes (19:27 to 19:34 UTC). Every name and port answered as before, and the
+SFTP host keys and certificates are the same. The first backup from the Dell, through its systemd unit,
+and its copy on the stick were verified on 2026-12-30. Rolling back has not been tried.
 
 ## Machines
 
@@ -22,8 +25,8 @@ park address. `ansible_host` must be the address the machine has **now**; change
 
 | Name | Machine | Park address |
 |---|---|---|
-| `node1-lenovo` | Lenovo, the gateway until the move | `192.168.0.105` |
-| `node5-gateway` | Dell Latitude E6410 | `192.168.0.106` |
+| `node1-lenovo` | Lenovo, the gateway until 2026-12-29 | `192.168.0.105` |
+| `node5-gateway` | Dell Latitude E6410, the gateway since | `192.168.0.106` |
 
 ## Before
 
@@ -43,7 +46,7 @@ park address. `ansible_host` must be the address the machine has **now**; change
    not done. `sftp-mirror` also resets the mode of node3's mirror directory, which rsync sets back.
 
 The public names and every private name are down from the start of step 1 below until `edge.yml`
-finishes in step 2: expect 10–15 minutes (not measured yet).
+finishes in step 2: about 7 minutes on 2026-12-29.
 
 ## Move
 
@@ -68,6 +71,11 @@ $P playbooks/gateway-converge.yml
 $P playbooks/backup.yml
 $P playbooks/usb-backup.yml --limit node1-gateway
 ```
+
+Until this step the new gateway has no backup timer, and the move has disabled the old one: a night in
+between has no backup (the night of 2026-12-30 had none). `backup.yml` runs the script by hand, so
+prove the units as well: `sudo systemctl start homelab-backup.service`, then
+`homelab-usb-backup.service` and `homelab-usb-company.service`, and find the newest archive on the stick.
 
 Then set `ansible_host` in `inventory/local.yml`: `node1-lenovo` `.105`, `node5-gateway` `.101`.
 
