@@ -12,9 +12,12 @@
 
 # Never restart Vault from a handler: a restart re-seals it until the owner unseals it
 # with the paper key. SIGHUP re-reads what Vault can reload without that.
+# The signal goes from inside the container on purpose. `docker kill`, with any signal, marks
+# the container as stopped by hand, and `restart: unless-stopped` then leaves it down after
+# the next reboot (docs/PROJECT-CONTEXT.md, section 7).
 - name: Reload vault
   ansible.builtin.command:
-    cmd: docker kill --signal=HUP vault
+    cmd: docker exec vault kill -HUP 1
   changed_when: true
 
 # atmoz/sftp copies /home/<user>/.ssh/keys/* into authorized_keys only when it sets up its
