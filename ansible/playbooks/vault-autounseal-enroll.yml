@@ -1,0 +1,88 @@
+---
+# The owner runs this once, and again if the Tang servers are re-made or Vault is re-initialised.
+# It asks for the unseal key at a hidden prompt, stores it encrypted on the edge, and proves it by
+# restarting Vault, which seals it (Vault is away for under a minute). From ansible/, on node4:
+#   ~/homelab/.venv/bin/ansible-playbook playbooks/vault-autounseal-enroll.yml
+- name: Enrol Vault's unseal key for automatic unsealing
+  hosts: edge
+  become: true
+  gather_facts: false
+  vars_prompt:
+    - name: vault_unseal_key
+      prompt: "Постави КЛЮЧА за отключване на Vault (от Bitwarden) и натисни Enter; няма да се вижда"
+      private: true
+  vars:
+    # A terminal wraps a paste in escape codes, and a paper key is written in groups.
+    cleaned_key: "{{ vault_unseal_key | regex_replace('\\x1b\\[20[01]~', '') | regex_replace('\\s', '') }}"
+    vault_status:
+      - docker
+      - exec
+      - -e
+      - VAULT_ADDR=https://127.0.0.1:8200
+      - -e
+      - VAULT_CACERT=/vault/tls/vault.crt
+      - vault
+      - vault
+      - status
+  tasks:
+    - name: Check the shape of the key
+      ansible.builtin.assert:
+        that: cleaned_key is match('^[A-Za-z0-9+/]{43}=$')
+        fail_msg: "Това не е ключът: той е 44 знака и завършва с =. Пусни командата отново."
+        quiet: true
+      no_log: true
+
+    # Pipelining sends the module and its input over the connection: nothing lands on the disk.
+    - name: Store the key, encrypted to the Tang servers
+      ansible.builtin.command:
+        argv: [/usr/local/sbin/vault-autounseal, enroll]
+        stdin: "{{ cleaned_key }}"
+      vars:
+        ansible_pipelining: true
+      no_log: true
+      changed_when: true
+
+    - name: Prove it with a sealed Vault
+      block:
+        - name: Restart Vault, which seals it
+          ansible.builtin.command: docker restart vault
+          changed_when: true
+
+        - name: Wait until the restarted Vault answers
+          ansible.builtin.command:
+            argv: "{{ vault_status }}"
+          register: restarted
+          until: restarted.rc in [0, 2]
+          retries: 30
+          delay: 2
+          changed_when: false
+          failed_when: false
+
+        - name: Unseal it with the enrolled key
+          ansible.builtin.systemd_service:
+            name: vault-autounseal.service
+            state: started
+
+        - name: Check that Vault is unsealed
+          ansible.builtin.command:
+            argv: "{{ vault_status }}"
+          register: unsealed
+          until: unsealed.rc == 0
+          retries: 10
+          delay: 3
+          changed_when: false
+      rescue:
+        - name: Remove the key that did not unseal
+          ansible.builtin.file:
+            path: /etc/vault-autounseal/key.jwe
+            state: absent
+
+        - name: Say what to do
+          ansible.builtin.fail:
+            msg: >-
+              НЕ стана: ключът не отключи Vault и е изтрит. Vault може да е заключен — отключи го с
+              bash scripts/vault-unseal.sh и прати този изход на Claude.
+
+    - name: Done
+      ansible.builtin.debug:
+        msg: "ГОТОВО: Vault се отключва сам след рестарт."

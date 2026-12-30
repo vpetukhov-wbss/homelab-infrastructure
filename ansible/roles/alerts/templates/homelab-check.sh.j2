@@ -135,6 +135,16 @@ if names | grep -qx vault; then
   esac
 fi
 
+# Where Vault unseals itself: every Tang server answers. One is enough to unseal, so the loss
+# of the first shows up here and not at the reboot after the second.
+if [ -r /etc/vault-autounseal/servers ]; then
+  while IFS= read -r url; do
+    [ -n "$url" ] || continue
+    curl -sf -m 5 -o /dev/null "$url/adv" ||
+      problem "tang:${url##*//}" "the Tang server $url does not answer (docs/runbooks/vault-init.md)"
+  done </etc/vault-autounseal/servers
+fi
+
 # The newest backup archive, backup copy or export.
 for c in "${AGE_CHECKS[@]}"; do
   IFS='|' read -r key what dir pattern <<<"$c"

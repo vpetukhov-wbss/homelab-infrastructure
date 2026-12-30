@@ -39,7 +39,15 @@ Claude Code. Пълният план с находките от одита:
 node1. Ако забравиш паролата за Vault, пак с него се прави нов достъп (runbook
 `vault-init.md`, „Break glass“).
 
-След всеки рестарт на node1 телефонът ти получава „Vault is sealed“. Тогава:
+**Автоматично отключване (от 30.12.2026).** Въведи ключа веднъж и Vault ще се отключва сам
+след рестарт:
+
+- [ ] В твой терминал на node4:
+  `cd ~/Projects/homelab-infrastructure-wt/pulse-owner-name/ansible && ~/homelab/.venv/bin/ansible-playbook playbooks/vault-autounseal-enroll.yml`
+  Постави ключа от Bitwarden. Накрая трябва да пише „ГОТОВО“.
+
+Докато не е въведен (или ако node3 и node4 са изключени), след рестарт на node1 телефонът ти
+получава „Vault is sealed“. Тогава:
 
 1. Пиши на Claude „отключи Vault“. Claude ти отваря прозорец и екранът ти минава в него
    сам (`Ctrl-b` не ти трябва: при теб не работи).

@@ -1,0 +1,11 @@
+# Managed by Ansible (role vault_autounseal).
+[Unit]
+Description=Unseal Vault with the key bound to the Tang servers
+Wants=network-online.target
+After=network-online.target docker.service wg-quick@wg1.service
+ConditionPathExists=/etc/vault-autounseal/key.jwe
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/vault-autounseal
+TimeoutStartSec=90

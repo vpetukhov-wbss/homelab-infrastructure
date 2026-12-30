@@ -118,7 +118,37 @@ Tested on 2026-12-19 against a throwaway Vault 2.2.2 with the live configuration
 codes left the login as it was; the right code turned it on and the password alone then gave no
 token; a second run changed nothing; the AppRole still logged in. Vault allows 5 tries per 30 s.
 
-## Unseal
+## Unsealing by itself (Clevis and Tang)
+
+Installed 2026-12-30 (role `vault_autounseal`, `playbooks/vault-autounseal.yml`). It acts once
+the owner has enrolled the unseal key; until then every restart needs the key by hand, as below.
+
+- Tang runs on node3 and node4, on the overlay only, port 7500, and answers the gateway only.
+- The gateway keeps the unseal key encrypted to those two servers
+  (`/etc/vault-autounseal/key.jwe`, root 0600). Either server is enough to decrypt it.
+- `vault-autounseal.timer` runs 30 s after boot and every minute, and unseals a sealed Vault.
+
+**What it protects, and what not.** A disk or a machine taken out of the homelab cannot
+decrypt the key: no Tang server answers it. It does not protect against someone who takes all
+the machines, who puts the stolen gateway on the home network, or who has root on the running
+gateway (who can read Vault's memory anyway).
+
+**Enrol the key** (once, the owner, in their own terminal on node4, from `ansible/` of a
+checkout of `main`). It restarts Vault to prove the key, so Vault is away for under a minute:
+
+~~~bash
+~/homelab/.venv/bin/ansible-playbook playbooks/vault-autounseal-enroll.yml
+~~~
+
+**After a Tang server is re-made** (its keys in `/var/lib/tang` are not backed up, on purpose):
+run `playbooks/vault-autounseal.yml`, then enrol again with the key from Bitwarden. The same
+after a re-initialised Vault or a rebuilt gateway.
+
+**To keep Vault sealed on purpose,** stop the timer first, or it opens again within a minute:
+`sudo systemctl stop vault-autounseal.timer` on the gateway, then seal. To withdraw the
+automatic unsealing, delete `key.jwe`.
+
+## Unseal by hand
 
 From node4, in a tmux window of its own that Claude opens (see above), never the one that
 runs Claude Code:
@@ -139,7 +169,8 @@ docker exec vault vault status -address=https://127.0.0.1:8200 -ca-cert=/vault/t
 # Expect: Initialized true, Sealed false
 ~~~
 
-Vault **re-seals on every restart**, including node1 reboots: after each, unseal again.
+Vault **seals on every restart**, gateway reboots included. With a key enrolled (above) it
+unseals within a minute or two; without one, unseal it again.
 
 ## Version notes (2.x, since 2026-12-05)
 
@@ -151,7 +182,7 @@ Vault **re-seals on every restart**, including node1 reboots: after each, unseal
   `enable_unauthenticated_access` lists them. Decided 2026-12-05: `generate-root` is
   listed, so the paper unseal key alone makes a new root token; `rekey` is not.
 - The config is a directory mount, `~/stacks/edge/vault-config/`. The edge role's
-  `Reload vault` handler sends SIGHUP, which applies what Vault can reload (log level, the
+  `Reload vault` handler sends SIGHUP from inside the container, which applies what Vault can reload (log level, the
   TLS files, `enable_unauthenticated_access`) without re-sealing it. A change to storage,
   the listener addresses, `tls_disable_client_certs` or `api_addr` still needs a restart,
   and then the owner's unseal. For `tls_disable_client_certs` the edge role checks the

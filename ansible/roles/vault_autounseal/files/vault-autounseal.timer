@@ -1,0 +1,12 @@
+# Managed by Ansible (role vault_autounseal). Vault seals itself again whenever its container or
+# the machine restarts. To keep it sealed on purpose, stop this timer before sealing.
+[Unit]
+Description=Unseal Vault after a restart
+
+[Timer]
+OnBootSec=30s
+OnUnitInactiveSec=1min
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

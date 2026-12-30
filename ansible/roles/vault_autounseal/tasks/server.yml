@@ -1,0 +1,55 @@
+---
+# The override goes in before the package: its own socket would listen on port 80, everywhere.
+- name: Create the override directory of tangd.socket
+  ansible.builtin.file:
+    path: /etc/systemd/system/tangd.socket.d
+    state: directory
+    mode: "0755"
+
+- name: Bind Tang to the overlay and to the edge
+  ansible.builtin.template:
+    src: tangd-override.conf.j2
+    dest: /etc/systemd/system/tangd.socket.d/homelab.conf
+    mode: "0644"
+  notify: Restart tangd socket
+
+- name: Install Tang
+  ansible.builtin.apt:
+    name: tang
+    install_recommends: false
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Apply the override now
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable Tang at boot
+  ansible.builtin.systemd_service:
+    name: tangd.socket
+    enabled: true
+    state: started
+    daemon_reload: true
+
+- name: Ask Tang for its advertisement
+  ansible.builtin.uri:
+    url: "http://{{ wg_overlay_ip }}:{{ vault_autounseal_tang_port }}/adv"
+    return_content: true
+  register: vault_autounseal_adv
+  check_mode: false
+  when: not ansible_check_mode
+
+- name: Read what listens on Tang's port
+  ansible.builtin.command: ss -Hltn "sport = :{{ vault_autounseal_tang_port }}"
+  register: vault_autounseal_listen
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Assert that Tang answers with keys, and listens on the overlay address only
+  ansible.builtin.assert:
+    that:
+      - (vault_autounseal_adv.content | from_json).payload | length > 0
+      - vault_autounseal_listen.stdout_lines | length == 1
+      - (wg_overlay_ip ~ ':' ~ vault_autounseal_tang_port) in vault_autounseal_listen.stdout
+    fail_msg: "Tang on {{ inventory_hostname }}: {{ vault_autounseal_listen.stdout }}"
+    quiet: true
+  when: not ansible_check_mode
