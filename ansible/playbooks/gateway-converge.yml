@@ -1,0 +1,73 @@
+---
+# After playbooks/gateway-move.yml: bring the gateway up on the machine that now holds its
+# address, from the repository, in the order that returns the public names first. With the
+# normal inventory. Some imports cover the whole fleet; dry-run those first, one by one
+# (docs/runbooks/gateway-move.md, "Before"): on the other machines they should change only
+# what a new gateway needs of them.
+# Vault stays sealed until the owner unseals it; backup.yml and usb-backup.yml run after that
+# (docs/runbooks/gateway-move.md).
+#   ~/homelab/.venv/bin/ansible-playbook playbooks/gateway-converge.yml
+- name: WireGuard, with the key carried over
+  ansible.builtin.import_playbook: overlay.yml
+
+# Not security.yml: that re-applies every machine's firewall, which is no part of the move
+# (2026-12-29: node4's guard carried a rule from a branch that was not merged).
+- name: Firewall, geoblock and SSH on the gateway alone
+  hosts: edge
+  gather_facts: true
+  roles:
+    - firewall
+    - geoblock
+    - ssh_hardening
+
+# Before the edge: its check asks the private name "rabbitmq", which proxies to this broker.
+- name: RabbitMQ
+  ansible.builtin.import_playbook: rabbitmq.yml
+- name: Caddy, Vault and SFTP (the public names return)
+  ansible.builtin.import_playbook: edge.yml
+- name: Redis Sentinel
+  ansible.builtin.import_playbook: sentinels.yml
+- name: Fail2Ban
+  ansible.builtin.import_playbook: fail2ban.yml
+- name: Kernel messages to node3
+  ansible.builtin.import_playbook: netconsole.yml
+- name: Health checks and alerts
+  ansible.builtin.import_playbook: alerts.yml
+- name: SFTP mirror to node3
+  ansible.builtin.import_playbook: sftp-mirror.yml
+- name: The fixed address, asserted
+  hosts: edge
+  gather_facts: true
+  roles:
+    - lan_address
+- name: HomeLab Pulse
+  ansible.builtin.import_playbook: pulse.yml
+
+- name: The visit counts carried over belong to the counter
+  hosts: edge
+  gather_facts: false
+  tasks:
+    - name: Give them to the counter's account
+      ansible.builtin.file:
+        path: /var/lib/pulse-visits
+        state: directory
+        owner: pulse-visits
+        group: pulse-agent
+        mode: "0750"
+        recurse: false
+      become: true
+
+    - name: And everything in them
+      ansible.builtin.command: chown -R pulse-visits:pulse-agent /var/lib/pulse-visits
+      changed_when: false
+      become: true
+
+    - name: Start the counter on them
+      ansible.builtin.systemd_service:
+        name: pulse-visits.service
+        state: restarted
+      become: true
+
+    - name: Assert that the counter runs
+      ansible.builtin.command: systemctl is-active pulse-visits.service  # noqa: command-instead-of-module
+      changed_when: false

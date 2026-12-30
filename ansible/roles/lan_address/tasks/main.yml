@@ -3,8 +3,8 @@
 # no DHCP reservations, so a server that must keep its address sets it here, and the
 # router's DHCP pool is kept clear of every server address (docs/PROJECT-CONTEXT.md §2).
 #
-# The role only pins the address the host already holds. Moving it would cut Ansible's
-# own connection mid-run. A dead-man timer restores the old configuration if the host
+# The role pins the address the host already holds; with lan_address_move it moves the host
+# to a free one and follows it there. A dead-man timer restores the old configuration if the host
 # stops answering after the change.
 
 - name: Skip a host without a fixed LAN address
@@ -27,8 +27,19 @@
     that: lan_address.split('/')[0] in ansible_facts.all_ipv4_addresses
     fail_msg: >-
       {{ inventory_hostname }} does not hold {{ lan_address }}. This role pins the current
-      address; moving a host is a planned change, not a run of this role.
+      address; moving a host is a planned change (lan_address_move).
     quiet: true
+  # "| bool" wherever it is tested: -e on the command line passes the string "true", which
+  # ansible refuses as a condition (and the role then rolls the change back).
+  when: not lan_address_move | bool
+
+- name: Require that no one holds the address the host moves to
+  ansible.builtin.command: ping -c 3 -W 1 {{ lan_address.split('/')[0] }}
+  register: lan_address_taken
+  changed_when: false
+  failed_when: lan_address_taken.rc == 0
+  check_mode: false
+  when: lan_address_move | bool and lan_address.split('/')[0] not in ansible_facts.all_ipv4_addresses
 
 - name: Keep cloud-init from rewriting the network configuration at boot
   ansible.builtin.copy:
@@ -63,6 +74,12 @@
   loop: "{{ lan_address_superseded }}"
   register: lan_address_old
 
+- name: Look for the netplan file of an earlier run
+  ansible.builtin.stat:
+    path: /etc/netplan/90-homelab-lan.yaml
+  register: lan_address_current
+  become: true
+
 - name: Apply it under a dead-man timer
   when:
     - lan_address_wanted.changed or (lan_address_old.results | selectattr('stat.exists') | list | length > 0)
@@ -75,6 +92,20 @@
         name: homelab-lan-rollback.timer
         state: stopped
       failed_when: false
+
+    - name: Drop a copy left by an earlier run
+      ansible.builtin.file:
+        path: /etc/netplan/90-homelab-lan.yaml.previous
+        state: absent
+
+    # netplan ignores a name that does not end in .yaml.
+    - name: Keep the current file for the rollback
+      ansible.builtin.copy:
+        src: /etc/netplan/90-homelab-lan.yaml
+        dest: /etc/netplan/90-homelab-lan.yaml.previous
+        remote_src: true
+        mode: "0600"
+      when: lan_address_current.stat.exists
 
     # systemd-run has no module. Unless the play reaches the disarm step below, the timer
     # runs the rollback script.
@@ -106,6 +137,19 @@
       async: 60
       poll: 2
       changed_when: true
+      when: not lan_address_move | bool
+
+    # The address Ansible is connected to goes away with it: start it and let go. Then ask
+    # for the neighbours from the new address: one that still holds the machine which had
+    # it learns the new one from the question, and not only after its entry has expired.
+    - name: Apply the configuration, moving the host
+      ansible.builtin.shell: >-
+        sleep 2 && netplan apply && sleep 3 && ip neigh flush all;
+        for h in {{ lan_address_announce | join(' ') }}; do ping -c 2 -W 1 "$h" >/dev/null 2>&1; done
+      async: 60
+      poll: 0
+      changed_when: true
+      when: lan_address_move | bool
 
     # A fresh TCP connection from the controller, not the SSH session opened before the change.
     - name: Reach SSH over the fixed address from the controller
@@ -117,6 +161,12 @@
       delegate_to: localhost
       become: false
 
+    # HostKeyAlias keeps the check: another machine on that address is refused.
+    - name: Follow the host to its new address
+      ansible.builtin.set_fact:
+        ansible_host: "{{ lan_address.split('/')[0] }}"
+      when: lan_address_move | bool
+
     - name: Run a command on the host again
       ansible.builtin.wait_for_connection:
         timeout: 60
@@ -125,6 +175,11 @@
       ansible.builtin.systemd:
         name: homelab-lan-rollback.timer
         state: stopped
+
+    - name: Forget the file kept for the rollback
+      ansible.builtin.file:
+        path: /etc/netplan/90-homelab-lan.yaml.previous
+        state: absent
 
   rescue:
     - name: Disarm the timer before rolling back by hand

@@ -212,11 +212,50 @@
   become: true
   notify: restart overlay guard
 
+# systemd-networkd removes routes that it did not create whenever it restarts or configures
+# a link again (an update of systemd, `netplan apply`). The guard's unreachable routes went
+# that way while its unit still read "active" (found 2026-12-29).
+- name: Create networkd's drop-in directory
+  ansible.builtin.file:
+    path: /etc/systemd/networkd.conf.d
+    state: directory
+    mode: "0755"
+  become: true
+
+- name: Keep systemd-networkd's hands off the routes it did not create
+  ansible.builtin.copy:
+    dest: /etc/systemd/networkd.conf.d/00-homelab-foreign-routes.conf
+    content: |
+      # Managed by Ansible (homelab): the overlay guard's routes must outlive networkd's
+      # restarts (roles/firewall).
+      [Network]
+      ManageForeignRoutes=no
+    mode: "0644"
+  become: true
+  register: overlay_guard_networkd
+
+# networkd reads networkd.conf only when it starts; try-restart leaves a stopped one alone.
+- name: Have a running systemd-networkd read it  # noqa: command-instead-of-module no-handler
+  ansible.builtin.command: systemctl try-restart systemd-networkd.service
+  become: true
+  changed_when: true
+  when: overlay_guard_networkd is changed and not ansible_check_mode
+
+# "started" would leave an active unit alone although its routes are gone.
+- name: Look for the guard's routes before starting it
+  ansible.builtin.command: ip route show type unreachable
+  register: overlay_guard_routes
+  changed_when: false
+  check_mode: false
+
 - name: Enable and start the overlay guard
   ansible.builtin.systemd:
     name: homelab-overlay-guard
     enabled: true
-    state: started
+    state: >-
+      {{ 'restarted' if overlay_guard_unreachable_cidrs
+         | map('regex_replace', '^', 'unreachable ') | reject('in', overlay_guard_routes.stdout)
+         | list else 'started' }}
     daemon_reload: true
   become: true
   when: not ansible_check_mode

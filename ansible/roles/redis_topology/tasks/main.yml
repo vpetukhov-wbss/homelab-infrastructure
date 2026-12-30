@@ -49,7 +49,11 @@
     executable: /bin/bash
   environment:
     REDISCLI_AUTH: "{{ vault_redis_password }}"
-  delegate_to: "{{ redis_sentinel_hosts[0] }}"
+  # Through a Sentinel that answered: a machine without one yet (a new gateway) is in the
+  # list too, and may be the first.
+  delegate_to: >-
+    {{ sentinel_answers.results | selectattr('stdout') | map(attribute='item') | first
+       | default(redis_sentinel_hosts[0]) }}
   run_once: true
   become: true
   changed_when: false

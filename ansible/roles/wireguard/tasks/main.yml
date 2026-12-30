@@ -98,6 +98,9 @@
 - name: Enable + start wg1
   ansible.builtin.systemd:
     name: wg-quick@wg1
+    # The gateway move masks it on the machine it parks, so that nothing starts a second
+    # copy of the gateway's identity there; a machine given the role again is unmasked.
+    masked: false
     enabled: true
     state: started
   become: true

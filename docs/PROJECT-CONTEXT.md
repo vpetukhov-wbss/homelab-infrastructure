@@ -39,14 +39,14 @@ table before proposing anything.
 
 | | `node1-gateway` | `node2-data-replica` | `node3-data` | laptop (`node4`) |
 |---|---|---|---|---|
-| Make | Lenovo 0385BE3 | Lenovo 0385BE3 | **Dell OptiPlex 755** | Lenovo ThinkPad L470 |
-| CPU | Pentium G620 @ 2.60 GHz | Pentium G630 @ 2.70 GHz | Core 2 Duo E8400 @ 3.00 GHz | i5-6200U @ 2.30 GHz |
-| Cores / threads | 2 / 2 | 2 / 2 | 2 / 2 | 2 / 4 |
-| RAM | 3738 MB | 3742 MB | 3769 MB | 7304 MB |
-| Disk | Seagate ST3250312AS 233 G **HDD** | WD WD2500AAKX 233 G **HDD** | WD WD5000AAKX 466 G **HDD** | Samsung MZ7LN256 238 G **SSD** |
+| Make | **Dell Latitude E6410** (laptop, 2010) | Lenovo 0385BE3 | **Dell OptiPlex 755** | Lenovo ThinkPad L470 |
+| CPU | Core i5 M520 @ 2.40 GHz | Pentium G630 @ 2.70 GHz | Core 2 Duo E8400 @ 3.00 GHz | i5-6200U @ 2.30 GHz |
+| Cores / threads | 2 / 4 | 2 / 2 | 2 / 2 | 2 / 4 |
+| RAM | 3715 MB | 3742 MB | 3769 MB | 7304 MB |
+| Disk | WD WD2500BEKT 233 G **HDD** | WD WD2500AAKX 233 G **HDD** | WD WD5000AAKX 466 G **HDD** | Samsung MZ7LN256 238 G **SSD** |
 | Root filesystem | 227 G | 227 G | 456 G | 233 G |
-| OS | Ubuntu 22.04.5 | Ubuntu **24.04.5** | Ubuntu 22.04.5 | Ubuntu **26.04.1** |
-| Kernel | 5.15.0-204 | 6.8.0-149 (-151 installed, reboot pending) | 5.15.0-181 (-204 installed, reboot pending) | 7.0.0-44 (since 2026-12-07) |
+| OS | Ubuntu **24.04.5** | Ubuntu **24.04.5** | Ubuntu 22.04.5 | Ubuntu **26.04.1** |
+| Kernel | 6.8.0-155 | 6.8.0-149 (-151 installed, reboot pending) | 5.15.0-181 (-204 installed, reboot pending) | 7.0.0-44 (since 2026-12-07) |
 | NIC | `eno1`, wired | `eno1`, wired | `enp0s25`, wired | `wlp5s0` **Wi-Fi** (`enp0s31f6` unplugged) |
 | LAN | 192.168.0.101 | 192.168.0.28 | 192.168.0.103 | 192.168.0.35 |
 | Overlay | 10.44.0.1 | 10.44.0.2 | 10.44.0.3 | 10.44.0.4 |
@@ -59,13 +59,18 @@ Two more measured facts, both found on 2026-11-21:
 - **node2 has no second data disk.** Its `sdb` is a forgotten Windows 11 installer USB
   stick — a boot-order hazard, not storage. Remove it before node2's next reboot.
 
-**A fifth machine arrived on 2026-12-25 and is not part of the platform yet:** a Dell
-Latitude E6410, a laptop of 2010 with a Core i5 vPro. Its installer stick is ready
-([`installer/README.md`](../installer/README.md)) under the name `node5`. It is not
-installed, and it has no role ([roadmap](roadmap.md#decisions-pending-owner)). Nobody has
-logged in to it, so these facts are the model's, not measured: 2 cores and 4 threads with
-SSE4.2 and AES but **no AVX**, two DDR3 slots for at most 8 GB, gigabit Ethernet. Read its
-RAM, disk and battery on the machine before giving it a role, then add its column above.
+**The gateway is a laptop since 2026-12-29.** node1's role moved, with its identity (LAN
+address, `wg1` key, Vault's data, certificates, SFTP files and host keys), from a Lenovo desktop
+to a Dell Latitude E6410, because the Lenovo stops on its own
+([runbook](runbooks/gateway-move.md)). The machine calls itself `node5-gateway`; `node1-gateway`
+stays the name of the role. Its CPU has SSE4.2 and AES and **no AVX**; its battery is at about
+45% of design (a short UPS, no more); its disk has about 720,000 head parks, above the usual
+rating, so watch that count. It was installed by hand with stock Ubuntu: the installer stick made
+for it ([`installer/README.md`](../installer/README.md)) did not boot from one USB stick, and the
+cause is not known.
+
+**The Lenovo is parked** at `192.168.0.105`, SSH 2222: containers stopped, timers disabled,
+`wg1` masked, its data as it was at the move. It is the way back and serves nothing.
 
 Four facts from that table drive almost every decision:
 
@@ -80,7 +85,7 @@ Four facts from that table drive almost every decision:
    reinstalled headless as `node4` on 2026-11-22 (Ubuntu Server 26.04.1, Wi-Fi, suspend
    and lid switch disabled) and is the controller again; it becomes a server in roadmap
    M3. It is the **only
-   machine with AVX**, which MongoDB 5.0+ requires; the Pentium G620/G630 and the Core 2
+   machine with AVX**, which MongoDB 5.0+ requires; the Pentium G630, the i5 M520 and the Core 2
    Duo do not have it. See `installer/README.md`.
 
 **All three servers have static addresses from one role**, `lan_address`, since
@@ -349,7 +354,7 @@ platform. Do not reintroduce them without revisiting the constraints in §2.
 | **Microsoft SQL Server** | Developer/Standard needs 2 GB minimum, realistically 4+. Express would fit on node1 (it self-caps at ~1.4 GB) — **this was offered on 2026-11-20 and the user explicitly declined. Do not re-propose it.** |
 | **Jenkins** | A JVM controller plus agents did not fit beside the data services. CI is Gitea Actions. |
 | **RabbitMQ** | Cut originally, then **reinstated** on 2026-11-20 once Mongo, SQL Server and Jenkins were gone and ~3 GB per node was free. |
-| **Dedicated DevOps node** | There was no fifth machine. The Dell Latitude that arrived on 2026-12-25 (§2) has no role yet. |
+| **Dedicated DevOps node** | There was no fifth machine. The Dell Latitude that arrived on 2026-12-25 took over node1's role (§2); the Lenovo it replaced is to get the CI runner ([roadmap](roadmap.md#decisions-pending-owner)). |
 | **Terraform** | Planned for DNS/Cloudflare and Vault configuration; nothing provider-managed was ever created, so the empty `terraform/` directory was removed on 2026-11-21. Revisit only together with a real resource (e.g. DNS automation for TLS). |
 
 The general principle: **containers solve version and dependency isolation. They do
@@ -861,8 +866,25 @@ booted without a watchdog. The role now asks which driver owns `watchdog0`.
   database and the files of one moment; the container check of `alerts` sees "paused" if its sample falls
   inside, and then "recovered". Known for TheBulgariaWeLost and now Studio, accepted for seconds a night.
 
+### An active unit does not mean its routes are there
+
+`homelab-overlay-guard` is a oneshot that stays `active` after it has run. `systemd-networkd`
+removes routes it did not create whenever it restarts or configures a link again, so the
+guard's `unreachable` routes disappeared while the unit kept reading `active`: on node2,
+node3 and node4 at different times since 2026-12-15, and on node5 five minutes after it was
+installed, when an update restarted networkd. The `firewall` role now sets
+`ManageForeignRoutes=no` and restarts the guard when a route is missing
+([posture](security/posture.md#known-gaps) says which hosts have that). Ask for the effect
+(`ip route show type unreachable`), not for the unit.
+
 ### Toolchain mechanics
 
+- **A branch deployed but not merged is undone by the next run from `main`.** node4's guard
+  carried a rule of `feat/route-racoon-edge` (2026-12-29); `security.yml` from `main` would
+  have removed it and opened the port to the whole overlay. Run a fleet-wide playbook with
+  `--check` first, and read what it would change on the hosts you did not mean.
+- **`-e flag=true` is the string "true".** ansible-core refuses a string as a condition, so
+  `when: flag` fails where `when: flag | bool` works.
 - **Run ansible from `ansible/`.** `ansible.cfg` points at `../inventory/hosts.yml`;
   the real inventory lives at the **repository root**, not under `ansible/`.
 - **Ansible ad-hoc `-a` chokes on Docker Go templates** (`{{.Names}}`) because Jinja
@@ -1233,6 +1255,14 @@ a link.
   through GitHub and the deployer on 2026-12-29 with the owner's write key, and the session, the files and
   the settings survived the switch and a restart.
 
+- The gateway on the Dell since 2026-12-29: public names down about seven minutes; every name and
+  port answered as before the move, on the LAN and the overlay, and 26 of 26 services from a
+  device's address; SFTP host keys and certificates unchanged.
+- The backup from the Dell, 2026-12-30: through its systemd unit, with the Vault snapshot and the
+  MongoDB dump, a copy on node3 and the same file (by checksum) on the stick. **No backup ran in the
+  night of 2026-12-30:** a moved gateway has no backup timer until Vault is unsealed and `backup.yml`
+  has run.
+
 ### Outstanding
 
 | Item | Why it is not done |
@@ -1249,7 +1279,8 @@ a link.
 | **The Cunning Bears' test copy** | Live and public since 2026-12-13 ([runbook](runbooks/cunning-bears-test.md)). Left: the first administrator (the owner's step). It is started by hand, with no role, and has no backup, on purpose. |
 | **Content Studio** | Live and private since 2026-12-22 ([runbook](runbooks/studio.md)). Left, the owner's: read the access code in their own terminal; the ElevenLabs and CakeShop settings for a real recording, on the admin page `/admin/integrations` (live since 2026-12-29; the release now is `03d2f45`, backend and client from the one private repository), and an isolated test shop for the capture (none exists yet, and this account has no access to the shop's host or repository); the go-ahead to reboot node4, which has not been tried for this stack (nor the egress guard's order against Docker's start); a new GitHub token for three repositories only. Done 2026-12-28: rules for what the container may reach ([runbook](runbooks/studio.md#egress-guard)). |
 | **Remote access over WireGuard** | Works for the Windows laptop and the iPhone (2026-12-05, tested from outside the house); the Mac's file is made, not imported ([runbook](runbooks/remote-access.md)). Port 2345 stays open until the owner decides to close it. |
-| **node1 stops on its own** | Ten stops without a shutdown record since 2026-11-05, four of them since 12-05 (12-08, 12-09 twice, 12-11). Most ended in a reboot after two to four minutes; two stayed off until someone powered the machine on, the last for 85 minutes on 2026-12-11 ([incident](#2026-12-11-node1-stopped-and-stayed-off-for-85-minutes)). The disk is fine. The socket it is plugged into, the power supply and memtest86+ are the owner's (plan R2.6); whether the edge stays on this machine is open. |
+| **The Lenovo stops on its own** | Ten stops without a shutdown record between 2026-11-05 and 12-11 while it was node1, and more on 12-25 to 12-28; two stayed off until someone powered it on ([incident](#2026-12-11-node1-stopped-and-stayed-off-for-85-minutes)). The disk is fine. The gateway left it for the Dell on 2026-12-29. Before it gets another job: its socket, its power supply and memtest86+ (plan R2.6), the owner's. |
+| **The gateway has no stick to rebuild it** | The Dell was installed by hand: the stick made for it did not boot from one USB stick. Until a stick boots it, a dead disk means a hand install, then `gateway-stage.yml`, the backup and the runbooks. |
 | **Backup key offline (`age`), off-site copy** | Design decision on where the key and the off-site copy live. |
 | **Gitea has no user** | Registration is off and no admin was ever created, so nobody can sign in (found 2026-11-24). The owner creates the first one in their own terminal. |
 | **Alerts** | Deployed on 2026-12-04 ([runbook](runbooks/alerts.md)). The owner's iPhone is subscribed (test message received 2026-12-05). Left: an outside heartbeat (decision) for a whole-house outage. |
