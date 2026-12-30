@@ -7,6 +7,7 @@
 #   data-primary before data-replica (the standby is cloned from the primary);
 #   sentinels after both (they monitor the live master);
 #   seq before edge (the edge checks each private name through its upstream, so Seq must answer);
+#   vault-autounseal after edge (it needs the Vault container; its key is enrolled by hand);
 #   studio before edge for the same reason, and again after it: the first run cannot ask the app through
 #   a name the edge does not serve yet (studio_verify_edge off), the second does, which is the setting
 #   the deployer's script is left with;
@@ -51,6 +52,8 @@
     studio_verify_edge: false
 - name: Edge
   ansible.builtin.import_playbook: edge.yml
+- name: Vault unseals itself after a restart
+  ansible.builtin.import_playbook: vault-autounseal.yml
 - name: Content Studio on node4, checked through the edge
   ansible.builtin.import_playbook: studio.yml
 - name: Route Racoon staging on node4 (loopback only)

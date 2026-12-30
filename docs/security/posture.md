@@ -666,12 +666,14 @@ closed (above); the gaps that remain are below.
 ### Vault
 
 Initialised with **one unseal key** (single owner), the current one on 2026-12-06. The key
-is on paper and in the owner's password manager, never on a node, in the repository or in
-a chat. The root token was used by the setup script and revoked in the same run, without
+is on paper and in the owner's password manager, never on a node in clear, in the repository
+or in a chat. The root token was used by the setup script and revoked in the same run, without
 being shown; the owner logs in as `vpetukhov` (policy `admin`). Only after init was it
 moved from `127.0.0.1` to the overlay (`10.44.0.1:8200`): it answers over `wg1`, and the
 LAN-route test from node4 is blocked for 8200 and 8201 (2026-12-06), as for every other
-overlay port. Vault re-seals on every restart and is unsealed by hand. It was sealed
+overlay port. Vault seals on every restart. Since 2026-12-30 the gateway can unseal it
+itself with Clevis and Tang ([runbook](../runbooks/vault-init.md#unsealing-by-itself-clevis-and-tang));
+until the owner enrols the key, it is unsealed by hand. It was sealed
 by node1's restart on 2026-11-26, and the upgrade to 2.2.2 on 2026-12-05 restarted it
 sealed. Since that day its config is a directory mount: a setting Vault can reload changes
 by SIGHUP without re-sealing it. Since 2026-11-29 its TLS key is mode 0640:
@@ -833,6 +835,7 @@ already holds every ansible-vault secret, so this adds no new holder.
 |---|---|---|
 | **No outside heartbeat** | Since 2026-12-04 every node sends alerts through ntfy, and a dead node is reported by the others. A power or Internet cut of the whole house sends nothing. Whoever learns the ntfy topic can read the alerts | An outside heartbeat (plan R2.1, owner's decision); later HomeLab Pulse |
 | **Vault holds nothing yet** | Secrets still sit in ansible-vault files. Since 2026-12-05 the paper unseal key alone can make a new root token: anyone on the overlay can start or cancel a `generate-root` attempt, and only the key finishes it | The restore drill with the paper key, then the first consumers (roadmap M7). The nightly Raft snapshot runs since 2026-12-06 |
+| **Vault can unseal itself** | With the key enrolled, the unseal key lies on the gateway encrypted to Tang on node3 and node4. A disk or a machine taken away cannot decrypt it; all the machines together, the stolen gateway on the home network, or root on the running gateway can | Accepted by the owner on 2026-12-30 in place of unsealing by hand after each restart. Delete `key.jwe` to withdraw it |
 | **Cloudflare token on node1** | Since 2026-12-07 Caddy (DNS-01) and `homelab-ddns` hold a token that can edit every record of the company's zone. Whoever owns node1 can repoint the mail (MX) or any name, or get certificates for the zone. Cloudflare cannot scope a token to some records only | Move `_acme-challenge` for `homelab.` to a zone of its own (CNAME delegation) and give node1 a token for that zone only; the DDNS records would then need the same. Until then: node1 is already the security boundary, and the token is in the leak runbook |
 | **Public ingress not yet checked from outside** | Changed 2026-12-07: the router forwards TCP 443 and 80 to node1, so the public names (the Pulse dashboard with HSTS, and the company's apex, `www` and portal with the kit's own headers) are on the Internet. Through that forward, from inside the home, they answered and the private names did not; the attacker's own path, from a network outside the home, has not been tested yet | The check from outside without WireGuard (for example mobile data): public names HTTPS-only, private names and every administrative port no answer (roadmap M6) |
 | **The company site's secrets have no backup** | Changed 2026-12-07: the site's database is copied to node3 every night and its restore was drilled ([above](#company-site-database-backup)), but the kit's `settings.env` (its database passwords, the keys for the administration's recovery codes and the portal's verification, the Zoho app password) is on node4's disk only. Losing that disk brings the data back without the keys it depends on. Nothing alerts on a missed night either | The kit's secrets into ansible-vault or the recovery bundle; a Pulse check on the newest copy's age ([runbook](../runbooks/company-site.md)) |

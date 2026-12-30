@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# Managed by Ansible (role vault_autounseal).
+# Without arguments (vault-autounseal.timer): unseal Vault if it is sealed, with the key that is
+# encrypted to the Tang servers. `enroll`: read the unseal key on standard input and store it
+# encrypted. The key is never written in clear and never put on a command line.
+set -euo pipefail
+
+dir=${HL_AUTOUNSEAL_DIR:-/etc/vault-autounseal}
+container=${HL_VAULT_CONTAINER:-vault}
+addr=${HL_VAULT_ADDR:-https://127.0.0.1:8200}
+cacert=${HL_VAULT_CACERT-/vault/tls/vault.crt}
+vault_env=(-e "VAULT_ADDR=$addr")
+if [ -n "$cacert" ]; then vault_env+=(-e "VAULT_CACERT=$cacert"); fi
+
+fail() { echo "ERROR: $*" >&2; exit 1; }
+
+# 0 unsealed, 2 sealed, anything else: Vault does not answer.
+state() {
+  local rc=0
+  docker exec "${vault_env[@]}" "$container" vault status >/dev/null 2>&1 || rc=$?
+  echo "$rc"
+}
+
+enroll() {
+  local key
+  IFS= read -r key || [ -n "$key" ] || fail "no key on standard input"
+  umask 077
+  new=$(mktemp "$dir/key.XXXXXX") # not local: the trap runs after the function has returned
+  trap 'rm -f "$new"' EXIT
+  printf '%s' "$key" | clevis encrypt sss "$(cat "$dir/policy.json")" >"$new"
+  [ "$(clevis decrypt <"$new")" = "$key" ] || fail "what was encrypted does not decrypt back"
+  mv "$new" "$dir/key.jwe"
+  echo "key stored, encrypted to the Tang servers"
+}
+
+unseal() {
+  local key
+  case $(state) in
+    0) return 0 ;;
+    2) ;;
+    *) echo "Vault does not answer; the next run tries again"; return 0 ;;
+  esac
+  [ -s "$dir/key.jwe" ] || { echo "Vault is sealed and no key is enrolled"; return 0; }
+  key=$(clevis decrypt <"$dir/key.jwe") || fail "cannot decrypt the key: does a Tang server answer?"
+  printf '%s\n' "$key" | docker exec -i "${vault_env[@]}" "$container" vault write sys/unseal key=- >/dev/null ||
+    fail "Vault refused the enrolled key: it is not its key"
+  [ "$(state)" = 0 ] || fail "Vault is still sealed: the enrolled key is not its key"
+  echo "Vault unsealed"
+}
+
+case ${1:-} in
+  "") unseal ;;
+  enroll) enroll ;;
+  *) fail "usage: vault-autounseal [enroll]" ;;
+esac

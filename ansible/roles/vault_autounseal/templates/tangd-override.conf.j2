@@ -1,0 +1,9 @@
+# Managed by Ansible (role vault_autounseal). Tang answers on the overlay only, and only to
+# the edge (and to this host, for the role's own check).
+[Socket]
+ListenStream=
+ListenStream={{ wg_overlay_ip }}:{{ vault_autounseal_tang_port }}
+# The socket may be set up before wg1 has the address.
+FreeBind=true
+IPAddressDeny=any
+IPAddressAllow={{ groups['edge'] | map('extract', hostvars, 'wg_overlay_ip') | join(' ') }} {{ wg_overlay_ip }}

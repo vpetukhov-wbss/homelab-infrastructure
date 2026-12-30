@@ -1,0 +1,21 @@
+---
+# Vault unseals itself after a restart (role vault_autounseal, docs/runbooks/vault-init.md):
+# a Tang server on node3 and node4, Clevis and a timer on the edge. The key itself is
+# enrolled once, by the owner: vault-autounseal-enroll.yml.
+- name: Tang servers for Vault's unseal key
+  hosts: data_replica:controller
+  become: true
+  tasks:
+    - name: Tang
+      ansible.builtin.include_role:
+        name: vault_autounseal
+        tasks_from: server
+
+- name: Unseal Vault by itself on the edge
+  hosts: edge
+  become: true
+  tasks:
+    - name: Clevis, the unseal script and its timer
+      ansible.builtin.include_role:
+        name: vault_autounseal
+        tasks_from: client

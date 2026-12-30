@@ -1,0 +1,8 @@
+---
+# Vault unseals itself with Clevis and Tang (docs/runbooks/vault-init.md). The unseal key lies
+# on the edge encrypted; decrypting it takes the answer of one of the Tang servers below, over
+# the overlay. A disk or a machine taken out of the homelab cannot decrypt it.
+vault_autounseal_tang_port: 7500
+# Any one of these is enough, so a single node that is off does not keep Vault sealed.
+vault_autounseal_tang_hosts: "{{ groups['data_replica'] + groups['controller'] }}"
+vault_autounseal_dir: /etc/vault-autounseal

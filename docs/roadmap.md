@@ -587,6 +587,10 @@ nothing administrative answers from the Internet.
   node1 and unsealed by the owner ([runbook](runbooks/vault-init.md#restore-drill-with-the-paper-key)).
   First run 2026-12-06 not passed: the drill refused the key that opened the live Vault
   (most likely a mistyped character; the mechanism passed with a test key). Open.
+- [x] Automatic unsealing, installed 2026-12-30: Tang on node3 and node4, Clevis and a timer
+  on the gateway. Tested with a throwaway Vault, with each Tang server stopped, and with a key
+  that was not that Vault's.
+- [ ] The owner enrols the key, and one reboot of the gateway proves that Vault opens by itself.
 - [ ] Move the first consumers from ansible-vault to Vault.
 - [ ] One sudo password per server, kept in Vault (plan R8.7).
 

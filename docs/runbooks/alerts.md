@@ -32,6 +32,7 @@ numbers, never a path in a home directory, a journal line or a user name.
 | PostgreSQL | the primary, found at run time | no standby streaming, or more than 64 MB behind |
 | Redis, Sentinel | the master, found at run time | no replica online, or more than 10 s behind (from the master's `INFO`); `SENTINEL CKQUORUM` not OK |
 | Vault | node1 | sealed, or not answering |
+| Tang | node1, where automatic unsealing is installed | a Tang server (node3, node4) does not answer |
 | Backup age | node1; node3 | the newest archive (node1), copy or export (node3) older than 26 h |
 | Seq copy age | node3, only where the Seq secrets exist (`vault_seq_secret_key` is defined) | the newest `seq-config-*.seqbac.enc` in `/srv/company-backups` older than 26 h |
 | Studio copy age | node3, only once Content Studio is switched on (`deploy_studio_enabled`) | the newest `studio-data-*.tar.enc` in `/srv/company-backups` older than 26 h. The container check also covers Studio's two containers; one that falls inside the few seconds of the app's nightly pause (about 23:00 UTC) is reported as **paused**, and then as recovered ([studio](studio.md#backup)) |
@@ -64,6 +65,7 @@ calls, well under a second of CPU. No resident memory; the state is a few small 
 | `nodeX booted` without a planned reboot | `journalctl -t netconsole-nodeX` on node3 (node1, node2), then [node-restart](node-restart.md) |
 | `no wg1 handshake with nodeX` from two or more nodes | nodeX is down or off the network: [node-restart](node-restart.md) |
 | `Vault is sealed` | [vault-init](vault-init.md), unseal |
+| `the Tang server ... does not answer` | On that node: `systemctl status tangd.socket`. Vault still unseals itself while the other one answers |
 | backup, copy or export too old | `systemctl status homelab-backup` (node1), `homelab-exports` (node3); [backup-restore](backup-restore.md). Seq's copy: `systemctl status seq-backup` on node4, then [backup-restore](backup-restore.md#seq) |
 | PostgreSQL or Redis | [postgres-promotion](postgres-promotion.md), [redis-failover-and-reboots](redis-failover-and-reboots.md) |
 | SMART | Plan a disk replacement now; check that the latest backup is complete |

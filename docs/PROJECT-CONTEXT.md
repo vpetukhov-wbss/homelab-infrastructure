@@ -866,6 +866,15 @@ booted without a watchdog. The role now asks which driver owns `watchdog0`.
   database and the files of one moment; the container check of `alerts` sees "paused" if its sample falls
   inside, and then "recovered". Known for TheBulgariaWeLost and now Studio, accepted for seconds a night.
 
+### `docker kill` marks a container as stopped by hand, even with HUP
+
+`docker kill --signal=HUP` only signals the process, which keeps running. Docker still records
+`HasBeenManuallyStopped`, so `restart: unless-stopped` leaves the container down at the next
+boot. The edge role reloaded Vault this way, and after the Dell's reboot on 2026-12-30 Vault
+was the one service that did not come back (`Exited (255)`; `docker start vault` brought it
+up, sealed as expected). Signal from inside instead: `docker exec <name> kill -HUP 1`. A
+reload that looks fine shows the fault only after a reboot.
+
 ### An active unit does not mean its routes are there
 
 `homelab-overlay-guard` is a oneshot that stays `active` after it has run. `systemd-networkd`
@@ -1096,7 +1105,8 @@ a link.
   the root token is revoked. On the overlay only (`10.44.0.1:8200`; the LAN-route test from
   node4 was blocked for 8200 and 8201 again that day). The Vault of 2026-12-16 had been
   initialised and never set up, so every nightly backup since had failed on `vault.snap`.
-  Holds no secrets yet; re-seals on restart. Its TLS key is readable only by its owner and
+  Holds no secrets yet; seals on restart. Clevis and Tang (2026-12-30) let the gateway unseal
+  it once the owner enrols the key. Its TLS key is readable only by its owner and
   the group Vault runs in (2026-11-29).
 - RabbitMQ 3.13.7. nginx app host + SQLite on node3.
 - Gitea 1.22.6 + act_runner 0.6.1: runner declared to Gitea, stable (0 restarts), jobs
@@ -1268,7 +1278,7 @@ a link.
 | Item | Why it is not done |
 |---|---|
 | **Audit findings** | The open ones are in [`audit-remediation-plan.md`](audit-remediation-plan.md). |
-| **Vault** | Set up again on 2026-12-19; its Raft snapshot is in the nightly backup and passed the drill that day. Re-seals on every restart until the owner unseals it. Still to do: the restore drill with the paper key, then the first consumers (roadmap M7). |
+| **Vault** | Set up again on 2026-12-19; its Raft snapshot is in the nightly backup and passed the drill that day. Seals on every restart; the gateway unseals it once the owner has enrolled the key (Clevis, Tang on node3 and node4). Still to do: the restore drill with the paper key, then the first consumers (roadmap M7). |
 | **node3 reboot (kernel -181 → -204, libc)** | Needs a controlled Redis failover first; failovers need the user's go-ahead. Runbook ready. |
 | **node2 reboot (kernel -149 → -151, since 11-25)** | The Windows USB stick comes out first. Its address is static now, so the reboot also proves that it persists. |
 | **100 Mb/s links, BIOS power-on-after-AC-loss** | Physical/BIOS. |

@@ -55,6 +55,7 @@ instead of trusting names.
 | `seq.yml` | node4 | `seq` | Seq, the log server, on the overlay only. Needs the vault file that `scripts/create-seq-secrets.sh` makes once, and refuses to run without `seq_accept_eula: true`. Sets Seq up through its API, so a second run changes nothing; asserts the published ports and the process's own capabilities ([runbook](../docs/runbooks/seq.md#deploy)) |
 | `studio.yml` | node4 | `studio` | WBSS Content Studio: the private repository's release built on node4, the project's own Compose stack under ceilings, `studio-deploy` and `studio-acceptance`. In `site.yml` before `edge.yml` (the edge checks each private name through its upstream) with its own check through the edge off, and again after it with the check on. The first run stops until the owner has added the printed read-only deploy key on GitHub ([runbook](../docs/runbooks/studio.md#deploy)) |
 | `edge.yml` | node1 | `edge` | Restarts Caddy when the Caddyfile changes |
+| `vault-autounseal.yml` | node3, node4; node1 | `vault_autounseal` | Tang servers, then Clevis and the unseal timer on the gateway (needs `edge.yml`). The owner enrols the key once: `vault-autounseal-enroll.yml` |
 | `app-host.yml` | node3 | `app_host` | |
 | `rabbitmq.yml` | node1 | `rabbitmq` | |
 | `gitea.yml` | node3 | `gitea` | Registers the runner and waits until it is declared |
@@ -92,6 +93,7 @@ the app host's SQLite, and the backup pulls those exports.
 | `postgres_primary` | PostgreSQL 16 primary (tuned for HDD, slot capped) plus this node's Redis. Its `tasks/redis.yml` is shared with the replica |
 | `postgres_replica` | PostgreSQL standby (`pg_basebackup`, slot `node3_slot`, its own `pg_hba`) plus Redis |
 | `redis_sentinel` | Sentinel at quorum 2. Config seeded once; tunables set through `SENTINEL SET` |
+| `vault_autounseal` | Vault unseals itself after a restart: Tang on node3 and node4 (overlay only, gateway only), the encrypted key and a timer on the gateway |
 | `edge` | Caddy (the only public listener), Vault (loopback until initialised), SFTP |
 | `sftp_mirror` | lsyncd to the rrsync-confined `homelab-sync` account on node3, verified with a canary file |
 | `node_exports` | On node3: the sync account, plus SQLite and Gitea snapshots published for the backup. Backup copies pushed by node1 move at once from the drop box to `/srv/homelab-backups`, outside the account's reach |

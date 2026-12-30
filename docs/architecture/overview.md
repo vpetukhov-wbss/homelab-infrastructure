@@ -114,7 +114,8 @@ reachable only over WireGuard.
 | Service | Node | Version | Listens on | State lives in | Backed up | Failover / runbook |
 |---|---|---|---|---|---|---|
 | Caddy (edge) | node1 | 2.11.9, local build with the Cloudflare DNS plugin | public: LAN address `:443`, `:80` (redirect only), the router's target; `pulse.homelab.<domain>` → `10.44.0.4:8088`; `<domain>` and `portal.<domain>` → `https://10.44.0.4:443` (the company's Caddy, checked against its own root); `www.<domain>` → 308 to the apex; `cunningbears.` and `cunningbears-api.homelab.<domain>` → `10.44.0.4:8096` (The Cunning Bears' test copy, since 2026-12-13); private: overlay `:443` for `vault.`, `git.`, `rabbitmq.`, `bulgaria.`, `seq.`, `cunningbears-seq.`, `studio.`, `my.`, `admin.homelab.<domain>` (the last → `https://10.44.0.4:443`; `bulgaria.` → `http://10.44.0.4:8095`; `seq.` → `http://10.44.0.4:8097`, since 2026-12-15; `cunningbears-seq.` → `http://10.44.0.4:8096`; `studio.` → `http://10.44.0.4:5187`, since 2026-12-22, the app admitting only this peer and this name; `my.` → `http://10.44.0.4:8088`, since 2026-12-22, Pulse's dashboard under the owner's own name, which the receiver answers with the owner's view over WireGuard), overlay `:80` (`/health`, redirects). Certificates by DNS-01 (since 2026-12-07). Since 2026-12-22 every counted name sends a shortened line for each request (no link, the address cut to its /24) to the visits counter on node1 (`portal.` joined them the same day, once the owner asked for it too), through a Unix socket mounted into the container; no new port. That is the only access log: since the same day no name keeps one of its own (the owner's decision), and Caddy's own messages keep no link, no header and only the /24 | `caddy_data` volume (ACME account and certificates) | config in this repo; certificates are issued again if lost | — |
-| Vault | node1 | 2.2.2 | overlay `:8200` (initialised and set up 2026-12-19; re-seals on restart, the owner unseals it) | Raft data dir | nightly Raft snapshot (`vault.snap`, since 2026-12-06), checked by the monthly drill | [vault-init](../runbooks/vault-init.md) |
+| Vault | node1 | 2.2.2 | overlay `:8200` (initialised and set up 2026-12-19; seals on restart; unseals itself once the key is enrolled, else by hand) | Raft data dir | nightly Raft snapshot (`vault.snap`, since 2026-12-06), checked by the monthly drill | [vault-init](../runbooks/vault-init.md) |
+| Tang (for Vault's automatic unsealing) | node3, node4 | distribution package, socket-activated | overlay `:7500`, the gateway only | `/var/lib/tang` | not backed up: new keys, then enrol again | [vault-init](../runbooks/vault-init.md#unsealing-by-itself-clevis-and-tang) |
 | SFTP | node1 | atmoz/sftp (digest-pinned) | overlay `:2022` | `~/stacks/edge/sftp_data` | nightly tree + live mirror on node3 | promote the mirror (`chown 1001:1001`) |
 | RabbitMQ | node1 | 3.13.7 | overlay `:5672`, `:15672` (UI) | volume | definitions nightly (not messages) | — |
 | PostgreSQL primary | node2 | 16.16 | overlay `:5432` | volume | nightly `pg_dump` of every database + globals | manual — [postgres-promotion](../runbooks/postgres-promotion.md) |
@@ -326,8 +327,8 @@ rebuilt from an encrypted recovery bundle that the installer stick carries
 
 HashiCorp Vault 2.2.2 runs on node1 with Raft storage behind self-signed TLS. It was
 **initialised on 2026-11-21** (one unseal key, held offline by the owner) and is published
-on the overlay only; it re-seals on every restart and is unsealed by hand. It holds no
-secrets yet, and has been sealed since node1's restart on 2026-11-26 — see
+on the overlay only; it seals on every restart, and unseals itself once the owner has
+enrolled its key (Clevis and Tang, installed 2026-12-30). It holds no secrets yet — see
 [Planned](#planned-not-deployed) and
 [`docs/runbooks/vault-init.md`](../runbooks/vault-init.md).
 

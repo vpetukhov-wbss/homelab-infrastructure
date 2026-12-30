@@ -1,0 +1,104 @@
+---
+- name: Install Clevis
+  ansible.builtin.apt:
+    name: clevis
+    install_recommends: false
+    update_cache: true
+    cache_valid_time: 3600
+
+# Over SSH from each server, so no key is trusted only because it answered first.
+- name: Read each Tang server's advertisement from the server itself
+  ansible.builtin.uri:
+    url: "http://{{ hostvars[item].wg_overlay_ip }}:{{ vault_autounseal_tang_port }}/adv"
+    return_content: true
+  delegate_to: "{{ item }}"
+  become: true
+  loop: "{{ vault_autounseal_tang_hosts }}"
+  register: vault_autounseal_advs
+  check_mode: false
+
+- name: Create the directory of the unseal policy and key
+  ansible.builtin.file:
+    path: "{{ vault_autounseal_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Build one Tang pin from each advertisement
+  ansible.builtin.set_fact:
+    vault_autounseal_pins: >-
+      {{ vault_autounseal_pins | default([]) + [{
+         'url': 'http://' ~ hostvars[item.item].wg_overlay_ip ~ ':' ~ vault_autounseal_tang_port,
+         'adv': item.content | from_json }] }}
+  loop: "{{ vault_autounseal_advs.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+# Tang signs its advertisement afresh on every request, so only the servers and their keys
+# (the signed payload) decide whether the policy changed.
+- name: Read the policy in place
+  ansible.builtin.slurp:
+    src: "{{ vault_autounseal_dir }}/policy.json"
+  register: vault_autounseal_old
+  failed_when: false
+
+- name: Write the policy (one of the Tang servers is enough)
+  ansible.builtin.copy:
+    dest: "{{ vault_autounseal_dir }}/policy.json"
+    content: "{{ {'t': 1, 'pins': {'tang': vault_autounseal_pins}} | to_json(sort_keys=true) }}\n"
+    mode: "0600"
+  register: vault_autounseal_policy
+  when: >-
+    vault_autounseal_old.content is not defined or
+    [old_pins | map(attribute='url') | list, old_pins | map(attribute='adv.payload') | list] !=
+    [vault_autounseal_pins | map(attribute='url') | list,
+     vault_autounseal_pins | map(attribute='adv.payload') | list]
+  vars:
+    old_pins: "{{ (vault_autounseal_old.content | b64decode | from_json).pins.tang }}"
+
+- name: Write the list of Tang servers for the health check
+  ansible.builtin.copy:
+    dest: "{{ vault_autounseal_dir }}/servers"
+    content: |
+      {% for h in vault_autounseal_tang_hosts %}
+      http://{{ hostvars[h].wg_overlay_ip }}:{{ vault_autounseal_tang_port }}
+      {% endfor %}
+    mode: "0600"
+
+- name: Install the unseal script and its units
+  ansible.builtin.copy:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {src: vault-autounseal, dest: /usr/local/sbin/vault-autounseal, mode: "0755"}
+    - {src: vault-autounseal.service, dest: /etc/systemd/system/vault-autounseal.service, mode: "0644"}
+    - {src: vault-autounseal.timer, dest: /etc/systemd/system/vault-autounseal.timer, mode: "0644"}
+
+- name: Run it after each boot and every minute
+  ansible.builtin.systemd_service:
+    name: vault-autounseal.timer
+    enabled: true
+    state: started
+    daemon_reload: true
+
+- name: Check that the edge reaches every Tang server
+  ansible.builtin.uri:
+    url: "http://{{ hostvars[item].wg_overlay_ip }}:{{ vault_autounseal_tang_port }}/adv"
+  loop: "{{ vault_autounseal_tang_hosts }}"
+  check_mode: false
+
+# A re-made Tang server has new keys, and the stored key is still bound to the old ones.
+- name: Look for an enrolled key
+  ansible.builtin.stat:
+    path: "{{ vault_autounseal_dir }}/key.jwe"
+  register: vault_autounseal_key
+
+- name: Say what is left to do
+  ansible.builtin.debug:
+    msg: >-
+      {{ 'The Tang policy changed: enrol the key again (playbooks/vault-autounseal-enroll.yml).'
+      if vault_autounseal_key.stat.exists else
+      'No key is enrolled yet: run playbooks/vault-autounseal-enroll.yml.' }}
+  when: not vault_autounseal_key.stat.exists or vault_autounseal_policy is changed
