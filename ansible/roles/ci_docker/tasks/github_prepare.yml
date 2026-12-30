@@ -1,0 +1,154 @@
+---
+# Everything a GitHub runner needs before a registration or a start. Idempotent; registers nothing.
+- name: The guard must be in place before a GitHub runner
+  ansible.builtin.import_tasks: guard_gate.yml
+
+- name: Check the organisation's name
+  ansible.builtin.assert:
+    that: ci_docker_github_org is match('^[A-Za-z0-9][A-Za-z0-9-]{0,38}$')
+    fail_msg: >-
+      ci_docker_github_org is the login of a GitHub organisation (letters, digits, "-"), not a url:
+      {{ ci_docker_github_org }}
+    quiet: true
+
+# Asked without credentials, on every run: GitHub lists only what anyone can see, and answers 404 for
+# a name that is not an organisation (a personal account too).
+- name: Ask GitHub for the organisation's public repositories
+  ansible.builtin.uri:
+    url: "https://api.github.com/orgs/{{ ci_docker_github_org }}/repos?type=public&per_page=10"
+    status_code: [200, 404]
+    return_content: true
+    timeout: 20
+  register: ci_docker_github_visibility
+  check_mode: false
+
+- name: Refuse a name that is not an organisation
+  ansible.builtin.assert:
+    that: ci_docker_github_visibility.status == 200
+    fail_msg: >-
+      {{ ci_docker_github_org }} is not a GitHub organisation. A personal account has no runner for all
+      its repositories.
+    quiet: true
+
+# A repository made public after the registration: the runner stops now, not only at its next start.
+- name: Remove the runner of an organisation with a public repository
+  ansible.builtin.command:
+    argv: "{{ ci_docker_as_ci + ['docker', 'rm', '-f', item] }}"
+  loop: "{{ ci_docker_github_containers }}"
+  when: ci_docker_github_public_repos | length > 0
+  register: ci_docker_github_public_removal
+  changed_when: ci_docker_github_public_removal.stdout != ''
+  failed_when: ci_docker_github_public_removal.rc != 0 and 'No such container' not in ci_docker_github_public_removal.stderr
+  tags: [disruptive]
+
+- name: Refuse a runner for an organisation with a public repository
+  ansible.builtin.assert:
+    that: ci_docker_github_public_repos | length == 0
+    fail_msg: >-
+      {{ ci_docker_github_org }} has PUBLIC repositories
+      ({{ ci_docker_github_public_repos | join(', ') }}): a pull request from a fork could run its own
+      workflow on this machine. Keep public repositories outside the organisation (only `.github`, for
+      the organisation page's README, is allowed). The runner's container was removed.
+    quiet: true
+
+- name: The isolation every runner needs (Caddy lock, boot-order proof)
+  ansible.builtin.import_tasks: isolation_gate.yml
+
+- name: Assert the CI account reaches GitHub through the guard
+  ansible.builtin.command:
+    argv: "{{ ci_docker_as_ci + ['curl', '--silent', '--show-error', '--max-time', '15', '--fail', '--output', '/dev/null', 'https://github.com/'] }}"
+  changed_when: false
+  check_mode: false
+
+# Root-owned and outside the account's reach: a job (which has the daemon socket) cannot rewrite what
+# the next start runs.
+- name: Create the GitHub runners' directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - "{{ ci_docker_github_dir }}"
+    - "{{ ci_docker_github_dir }}/config"
+
+- name: Look for the node's Compose plugin
+  ansible.builtin.stat:
+    path: "{{ ci_docker_compose_plugin }}"
+  register: ci_docker_github_compose
+
+- name: The runners need it
+  ansible.builtin.assert:
+    that: ci_docker_github_compose.stat.exists
+    fail_msg: "{{ ci_docker_compose_plugin }} is missing: base.yml installs docker-compose-plugin."
+    quiet: true
+
+- name: Install the entry script
+  ansible.builtin.copy:
+    src: gh-runner-entrypoint.sh
+    dest: "{{ ci_docker_github_dir }}/config/entrypoint.sh"
+    owner: root
+    group: root
+    mode: "0644"
+    validate: "bash -n %s"
+  register: ci_docker_github_entrypoint
+
+- name: Template the compose file of the GitHub runners
+  ansible.builtin.template:
+    src: github-compose.yml.j2
+    dest: "{{ ci_docker_github_dir }}/docker-compose.yml"
+    owner: root
+    group: root
+    mode: "0644"
+    validate: "docker compose -f %s config -q"
+
+- name: Create the runners' volumes
+  ansible.builtin.shell:
+    cmd: |
+      c=0
+      for v in {{ ci_docker_github_volumes | map('quote') | join(' ') }}; do
+        {{ ci_docker_as_ci | map('quote') | join(' ') }} docker volume inspect "$v" >/dev/null 2>&1 \
+          || { {{ ci_docker_as_ci | map('quote') | join(' ') }} docker volume create "$v" >/dev/null; c=1; }
+      done
+      echo changed=$c
+    executable: /bin/bash
+  register: ci_docker_github_volume_create
+  changed_when: "'changed=1' in ci_docker_github_volume_create.stdout"
+  when: not ansible_check_mode
+
+- name: Look where the work volumes are
+  ansible.builtin.command:
+    argv: "{{ ci_docker_as_ci + ['docker', 'volume', 'inspect', '--format', ci_docker_fmt_mountpoint, item ~ '-work'] }}"
+  loop: "{{ ci_docker_github_containers }}"
+  register: ci_docker_github_work_mounts
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Assert the daemon keeps them where the compose file mounts them
+  ansible.builtin.assert:
+    that: item.stdout | trim == ci_docker_github_volumes_dir ~ '/' ~ item.item ~ '-work/_data'
+    fail_msg: >-
+      The work volume of {{ item.item }} is at {{ item.stdout | trim }}, not under {{ ci_docker_github_volumes_dir }}:
+      a job's bind mounts would be empty.
+    quiet: true
+  loop: "{{ ci_docker_github_work_mounts.results | default([]) }}"
+  loop_control:
+    label: "{{ item.item | default('') }}"
+  when: not ansible_check_mode
+
+- name: Look for the runner image
+  ansible.builtin.command:
+    argv: "{{ ci_docker_as_ci + ['docker', 'image', 'inspect', '--format', ci_docker_fmt_id, ci_github_runner_image] }}"
+  register: ci_docker_github_image
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Pull the runner image
+  ansible.builtin.command:
+    argv: "{{ ci_docker_as_ci + ['nice', '-n', '19', 'ionice', '-c3', 'docker', 'pull', ci_github_runner_image] }}"
+  when: not ansible_check_mode and ci_docker_github_image.rc != 0
+  changed_when: true
+  async: 1800
+  poll: 20

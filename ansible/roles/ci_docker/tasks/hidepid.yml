@@ -1,0 +1,78 @@
+---
+# /proc is mounted without hidepid on Ubuntu 22.04, so every local uid reads /proc/<pid>/cmdline
+# of every process. Ansible's `environment:` puts KEY=value into the argv of the module wrapper
+# (observed on this controller), and the CI account runs untrusted job code as a local uid that
+# can poll /proc during any Ansible run on this node. hidepid=2 hides other uids' /proc/<pid>.
+# Persistence: systemd-remount-fs.service applies the options of an /etc/fstab line for /proc at
+# every boot (systemd 249 on 22.04); the reboot of gate 0.4 g proves it. Rollback:
+# `mount -o remount,hidepid=0 /proc` and delete the fstab line (docs/runbooks/ci-docker.md).
+- name: Resolve the optional exemption group
+  ansible.builtin.getent:
+    database: group
+    key: "{{ ci_docker_hidepid_gid }}"
+  when: ci_docker_hidepid_gid | length > 0
+
+- name: Work out the mount options of /proc
+  ansible.builtin.set_fact:
+    ci_docker_proc_options: >-
+      defaults,hidepid=2{% if ci_docker_hidepid_gid | length > 0 %},gid={{ ci_docker_hidepid_gid_number }}{% endif %}
+  vars:
+    ci_docker_hidepid_gid_number: "{{ (getent_group[ci_docker_hidepid_gid][1]) if ci_docker_hidepid_gid | length > 0 else '' }}"
+
+- name: Persist hidepid for /proc across reboots
+  ansible.builtin.lineinfile:
+    path: /etc/fstab
+    regexp: '^proc\s+/proc\s'
+    line: "proc /proc proc {{ ci_docker_proc_options | trim }} 0 0"
+    owner: root
+    group: root
+    mode: "0644"
+  tags: [disruptive]
+
+- name: Read the options /proc is mounted with now
+  ansible.builtin.command: findmnt -no OPTIONS /proc
+  register: ci_docker_proc_mount
+  changed_when: false   # read-only probe
+  check_mode: false
+
+# A remount (no unmount) changes only the option; running processes keep their /proc handles.
+- name: Apply hidepid to the running system
+  ansible.builtin.command:
+    argv: [mount, -o, "remount,{{ ci_docker_proc_options | trim | replace('defaults,', '') }}", /proc]
+  when:
+    - not ansible_check_mode
+    - ci_docker_proc_mount.stdout is not search('hidepid=(2|invisible)')
+  changed_when: true
+  tags: [disruptive]
+
+- name: Read the options /proc is mounted with after that
+  ansible.builtin.command: findmnt -no OPTIONS /proc
+  register: ci_docker_proc_mount_after
+  changed_when: false   # read-only probe
+  check_mode: false
+
+# From the account's point of view, not from the file: it must see no process of another uid.
+- name: List the processes the account can see
+  ansible.builtin.command:
+    argv: "{{ ci_docker_as_ci + ['ps', '-eo', 'pid=,user:32='] }}"
+    chdir: /
+  register: ci_docker_proc_visible
+  changed_when: false   # read-only probe
+  check_mode: false
+  when: not ansible_check_mode
+
+- name: Assert the kernel hides other uids' processes from the account
+  vars:
+    ci_docker_proc_rows: "{{ ci_docker_proc_visible.stdout_lines | map('trim') | reject('equalto', '') | list }}"
+    ci_docker_proc_users: "{{ ci_docker_proc_rows | map('split') | map('last') | unique | list }}"
+  ansible.builtin.assert:
+    that:
+      - ci_docker_proc_mount_after.stdout is search('hidepid=(2|invisible)')
+      - ci_docker_proc_rows | length > 0
+      - ci_docker_proc_users | difference([ci_docker_user]) | length == 0
+    fail_msg: >-
+      /proc is mounted '{{ ci_docker_proc_mount_after.stdout | trim }}' and {{ ci_docker_user }} sees processes of:
+      {{ ci_docker_proc_users }}. Refusing to start the rootless daemon while job code could read
+      other uids' command lines.
+    quiet: true
+  when: not ansible_check_mode

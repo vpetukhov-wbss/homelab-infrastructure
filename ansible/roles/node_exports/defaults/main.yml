@@ -10,8 +10,27 @@ sync_data_dir: "{{ sync_root }}/data"
 
 # Snapshots are taken locally, so no remote host ever runs commands here.
 exports_sqlite_dir: "/home/{{ ansible_user }}/stacks/apphost/sqlite"
-# UTC; the backup job on the edge pulls at 00:00.
-exports_on_calendar: "*-*-* 23:40:00"
+# UTC; the backup job on the edge pulls at 00:00. Was 23:40: a 20-minute window against a
+# 30-minute unit timeout. 22:30 leaves 90 minutes, so a slow dump finishes (or fails with
+# a reason and FAILED_AT) long before the pull; the exports:duration alert warns while the
+# dump is still far from the timeout. backup_exports_max_age_hours (6) still fits: the
+# pull sees a set that is about 1.5 hours old. Planned change, not yet applied.
+exports_on_calendar: "*-*-* 22:30:00"
+# The unit's timeout, and the in-container limit on `gitea dump` (must be shorter, so
+# that the script records the failure itself; asserted in the tasks).
+exports_service_timeout_s: 1800
+exports_gitea_dump_timeout_s: 1500
+# Drop-in /etc/homelab-check.d/exports.sh (contract K3). Alert when the last Gitea dump
+# took longer than this (half the unit timeout; the plan's starting value, to be tuned
+# once R is measured).
+exports_monitor_duration_max_s: 900
+# Backup budget (the numbers live here so that they are next to the retention rules).
+# R = the Gitea zip size, recorded nightly in exports/current/EXPORT_STATS.
+#   node3: up to ~31 x R of encrypted archives (keep_min 14, plus anything younger than
+#          keep_days; one per night, so 30 days = ~31) + 2 x R plaintext in exports/
+#          (current, previous) + ~2 x R temporary while a dump runs.
+#   node1: backup_keep (21) x R.   The zip crosses WireGuard twice a night.
+# If R > 2 GB the design changes (docs/runbooks/gitea-restore.md, "When R grows").
 # The edge pushes its encrypted archives into sync_data_dir/backups, a drop box. Each one
 # moves at once into this store: root-owned and outside the rrsync root, so the edge's key
 # can neither delete nor overwrite a copy that has arrived. On the drop box's filesystem,

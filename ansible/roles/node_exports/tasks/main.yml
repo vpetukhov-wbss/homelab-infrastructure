@@ -43,11 +43,21 @@
   register: rrsync_bin
   failed_when: not rrsync_bin.stat.exists
 
+# The dump must fail on its own terms (with a reason, FAILED_AT) before systemd kills it.
+- name: Assert that the in-container dump timeout is shorter than the unit's
+  ansible.builtin.assert:
+    that:
+      - exports_gitea_dump_timeout_s | int > 0
+      - exports_gitea_dump_timeout_s | int + 120 <= exports_service_timeout_s | int
+    fail_msg: exports_gitea_dump_timeout_s must leave at least 120 s inside exports_service_timeout_s.
+    quiet: true
+
 - name: Install the export script
   ansible.builtin.template:
     src: homelab-exports.sh.j2
     dest: /usr/local/sbin/homelab-exports
     mode: "0750"
+    validate: bash -n %s
   become: true
 
 - name: Install the export service and timer
@@ -66,7 +76,7 @@
         [Service]
         Type=oneshot
         ExecStart=/usr/local/sbin/homelab-exports
-        TimeoutStartSec=1800
+        TimeoutStartSec={{ exports_service_timeout_s }}
     - name: homelab-exports.timer
       content: |
         # Managed by Ansible (homelab)
@@ -183,3 +193,44 @@
 - name: Show the export run
   ansible.builtin.debug:
     var: exports_run.stdout_lines
+
+# Contract K3: the role makes its own directory and drop-in; the loader (role alerts)
+# runs it as a subprocess. Root-only, because the loader refuses anything else.
+# Installed only AFTER the first run of the new script: until it has written EXPORT_STATS
+# the drop-in would report exports:probe and then a recovery (a false alert).
+- name: Create the homelab-check drop-in directory
+  ansible.builtin.file:
+    path: /etc/homelab-check.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  become: true
+
+- name: Install the exports drop-in for homelab-check
+  ansible.builtin.template:
+    src: homelab-check-exports.sh.j2
+    dest: /etc/homelab-check.d/exports.sh
+    owner: root
+    group: root
+    mode: "0700"
+    validate: bash -n %s
+  become: true
+
+# The effective state: the set is published with its statistics, no failure marker, and the
+# drop-in can read all of it (a probe line would mean the alert could never fire).
+- name: Run the exports drop-in against the published set
+  ansible.builtin.command:
+    cmd: bash /etc/homelab-check.d/exports.sh
+  become: true
+  register: exports_dropin
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: Assert that the published set is complete and clean
+  ansible.builtin.assert:
+    that:
+      - exports_dropin.stdout_lines | select('match', '^exports:') | list | length == 0
+    fail_msg: "The exports drop-in reports: {{ exports_dropin.stdout_lines }}"
+    quiet: true
+  when: not ansible_check_mode

@@ -1,0 +1,157 @@
+---
+# Packages, the account, subordinate ids, and the pre-flight proof that the account cannot
+# read secrets. Nothing here starts a user manager.
+- name: Install what rootless Docker needs
+  ansible.builtin.apt:
+    name: "{{ ci_docker_packages }}"
+    state: present
+    cache_valid_time: 3600
+
+- name: Create the account's group
+  ansible.builtin.group:
+    name: "{{ ci_docker_user }}"
+    gid: "{{ ci_docker_uid }}"
+
+# Fixed uid (the egress guard and every limit are keyed on it), no supplementary groups (so no
+# docker, adm or sudo), nologin, home outside /home/<owner>.
+- name: Create the account
+  ansible.builtin.user:
+    name: "{{ ci_docker_user }}"
+    uid: "{{ ci_docker_uid }}"
+    group: "{{ ci_docker_user }}"
+    groups: ""
+    append: false
+    shell: /usr/sbin/nologin
+    home: "{{ ci_docker_home }}"
+    create_home: true
+    password_lock: true
+    comment: CI rootless Docker
+
+- name: Keep its home private
+  ansible.builtin.file:
+    path: "{{ ci_docker_home }}"
+    state: directory
+    owner: "{{ ci_docker_user }}"
+    group: "{{ ci_docker_user }}"
+    mode: "0700"
+
+# Root-owned and not writable by the account: see ci_docker_conf_dir in defaults.
+- name: Create the root-owned configuration directory
+  ansible.builtin.file:
+    path: "{{ ci_docker_conf_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Look the account up
+  ansible.builtin.getent:
+    database: passwd
+    key: "{{ ci_docker_user }}"
+    fail_key: false
+  register: ci_docker_getent
+
+- name: Assert the account is what the guard and the limits assume
+  ansible.builtin.assert:
+    that:
+      - ci_docker_getent.ansible_facts.getent_passwd[ci_docker_user][1] == ci_docker_uid | string
+      # getent_passwd values are [x, uid, gid, gecos, home, shell]
+      - ci_docker_getent.ansible_facts.getent_passwd[ci_docker_user][4] == ci_docker_home
+      - ci_docker_getent.ansible_facts.getent_passwd[ci_docker_user][5] == '/usr/sbin/nologin'
+    fail_msg: >-
+      {{ ci_docker_user }} is not uid {{ ci_docker_uid }} with home {{ ci_docker_home }} and nologin:
+      {{ ci_docker_getent.ansible_facts.getent_passwd[ci_docker_user] | default('absent') }}
+    quiet: true
+  when: not ansible_check_mode
+
+- name: Read its group memberships
+  ansible.builtin.command: "id -nG {{ ci_docker_user }}"
+  register: ci_docker_groups
+  changed_when: false
+  check_mode: false
+  when: not ansible_check_mode
+
+- name: Assert it has no supplementary group
+  ansible.builtin.assert:
+    that: ci_docker_groups.stdout.split() == [ci_docker_user]
+    fail_msg: "{{ ci_docker_user }} is in groups {{ ci_docker_groups.stdout }}; it must be in its own group only"
+    quiet: true
+  when: not ansible_check_mode
+
+# Subordinate id ranges must not overlap anyone else's: two accounts sharing ids can read each
+# other's container files. Read-only, so it also runs in check mode.
+- name: Assert the subordinate id range overlaps no other account's
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -I
+      - -c
+      - |
+        import sys
+        user, start, count = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+        bad = []
+        for name in ("/etc/subuid", "/etc/subgid"):
+            try:
+                lines = open(name).read().splitlines()
+            except FileNotFoundError:
+                continue
+            for line in lines:
+                parts = line.split(":")
+                if len(parts) != 3 or line.startswith("#") or parts[0] == user:
+                    continue
+                s, n = int(parts[1]), int(parts[2])
+                if s < start + count and start < s + n:
+                    bad.append("%s: %s" % (name, line))
+        if bad:
+            print("; ".join(bad))
+            sys.exit(1)
+      - "{{ ci_docker_user }}"
+      - "{{ ci_docker_subid_start }}"
+      - "{{ ci_docker_subid_count }}"
+  register: ci_docker_subid_overlap
+  changed_when: false
+  failed_when: ci_docker_subid_overlap.rc != 0
+  check_mode: false
+
+- name: Give the account subordinate user and group ids
+  ansible.builtin.lineinfile:
+    path: "/etc/{{ item }}"
+    regexp: "^{{ ci_docker_user }}:"
+    line: "{{ ci_docker_user }}:{{ ci_docker_subid_start }}:{{ ci_docker_subid_count }}"
+    create: true
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [subuid, subgid]
+  notify: Restart rootless docker   # ranges are read when the daemon starts its namespace
+
+# The pre-flight: the account is real now, so ask the kernel what it can read, in a LISTED set of
+# paths (regular files, depth 6): a catch for known mistakes, neither exhaustive nor a boundary. The plan's known
+# finding is /opt/redis (files 0664, redis.conf may hold the password): the owner fixes the
+# modes by hand BEFORE this stage; the role never chmods other people's files.
+- name: Look for secrets the account could read
+  ansible.builtin.shell:
+    cmd: |
+      set -o pipefail
+      cd /
+      for p in {{ ci_docker_forbidden_read_paths | map('quote') | join(' ') }}; do
+        [ -d "$p" ] || continue
+        runuser -u {{ ci_docker_user | quote }} -- find "$p" -xdev -maxdepth 6 -type f -readable 2>/dev/null || true
+      done | grep -Ev {{ ci_docker_forbidden_read_allow_regex | quote }} | head -50 || true
+    executable: /bin/bash
+  register: ci_docker_readable
+  changed_when: false   # read-only probe
+  check_mode: false
+  when: not ansible_check_mode
+
+- name: Assert it can read nothing sensitive in the listed paths
+  ansible.builtin.assert:
+    that: ci_docker_readable.stdout | trim | length == 0
+    fail_msg: >-
+      The account {{ ci_docker_user }} can read these files under the checked paths (first 50; the check
+      covers a listed set of paths, regular files, depth 6, and is neither exhaustive nor a boundary): {{ ci_docker_readable.stdout_lines | join(', ') }}.
+      Job code runs as this uid. The OWNER must fix them by hand before the stage (chmod 0600 or
+      remove; /opt/redis/* is the known case), or, for a file that is public by design, extend
+      ci_docker_forbidden_read_allow_regex. Nothing was changed on those files.
+    quiet: true
+  when: not ansible_check_mode

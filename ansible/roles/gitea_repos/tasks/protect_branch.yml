@@ -1,0 +1,61 @@
+---
+# In: gitea_repos_item, gitea_repos_branch. The rule is named after the branch.
+- name: "Read the protection rules of {{ gitea_repos_item.name }}"
+  ansible.builtin.include_tasks: api.yml
+  vars:
+    gitea_repos_call_method: GET
+    gitea_repos_call_path: "{{ gitea_repos_rpath }}/branch_protections"
+    gitea_repos_call_ok: [200]
+
+- name: Find the rule
+  ansible.builtin.set_fact:
+    gitea_repos_rule: "{{ gitea_repos_last.json | default([]) | selectattr('rule_name', 'eq', gitea_repos_branch) | list }}"
+
+# The whitelist holds users who may push. Gitea keeps only users with write access to the
+# repository, so a wrong owner name or a missing grant shows up as an empty list in the GET
+# below and fails the assertion.
+- name: "Create the rule for {{ gitea_repos_branch }}"
+  ansible.builtin.include_tasks: api.yml
+  vars:
+    gitea_repos_call_method: POST
+    gitea_repos_call_path: "{{ gitea_repos_rpath }}/branch_protections"
+    gitea_repos_call_ok: [201]
+    gitea_repos_call_body:
+      rule_name: "{{ gitea_repos_branch }}"
+      enable_push: true
+      enable_push_whitelist: true
+      push_whitelist_usernames: ["{{ gitea_repos_owner_user }}"]
+      enable_force_push: false
+      require_signed_commits: false
+      enable_status_check: false
+  when: gitea_repos_rule | length == 0
+
+- name: Read the rules back
+  ansible.builtin.include_tasks: api.yml
+  vars:
+    gitea_repos_call_method: GET
+    gitea_repos_call_path: "{{ gitea_repos_rpath }}/branch_protections"
+    gitea_repos_call_ok: [200]
+
+# Compared on the keys this role owns. A later status-check context or an approval count
+# added through the UI does not conflict. A rule that differs is never edited here.
+- name: Assert the rule is the intended one
+  ansible.builtin.assert:
+    that:
+      - gitea_repos_now | length == 1
+      - gitea_repos_now[0].enable_push is defined
+      - gitea_repos_now[0].enable_push
+      - gitea_repos_now[0].enable_push_whitelist
+      - gitea_repos_now[0].push_whitelist_usernames | default([]) | sort == [gitea_repos_owner_user]
+      - gitea_repos_now[0].enable_force_push is defined
+      - not gitea_repos_now[0].enable_force_push
+      - not (gitea_repos_now[0].require_signed_commits | default(false))
+    fail_msg: >-
+      '{{ gitea_repos_item.name }}', rule '{{ gitea_repos_branch }}' differs from the intended protection (push only by
+      '{{ gitea_repos_owner_user }}', no force push, no required signatures) or Gitea does not report a field. This role does
+      not edit an existing rule: correct it in the Gitea UI (Settings, Branches), or delete the rule there and run
+      again. An empty whitelist after creation means the owner has no write access to the repository.
+    quiet: true
+  vars:
+    gitea_repos_now: "{{ gitea_repos_last.json | default([]) | selectattr('rule_name', 'eq', gitea_repos_branch) | list }}"
+  when: not ansible_check_mode or gitea_repos_rule | length > 0

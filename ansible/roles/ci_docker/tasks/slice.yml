@@ -1,0 +1,145 @@
+---
+# Limits and delegation for the user's slice, written BEFORE linger starts the user manager.
+# Cgroup files of the slice do not exist yet; their effective values are asserted after the
+# daemon runs (assert_limits.yml). What systemd has loaded is asserted here.
+- name: The guard must be in place before anything of the user manager
+  ansible.builtin.import_tasks: guard_gate.yml
+
+- name: Find the physical disk under the data root
+  ansible.builtin.shell:
+    cmd: |
+      set -o pipefail
+      {% if ci_docker_io_device | length > 0 %}
+      lsblk -dnro NAME,TYPE,MAJ:MIN {{ ci_docker_io_device | quote }}
+      {% else %}
+      # The home does not exist yet in a first --check run: ask the nearest existing parent.
+      d={{ ci_docker_home | quote }}
+      while [ ! -e "$d" ]; do d=$(dirname "$d"); done
+      src=$(df --output=source "$d" | tail -n1)
+      lsblk -snro NAME,TYPE,MAJ:MIN "$src"
+      {% endif %}
+    executable: /bin/bash
+  register: ci_docker_disk_probe
+  changed_when: false   # read-only probe
+  check_mode: false
+
+# IOReadBandwidthMax needs the whole disk, not a partition, an LVM volume or a loop device.
+- name: Assert exactly one physical disk
+  vars:
+    ci_docker_disks: "{{ ci_docker_disk_probe.stdout_lines | select('match', '^\\S+ disk ') | list }}"
+  ansible.builtin.assert:
+    that:
+      - ci_docker_disks | length == 1
+    fail_msg: >-
+      Expected exactly one physical disk under {{ ci_docker_io_device | default('') | ternary(ci_docker_io_device, ci_docker_home) }},
+      found: {{ ci_docker_disk_probe.stdout_lines | join(' | ') }}. Set ci_docker_io_device to the disk
+      (a RAID or multi-disk volume needs a decision).
+    quiet: true
+
+- name: Note the disk
+  ansible.builtin.set_fact:
+    ci_docker_io_disk: "/dev/{{ (ci_docker_disk_probe.stdout_lines | select('match', '^\\S+ disk ') | first).split()[0] }}"
+    ci_docker_io_majmin: "{{ (ci_docker_disk_probe.stdout_lines | select('match', '^\\S+ disk ') | first).split()[2] }}"
+
+# The slice must throttle the DISK, not whatever has its kernel name at boot: with a USB backup
+# stick in the machine the HDD may be sdb. A stable by-id name follows the device (systemd resolves
+# the path to major:minor each time it applies the limit). Without one the kernel name is used and
+# the run says so loudly; the drop-in compares io.max with the configured device on every run.
+- name: Look for a stable name of the disk
+  ansible.builtin.script:
+    cmd: "ci-docker-byid.sh {{ ci_docker_io_disk | quote }}"
+  register: ci_docker_byid
+  changed_when: false   # read-only probe
+  check_mode: false
+
+- name: Choose the path the limits are bound to
+  ansible.builtin.set_fact:
+    ci_docker_io_path: "{{ ci_docker_byid.stdout | trim if ci_docker_byid.stdout | trim | length > 0 else ci_docker_io_disk }}"
+
+- name: Warn when only the kernel name is available
+  ansible.builtin.debug:
+    msg: >-
+      WARNING: no /dev/disk/by-id name for {{ ci_docker_io_disk }}; io.max is bound to the kernel
+      name, which can change at a boot (a USB backup stick enumerated first would receive the
+      throttle and the CI slice would run unthrottled). Check {{ ci_docker_io_disk }} after every
+      boot or find a stable name; the ci:limits alert catches the change.
+  when: ci_docker_io_path == ci_docker_io_disk
+
+- name: Make sure the drop-in directories exist
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - "/etc/systemd/system/{{ ci_docker_slice }}.d"
+    - "/etc/systemd/system/{{ ci_docker_manager_unit }}.d"
+
+- name: Limit the slice
+  ansible.builtin.template:
+    src: 50-ci.conf.j2
+    dest: "{{ ci_docker_slice_dropin_dir }}/50-ci.conf"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Reload systemd
+
+# Delegate= is read when the manager starts. Without cpu and io the daemon's --cpus and
+# --memory limits are accepted and silently ignored.
+- name: Delegate the controllers to the user manager
+  ansible.builtin.template:
+    src: delegate.conf.j2
+    dest: "/etc/systemd/system/{{ ci_docker_manager_unit }}.d/delegate.conf"
+    owner: root
+    group: root
+    mode: "0644"
+  notify:
+    - Reload systemd
+    - Restart the CI user manager
+  tags: [disruptive]
+
+- name: Pick the drop-ins up
+  ansible.builtin.meta: flush_handlers
+
+- name: Read what systemd loaded for the slice and the manager
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+  loop:
+    - "{{ ci_docker_slice }}"
+    - "{{ ci_docker_manager_unit }}"
+  register: ci_docker_loaded_units
+  check_mode: false
+  when: not ansible_check_mode
+
+- name: Assert the loaded limits and delegation are the intended ones
+  vars:
+    ci_docker_loaded: "{{ ci_docker_loaded_units.results[0].status }}"
+    ci_docker_loaded_delegate: "{{ ci_docker_loaded_units.results[1].status }}"
+    ci_docker_io_read_bps: "{{ ci_docker_io_read_mib | int * 1048576 }}"
+    ci_docker_io_write_bps: "{{ ci_docker_io_write_mib | int * 1048576 }}"
+  ansible.builtin.assert:
+    that:
+      - ci_docker_loaded.MemoryHigh | int == ci_docker_slice_memory_high_mib | int * 1048576
+      - ci_docker_loaded.MemoryMax | int == ci_docker_slice_memory_max_mib | int * 1048576
+      - ci_docker_loaded.MemorySwapMax | int == ci_docker_slice_swap_max | int
+      - ci_docker_loaded.TasksMax | int == ci_docker_slice_tasks_max | int
+      - ci_docker_loaded.IOAccounting == 'yes'
+      # systemd prints the path as configured; the kernel name is accepted too in case 249 resolves it
+      - >-
+        (ci_docker_io_path ~ ' ' ~ ci_docker_io_read_bps) in ci_docker_loaded.IOReadBandwidthMax
+        or (ci_docker_io_disk ~ ' ' ~ ci_docker_io_read_bps) in ci_docker_loaded.IOReadBandwidthMax
+      # systemd prints the path as configured; the kernel name is accepted too in case 249 resolves it
+      - >-
+        (ci_docker_io_path ~ ' ' ~ ci_docker_io_write_bps) in ci_docker_loaded.IOWriteBandwidthMax
+        or (ci_docker_io_disk ~ ' ' ~ ci_docker_io_write_bps) in ci_docker_loaded.IOWriteBandwidthMax
+      - ci_docker_loaded.CPUQuotaPerSecUSec == (ci_docker_slice_cpu_quota_pct | int / 100) | string | regex_replace('\\.0$', '') ~ 's'
+      - ci_docker_loaded_delegate.DelegateControllers.split() | sort == ['cpu', 'cpuset', 'io', 'memory', 'pids']
+    fail_msg: >-
+      systemd loaded something other than the drop-ins: MemoryHigh={{ ci_docker_loaded.MemoryHigh }}
+      MemoryMax={{ ci_docker_loaded.MemoryMax }} MemorySwapMax={{ ci_docker_loaded.MemorySwapMax }}
+      TasksMax={{ ci_docker_loaded.TasksMax }} CPUQuota={{ ci_docker_loaded.CPUQuotaPerSecUSec }}
+      IORead={{ ci_docker_loaded.IOReadBandwidthMax }} IOWrite={{ ci_docker_loaded.IOWriteBandwidthMax }}
+      DelegateControllers={{ ci_docker_loaded_delegate.DelegateControllers | default('') }}
+    quiet: true
+  when: not ansible_check_mode

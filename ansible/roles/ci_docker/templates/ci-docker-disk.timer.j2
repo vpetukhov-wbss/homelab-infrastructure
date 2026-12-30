@@ -1,0 +1,12 @@
+# Managed by Ansible (homelab), role ci_docker. PLANNED, NOT YET APPLIED.
+[Unit]
+Description=Measure the CI data root every {{ ci_docker_monitor_disk_interval_h }} h
+
+[Timer]
+OnCalendar=*-*-* 00/{{ ci_docker_monitor_disk_interval_h }}:17:00
+RandomizedDelaySec=20min
+# No catch-up at boot: a walk right after a reboot would compete with the standby's recovery.
+Persistent=false
+
+[Install]
+WantedBy=timers.target

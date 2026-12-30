@@ -35,6 +35,18 @@ all:
     # deploy_studio_enabled: true
     # Route Racoon staging (docs/runbooks/route-racoon.md): its private repository, as owner/name.
     route_racoon_repo: owner/private-repository
+    # The Gitea organisation that owns the migrated repositories (role gitea_repos, planned,
+    # not yet applied): letters, digits and . - _ only, at most 40 characters.
+    gitea_org: example-org
+    # Planned, not yet applied (role gitea_repos, stage migrate, docs/runbooks/gitea-migration.md).
+    # The owner's own Gitea login: the only user who may push to a protected branch.
+    # gitea_repos_owner_user: example-owner
+    # The repositories to move from GitHub: name in Gitea, owner/name on GitHub, private as on GitHub
+    # (Gitea keeps every repository private), lfs only if the inventory script found filter=lfs,
+    # branches to protect (default [main]). The GitHub token is never here: it is asked on a prompt.
+    # gitea_repos_list:
+    #   - {name: example-repo, github: example/example-repo, private: true}
+    #   - {name: example-site, github: example/example-site, private: false, lfs: true, branches: [main, dev]}
     # TheBulgariaWeLost, the community archive (role bulgaria_archive): its public repository.
     bulgaria_github_repo: owner/TheBulgariaWeLost
     lan_cidr: "192.0.2.0/24"            # SSH is accepted from this subnet and from wg1 only
@@ -60,6 +72,11 @@ all:
               ansible_ssh_common_args: "-o HostKeyAlias=node1-gateway"
               # Only after `vault operator init` (docs/runbooks/vault-init.md):
               # vault_publish_ip: "{{ wg_overlay_ip }}"
+              # Planned, not yet applied (Gitea migration, docs/runbooks/ci-egress-guard.md): the hosts
+              # whose overlay address may open only the git name on Caddy, which also fronts Vault,
+              # RabbitMQ and the admin sites. Set it before the CI role's first run (the egress guard
+              # asserts it); applying it restarts Caddy, so every name behind it is down for seconds.
+              # edge_git_only_hosts: [node1-ci]
         data_primary:                   # PostgreSQL primary + Redis, Sentinel
           hosts:
             node2:
@@ -78,6 +95,14 @@ all:
               ansible_port: 22
               wg_overlay_ip: 10.44.0.3
               ansible_ssh_common_args: "-o HostKeyAlias=node3-data"
+        ci:                             # CI only: the Gitea Actions and GitHub runners (planned, M10)
+          hosts:
+            node1-ci:                   # the machine that carried the gateway before node5 took it over
+              ansible_host: 192.0.2.105
+              lan_address: 192.0.2.105/24
+              ansible_port: 2222
+              wg_overlay_ip: 10.44.0.5  # its own: 10.44.0.1 and its wg1 key stayed with the gateway
+              ansible_ssh_common_args: "-o HostKeyAlias=node1-ci"
         controller:                     # node4: where Ansible and Claude Code run
           hosts:
             node4-laptop:

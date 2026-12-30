@@ -81,7 +81,7 @@
     # The secrets go through stdin, never argv. The output carries only names and counts.
     - name: Run the drill
       ansible.builtin.command:
-        cmd: "timeout -k 30 900 /usr/local/sbin/homelab-restore-drill /var/tmp/{{ restore_drill_newest[0].path | basename }}"
+        cmd: "timeout -k 30 {{ restore_drill_timeout_s | int }} /usr/local/sbin/homelab-restore-drill /var/tmp/{{ restore_drill_newest[0].path | basename }}"
         stdin: |-
           {{ vault_backup_passphrase }}
           {{ vault_pg_password }}

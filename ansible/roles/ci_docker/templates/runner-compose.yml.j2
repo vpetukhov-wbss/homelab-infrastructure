@@ -1,0 +1,35 @@
+# Managed by Ansible (homelab), role ci_docker. PLANNED, NOT YET APPLIED.
+# The runner, inside the CI account's rootless daemon. There is NO registration token here:
+# registration is a one-shot container (tasks/runner.yml) and the daemon needs only the
+# runner's own credential in the data volume. GITEA_MAX_REG_ATTEMPTS=1 makes the image's entry
+# script give up at once if that credential is ever missing, instead of waiting for a token.
+services:
+  runner:
+    image: "{{ ci_runner_image }}"
+    container_name: {{ ci_docker_runner_container }}
+    restart: unless-stopped
+    # The default bridge: the runner makes a network per job itself (container.network empty).
+    network_mode: bridge
+    mem_limit: {{ ci_docker_runner_memory }}
+    memswap_limit: {{ ci_docker_runner_memory }}
+    pids_limit: {{ ci_docker_runner_pids }}
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      CONFIG_FILE: /config/config.yaml
+      GITEA_INSTANCE_URL: "{{ ci_docker_gitea_url }}"
+      GITEA_RUNNER_NAME: "{{ ci_docker_runner_name }}"
+      GITEA_MAX_REG_ATTEMPTS: "1"
+    volumes:
+      - {{ ci_docker_runner_data_volume }}:/data
+      # A directory, not single files: a bind-mounted file keeps its old inode after a rewrite.
+      - {{ ci_docker_runner_dir }}/config:/config:ro
+      # The one accepted socket mount (plan decision 3): THIS account's rootless daemon, never
+      # the root daemon's.
+      - {{ ci_docker_socket }}:/var/run/docker.sock
+
+volumes:
+  {{ ci_docker_runner_data_volume }}:
+    name: {{ ci_docker_runner_data_volume }}
+    external: true

@@ -4,6 +4,7 @@
 # is gone sends one "recovered", and nothing is sent while the state stays the same. A
 # message that could not be sent is tried again on the next run.
 # Thresholds can be lowered for a test, e.g.  sudo MAX_DISK_PCT=0 homelab-check
+# Roles add checks as drop-ins in the directory below (docs/runbooks/alerts.md, "Drop-ins").
 set -u
 umask 077
 HOST="{{ inventory_hostname }}"
@@ -12,6 +13,7 @@ MAX_DISK_PCT=${MAX_DISK_PCT:-{{ alerts_max_disk_pct }}}
 MAX_BACKUP_HOURS=${MAX_BACKUP_HOURS:-{{ alerts_max_backup_hours }}}
 MAX_WG_AGE=${MAX_WG_AGE:-{{ alerts_max_wg_handshake_age }}}
 MAX_PG_LAG_MB=${MAX_PG_LAG_MB:-{{ alerts_max_pg_lag_mb }}}
+MAX_PG_REPLAY_LAG_S=${MAX_PG_REPLAY_LAG_S:-{{ alerts_max_pg_replay_lag_s }}}
 MAX_REDIS_LAG=${MAX_REDIS_LAG:-{{ alerts_max_redis_lag }}}
 MAX_SMART_BAD=${MAX_SMART_BAD:-0}
 AGE_CHECKS=(
@@ -19,13 +21,23 @@ AGE_CHECKS=(
   "{{ c.key }}|{{ c.what }}|{{ c.dir }}|{{ c.pattern }}"
 {% endfor %}
 )
+# Fixed at render time, not read from the environment: only root runs this, and a drop-in
+# directory that an environment variable could redirect would be a way to run other code.
+# The test renders with other paths and proves that nothing else differs.
+STATE="{{ alerts_state_dir }}"
+ALERT_CMD="{{ alerts_alert_cmd }}"
+DROPIN_DIR="{{ alerts_dropin_dir }}"
+DROPIN_UID={{ alerts_dropin_owner_uid }}
+DROPIN_TIMEOUT={{ alerts_dropin_timeout_s }}
+DROPIN_BUDGET={{ alerts_dropin_budget_s }}
+DROPIN_MAX_KIB={{ alerts_dropin_max_kib }}
+DROPIN_MAX_LINES={{ alerts_dropin_max_lines }}
 {% raw %}
-STATE=/var/lib/homelab-check
 mkdir -p "$STATE/open"
 problems=()
 failed=0
 problem() { problems+=("$1|$2"); }
-alert() { /usr/local/sbin/homelab-alert "$@"; }
+alert() { "$ALERT_CMD" "$@"; }
 names() { docker ps --format '{{.Names}}' 2>/dev/null; }
 
 # A new boot: one message, with the time of the last journal line before it, so that a
@@ -99,8 +111,15 @@ if [ -n "$pg" ] && [ "$(docker exec "$pg" psql -U postgres -Atc 'select pg_is_in
   read -r streaming lag < <(docker exec "$pg" psql -U postgres -At -F ' ' -c "select count(*) filter (where state = 'streaming'), coalesce(max(pg_wal_lsn_diff(pg_current_wal_lsn(), replay_lsn)), 0)::bigint / 1048576 from pg_stat_replication" 2>/dev/null)
   if [ "${streaming:-0}" -lt 1 ]; then
     problem pg:standby "no PostgreSQL standby is streaming"
-  elif [ "${lag:-0}" -gt "$MAX_PG_LAG_MB" ]; then
-    problem pg:lag "the PostgreSQL standby is ${lag} MB behind"
+  else
+    if [ "${lag:-0}" -gt "$MAX_PG_LAG_MB" ]; then problem pg:lag "the PostgreSQL standby is ${lag} MB behind"; fi
+    # Seconds, because bytes are blind on a small database. replay_lag is an interval that
+    # is NULL while the standby is caught up and the primary idle (coalesce: no lag), and
+    # empty output means the query failed (skipped, like the checks above).
+    replay=$(docker exec "$pg" psql -U postgres -Atc "select coalesce(max(extract(epoch from replay_lag)), 0)::bigint from pg_stat_replication" 2>/dev/null)
+    if [[ $replay =~ ^[0-9]+$ ]] && [ "$replay" -gt "$MAX_PG_REPLAY_LAG_S" ]; then
+      problem pg:replay-lag "the PostgreSQL standby replays ${replay} s behind"
+    fi
   fi
 fi
 
@@ -153,6 +172,89 @@ for c in "${AGE_CHECKS[@]}"; do
   hours=$(( ( $(date +%s) - ${newest%.*} ) / 3600 ))
   if [ "$hours" -gt "$MAX_BACKUP_HOURS" ]; then problem "age:$key" "the newest $what is $hours h old"; fi
 done
+
+# Drop-ins: checks that other roles install in $DROPIN_DIR (contract in
+# docs/runbooks/alerts.md). Each runs as a subprocess with a clean environment, stdin from
+# /dev/null, stderr discarded, a timeout, and its output in a size-capped file (a pipe
+# would stay open for as long as any child of the drop-in lives). It prints KEY|MESSAGE
+# lines; nothing it prints is trusted: key and message are validated and cut to size, and
+# only ever reach alert() as arguments (never through a shell). A drop-in that cannot be
+# trusted or run becomes the problem dropin:NAME, and what it had open stays open, so a
+# hang does not look like "recovered" followed by "again".
+cleanup() { if [ -n "${DROPIN_TMP:-}" ]; then rm -rf -- "$DROPIN_TMP"; fi; }
+trap cleanup EXIT
+dropin_failed() {
+  local k kf
+  problem "dropin:$1" "$2"
+  [ -f "$STATE/dropin/$1.keys" ] || return 0
+  while IFS= read -r k; do
+    kf="$STATE/open/$(printf '%s' "$k" | tr -c 'A-Za-z0-9._@-' '_')"
+    if [ -f "$kf" ]; then problem "$k" "$(head -c 300 "$kf")"; fi
+  done < "$STATE/dropin/$1.keys"
+}
+run_dropins() {
+  local LC_ALL=C
+  local meta uid mode kind f name left t out rc size line key msg lines bad first
+  local -a files keys
+  [ -e "$DROPIN_DIR" ] || return 0
+  meta=$(stat -c '%u|%a|%F' -- "$DROPIN_DIR" 2>/dev/null)
+  IFS='|' read -r uid mode kind <<<"$meta"
+  if [ "$kind" != directory ] || [ "$uid" != "$DROPIN_UID" ] || [ $((8#${mode:-777} & 8#022)) -ne 0 ]; then
+    problem dropin:dir "the drop-in directory is not a root-owned directory or is writable by others: nothing in it was run"
+    return 0
+  fi
+  shopt -s nullglob
+  files=("$DROPIN_DIR"/*.sh)
+  shopt -u nullglob
+  [ "${#files[@]}" -gt 0 ] || return 0
+  DROPIN_TMP=$(mktemp -d) || { problem dropin:loader "cannot create a temporary directory"; return 0; }
+  mkdir -p "$STATE/dropin"
+  out="$DROPIN_TMP/out"
+  local start=$SECONDS
+  for f in "${files[@]}"; do
+    name=${f##*/}; name=${name%.sh}
+    name=$(printf '%s' "$name" | tr -c 'A-Za-z0-9._@-' '_'); name=${name:0:50}
+    meta=$(stat -c '%u|%a|%F' -- "$f" 2>/dev/null)
+    IFS='|' read -r uid mode kind <<<"$meta"
+    case $kind in 'regular file'|'regular empty file') ;; *) dropin_failed "$name" "$name.sh is not a regular file: not run"; continue ;; esac
+    if [ "$uid" != "$DROPIN_UID" ] || [ $((8#${mode:-777} & 8#022)) -ne 0 ]; then
+      dropin_failed "$name" "$name.sh is not owned by root or is writable by others: not run"; continue
+    fi
+    left=$((DROPIN_BUDGET - (SECONDS - start)))
+    if [ "$left" -le 0 ]; then dropin_failed "$name" "$name.sh was not run: the ${DROPIN_BUDGET} s budget for drop-ins is spent"; continue; fi
+    t=$DROPIN_TIMEOUT
+    if [ "$left" -lt "$t" ]; then t=$left; fi
+    : > "$out"
+    # ulimit -f makes a flood stop at the cap (SIGXFSZ); timeout kills the whole group.
+    ( ulimit -f "$DROPIN_MAX_KIB"; exec timeout -k 2 "$t" env -i PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root LC_ALL=C bash "$f" </dev/null >"$out" 2>/dev/null )
+    rc=$?
+    size=$(stat -c %s -- "$out" 2>/dev/null || echo 0)
+    if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then dropin_failed "$name" "$name.sh did not finish in ${t} s and was stopped"; continue; fi
+    if [ "$size" -ge $((DROPIN_MAX_KIB * 1024)) ]; then dropin_failed "$name" "$name.sh wrote more than ${DROPIN_MAX_KIB} KiB: output ignored"; continue; fi
+    if [ "$size" -eq 0 ]; then
+      if [ "$rc" -ne 0 ]; then dropin_failed "$name" "$name.sh exited with status $rc and printed nothing"; else : > "$STATE/dropin/$name.keys"; fi
+      continue
+    fi
+    keys=(); lines=0; bad=0; first=
+    # Printable ASCII only: control characters, escapes and bytes of a multibyte
+    # character are dropped before anything is parsed.
+    while IFS= read -r line || [ -n "$line" ]; do
+      [ -n "$line" ] || continue
+      lines=$((lines + 1))
+      if [ "$lines" -gt "$DROPIN_MAX_LINES" ]; then bad=$((bad + 1)); [ -n "$first" ] || first="more than $DROPIN_MAX_LINES lines"; continue; fi
+      key=${line%%|*}; msg=${line#*|}
+      if [ "$key" = "$line" ] || ! [[ $key =~ ^[A-Za-z0-9._:@-]{1,64}$ ]] || [[ $key =~ ^[.]+$ ]]; then
+        bad=$((bad + 1)); [ -n "$first" ] || first="${line:0:60}"; continue
+      fi
+      problem "$key" "${msg:0:300}"
+      keys+=("$key")
+    done < <(tr -cd '\n\040-\176' < "$out")
+    if [ "$bad" -gt 0 ]; then problem "dropin:$name" "$name.sh printed $bad line(s) that are not KEY|MESSAGE, first: $first"; fi
+    : > "$STATE/dropin/$name.keys"
+    if [ "${#keys[@]}" -gt 0 ]; then printf '%s\n' "${keys[@]}" > "$STATE/dropin/$name.keys"; fi
+  done
+}
+run_dropins
 
 # Send what changed.
 declare -A open_now

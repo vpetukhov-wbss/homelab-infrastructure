@@ -1,5 +1,16 @@
 # Runbook — restore from a backup
 
+## Old export format tolerated until the new exporter runs (planned, not applied)
+
+`EXPORT_STATS` is written only by the new exporter (role `node_exports`). Until node3 has run it,
+the archive may lack `gitea-refs.txt`, `gitea-ssh.tar` and `EXPORT_STATS`: the backup then logs one
+`WARNING: node3 still delivers the old export format` and neither fails the unit nor skips
+retention for that reason. A plain `site.yml` before the Gitea upgrade leaves node3 on the old
+exporter (it stops at the upgrade guard), so this is expected. Apply `sftp-mirror.yml --limit
+node3-data` together with the Gitea upgrade ([gitea-upgrade](gitea-upgrade.md)). From the first
+run of the new exporter on, a missing part fails the run. Offline proof:
+`scripts/test-backup-parts.sh`.
+
 ## Where the backups are
 
 | Copy | Location |
@@ -19,7 +30,25 @@ key cannot reach. A copy with a name the store already holds is refused
 is not running.
 
 Nightly at 00:00 UTC (`homelab-backup.timer`, node1). node3 snapshots its own SQLite and
-Gitea at 23:40 UTC (`homelab-exports.timer`) for the job to pull.
+Gitea for the job to pull (`homelab-exports.timer`): at 23:40 UTC today; **planned, not yet
+applied:** 22:30 UTC (`exports_on_calendar`), because a 20-minute window against a
+30-minute timeout is too tight once real repositories exist. The pull sees a set about
+1.5 h old, inside `backup_exports_max_age_hours` (6).
+
+**Gitea exports and failure (planned, not yet applied).** A failed Gitea dump no longer
+rotates `exports/current` into `previous`: `previous` is left alone, `current` becomes a
+set with fresh SQLite snapshots and hard links to the last good Gitea files, plus a
+`FAILED_AT` marker (UTC time and reason, no secrets). A later success removes the marker.
+Two bad nights in a row therefore keep the last good zip. `backup.sh` fails the run when it
+pulls a set with `FAILED_AT`, and the `exports:failed` / `exports:duration` drop-in
+(`/etc/homelab-check.d/exports.sh`) alerts. The set also holds `EXPORT_STATS` (zip size
+`R` in bytes, dump duration), so `R` is measured, not guessed.
+
+**Disk budget, with R = the Gitea zip size.** node3: about 31 x R of encrypted copies
+(newest 14, plus anything younger than 30 days; one a night) + 2 x R plaintext in
+`exports/` + about 2 x R while a dump runs. node1: 21 x R. The zip crosses WireGuard
+twice a night. Retention numbers are unchanged. If R > 2 GB the design changes: see
+[gitea-restore](gitea-restore.md#when-r-grows).
 
 There is no point-in-time recovery. After a mistake in PostgreSQL the way back is the
 last nightly dump, so up to about 24 hours of changes can be lost (plan R3.10 and R8.3).
@@ -170,7 +199,11 @@ it with `-pass stdin` rather than putting it on a command line.
 | `redis.rdb` | Stop Redis, start it with `appendonly no` and this file as `/data/dump.rdb`, then `CONFIG SET appendonly yes` — with AOF on, Redis ignores the RDB |
 | `rabbitmq-definitions.json` | Copy it into the container, then `rabbitmqctl import_definitions <file>` (topology only, not messages). From a file: on standard input it waits forever |
 | `node3-exports/sqlite/*` | Stop the app, copy into `~/stacks/apphost/sqlite/` on node3 |
-| `node3-exports/gitea-dump.zip` | Gitea's own dump: repositories, database, `app.ini` (holds the Actions secret key). Into an empty `/data`: the zip's `data/` becomes `/data/gitea`, `app.ini` goes to `/data/gitea/conf/`, `repos/` to `/data/git/repositories/`; delete the copied `gitea.db` and load `gitea-db.sql` into a new one; `chown -R 1000:1000`. The drill does exactly this |
+| `node3-exports/gitea-dump.zip` | Gitea's own dump: repositories, database, `app.ini` (holds the Actions secret key). Dumped with `--skip-log --skip-index --skip-package-data` (planned; repositories, attachments and LFS stay in). Restore with [`scripts/gitea-restore.sh`](../../scripts/gitea-restore.sh) and the [gitea-restore runbook](gitea-restore.md), which also revokes the credentials a dump resurrects. By hand, into an empty `/data`: the zip's `data/` becomes `/data/gitea`, `app.ini` goes to `/data/gitea/conf/`, `repos/` to `/data/git/repositories/`; delete the copied `gitea.db` and load `gitea-db.sql` into a new one; `chown -R 1000:1000`. The drill does exactly this |
+| `node3-exports/gitea-refs.txt` | Planned. Required by the backup only once `EXPORT_STATS` exists (see below). For each repository its HEAD and every branch and tag head, listed **before and after** the dump (Gitea serves writes meanwhile; the restored HEAD must be in either list). Input to the drill's and the script's checks, nothing to restore |
+| `node3-exports/gitea-ssh.tar` | Planned. Gitea's SSH host keys (`/data/ssh`), which `gitea dump` does not contain; private keys. On node3 the staged set is owned by `homelab-sync` (0750), because that account's nightly pull has to read it: compromise of the sync key (node1 to node3, rrsync) yields `app.ini`, the database and these host keys, not only the zip. Unpack into `/data/ssh` as root:root 0700, or a restored Gitea invents new keys and every pinned host key (the deployer's, the devices') breaks |
+| `node3-exports/EXPORT_STATS` | Planned. Zip size `R`, creation time, dump duration and result of the last run; nothing to restore |
+| `node3-exports/FAILED_AT` | Present only after a failed Gitea export: the zip in the set is then the last good one, older than the date of the set |
 | `mongodb.archive.gz` | The whole of node4's MongoDB with its oplog (since 2026-12-07); see [below](#mongodb) |
 | `sftp-tree.tar` | Into node1's `~/stacks/edge/sftp_data/` (owner 1001:1001) |
 | `etc-wireguard.tar` | node1's `/etc/wireguard` (private keys) — only when rebuilding node1 |
@@ -338,12 +371,18 @@ and `RESULT: everything restored`; any other result fails the play.
 | `redis` | keys as in the snapshot, and still there after a restart from the AOF |
 | `rabbitmq` | every archived definition is in the broker, password hashes included; the vault's password works |
 | `sqlite` | `integrity_check` of every database |
-| `gitea` | starts from the SQL dump and is healthy; users and repositories as in the dump; `git fsck` of every repository |
+| `gitea` | starts from the SQL dump and is healthy; users and repositories as in the dump; `git fsck --full` of every repository (1800 s each). **Planned:** every repository's HEAD is in `{before, after}` of `gitea-refs.txt`, has a branch and an existing default branch; repositories listed both before and after are present; `restore_drill_gitea_min_repos` (0 now, 5 after the migration); `FAILED_AT` fails the step. The RAM mount is `1.2 GiB + 3 x R` (`restore_drill_gitea_zip_mib`) and the script refuses to start unless the controller's free RAM also covers `restore_drill_ram_reserve_mib` (1536) on top of that, so the drill cannot push node4's other services into OOM; whether the repositories part may leave RAM when the archive outgrows that is the owner's decision (the knob is not enabled) |
+| `ssh` | Planned. `gitea-ssh.tar` unpacks; every host key has a public half that its private key reproduces; fingerprints readable |
 | `sftp` | unpacks, owned by 1001:1001 |
 | `mongodb` | restores with its oplog into a throwaway server with no failed document; the root and backup users come back, the vault's root password works and a wrong one does not |
 | `wireguard` | the archived private key belongs to the peer node1 uses now |
 | `studio` | the newest pair from node3 (when Content Studio is switched on, `deploy_studio_enabled`) decrypts and a wrong passphrase opens nothing; it restores into a throwaway PostgreSQL and a throwaway app of the live image on a network that leads nowhere, signs in with the restored access code, lists the projects and downloads every finished run's files, comparing them with the restored files on disk; the key ring is one the live app holds, and the tables and migrations equal the live ones. Cleans up after itself |
 | `vault` | Vault's own check of the snapshot (`raft snapshot inspect`: checksums, Raft index), offline. Opening it needs the paper key, so the full restore is a separate drill with the owner ([vault-init.md](vault-init.md#restore-drill-with-the-paper-key)) |
+
+Rehearse a Gitea upgrade on the newest backup with
+`-e gitea_image=<new pin> -e restore_drill_gitea_extended=false` (an archive made before
+the new export has no refs or SSH files; the run says `LEGACY MODE`) and, if the new image
+adds users of its own, `-e restore_drill_gitea_extra_users=N`.
 
 A system timer on node4 runs the drill on the 25th of every month, as the controller's
 account (`systemctl list-timers homelab-restore-drill.timer`; role `restore_drill_schedule`).

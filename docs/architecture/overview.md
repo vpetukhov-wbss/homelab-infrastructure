@@ -123,8 +123,8 @@ reachable only over WireGuard.
 | Redis (master/replica) | node2, node3 | 7.4.12 | overlay `:6379` | data dir (AOF) | nightly RDB from the live master | automatic — [redis-failover](../runbooks/redis-failover-and-reboots.md) |
 | Redis Sentinel ×3 | node1–3 | 7.4.12 | overlay `:26379` | config dir (owned by Sentinel) | — | quorum 2 of 3 |
 | App host (nginx) | node3 | 1.27.5 | overlay `:8080` | `~/stacks/apphost` | SQLite snapshots nightly | — |
-| Gitea | node3 | 1.22.6 | overlay `:3000` (HTTP), `:2223` (SSH); `https://git.homelab.<domain>` via Caddy, from the overlay and the owner's devices only (the old `/git/` redirects there) | volume | nightly `gitea dump` | [backup-restore](../runbooks/backup-restore.md) |
-| act_runner | node3 | 0.6.1 | — | runner data dir | — (re-registers) | — |
+| Gitea | node3 | **1.22.6 live**; 28.4.0 at a pinned digest is planned, not applied (see [Planned: Gitea and CI](#planned-gitea-and-ci-m10)) | overlay `:3000` (HTTP), `:2223` (SSH); `https://git.homelab.<domain>` via Caddy, from the overlay and the owner's devices only (the old `/git/` redirects there) | volume | nightly `gitea dump` | [backup-restore](../runbooks/backup-restore.md) |
+| act_runner | node3 | **0.6.1 live**, with the root Docker socket; it leaves with the planned Gitea upgrade (it has no repository with Actions) | — | runner data dir | — (re-registers) | — |
 | SFTP mirror | node1 → node3 | lsyncd → rrsync | SSH over `wg1` | `/srv/homelab-sync/data/sftp-mirror` | — (it is a mirror) | — |
 | Health check + alerts | all four | — | outbound HTTPS to ntfy.sh only | `/var/lib/homelab-check` | — | [alerts](../runbooks/alerts.md) |
 | netconsole receiver | node3, from node1 and node2 | kernel netconsole | LAN `192.168.0.103:6666`/`:6667` UDP, each from its sender only | node3's journal (`journalctl -t netconsole-<host>`) | — | — |
@@ -332,11 +332,52 @@ enrolled its key (Clevis and Tang, installed 2026-12-30). It holds no secrets ye
 [Planned](#planned-not-deployed) and
 [`docs/runbooks/vault-init.md`](../runbooks/vault-init.md).
 
-Gitea 1.22.6 and its Actions runner run on **node3** (moved off the laptop); job
-containers are configured without the Docker socket, and no job has run yet.
+Gitea 1.22.6 and its Actions runner (act_runner 0.6.1, root Docker socket) run on
+**node3** (moved off the laptop); no job has run yet. Planned, not applied: Gitea 28.4.0
+and a runner in a rootless Docker daemon of an unprivileged account, which replace them
+(roadmap M10, [Planned: Gitea and CI](#planned-gitea-and-ci-m10)). The owner accepted on
+2026-12-09 that those jobs get a Docker socket, of the rootless daemon only.
+
+## Planned: Gitea and CI (M10)
+
+**Planned. The code is written and tested offline on branch `feat/node1-ci`;
+nothing below is applied to any host.** The live Gitea is 1.22.6 with the old runner
+(catalog above). The sequence and the owner's go-ahead phrases are in
+[roadmap M10](../roadmap.md#m10--repositories-to-gitea-light-ci-in-gitea-heavy-ci-stays-in-github).
+
+| Planned component | Node | What it is | Cost and limits | Runbook |
+|---|---|---|---|---|
+| Gitea 28.4.0 | node3 | the pinned `gitea/gitea` image (not a `-rootless` or `-dind` variant); a hardening block in the compose environment; memory ceiling 768 MB without swap; forward-only SQLite migration, so rollback is the pre-upgrade tar, not an older image | ceiling 768 MB (about 170 MB at rest today); the plaintext tar in `/srv/gitea-pre-upgrade` is temporary | [gitea-upgrade](../runbooks/gitea-upgrade.md) |
+| Upgrade guard | node3 | a `site.yml` or `gitea.yml` run on a node that still runs a different image changes nothing until `-e gitea_upgrade_confirmed=true`; a fresh node (no container, no data) is not stopped | none | [gitea-upgrade](../runbooks/gitea-upgrade.md) |
+| CI account and rootless daemon | node1 | account `ci` (fixed uid, no groups, nologin, home mode 0700 outside the owner's home) running its own Docker daemon; role `ci_docker`, stages `none` (default) / `base` / `runner` | the CI slice below | [ci-docker](../runbooks/ci-docker.md), [ci-node](../runbooks/ci-node.md) |
+| Runner | node1 | `gitea/runner` at a pinned digest, registered at organisation scope, using the rootless daemon's socket; replaces act_runner | inside the CI slice | [ci-docker](../runbooks/ci-docker.md) |
+| GitHub runner | node1 | the official `actions/runner` image at a pinned digest, one container for the private repositories of the owner's GitHub organisation, in the same rootless daemon; an organisation with a public repository is refused | inside the CI slice; up to 1.6 GB each | [ci-node](../runbooks/ci-node.md) |
+| CI egress guard | node1 | iptables rules in the `raw` table's `OUTPUT` chain, matched by the `ci` uid: jobs reach the internet, Gitea (through Caddy) and DNS, and not the overlay, the LAN, the router or the other nodes. A rootless daemon's traffic never crosses `DOCKER-USER`, which is why the match is by uid | a few rules; a recheck timer every minute | [ci-egress-guard](../runbooks/ci-egress-guard.md) |
+| Caddy lock | node1 | `edge_git_only_hosts`: the runner's overlay address may reach only the `git` name on Caddy; the guard role refuses to allow job traffic to Caddy until the lock is in the inventory. Applying it restarts Caddy (every name behind it is down for seconds) | none | [ci-egress-guard](../runbooks/ci-egress-guard.md) |
+| Organisation and machine accounts | node3 | role `gitea_repos`, stage `org`: a private organisation, the read-only bot `homelab-deployer`, and the non-admin `homelab-provisioner` that owns the organisation; no site-admin token exists | none resident | [gitea-repos](../runbooks/gitea-repos.md) |
+| homelab-check drop-ins | node1-3 | `/etc/homelab-check.d/*.sh`, run as root by `homelab-check`: `gitea.sh`, `ci-docker.sh`, `ci-egress.sh`, `exports.sh`, plus the `pg:replay-lag` check; alerts go to ntfy, not Pulse (Pulse sends none). The Gitea drop-in is installed only with `gitea_monitor_enabled` | seconds of CPU every five minutes | [alerts](../runbooks/alerts.md) |
+| Gitea backup and restore | node3 | `node_exports` keeps the dump, a refs list and the SSH host keys; `scripts/gitea-restore.sh` and the drill are extended for real repositories | see the backup budget in the plan: it grows with the repositories' size, unmeasured | [gitea-restore](../runbooks/gitea-restore.md), [backup-restore](../runbooks/backup-restore.md) |
+
+Pulse does not watch the rootless daemon (its Docker producer reads the root daemon), so
+the old `ci-runner` mapping was removed from the Pulse inventory and the runner is watched
+by the drop-ins. Pulse's Gitea Actions probe was rewritten for the 28.x database schema
+(offline-tested, not run against 28.4.0).
+
+**CI node budget (planned).** node1 runs nothing but CI once the gateway has moved to node5: one
+slice with `MemoryHigh` 2600 MiB, `MemoryMax` 2800 MiB, no swap, 180% CPU and `io.max` limits on the
+disk (80 MiB/s read, 60 MiB/s write; `IOWeight` does nothing with `mq-deadline`). `cpu` and `io` are
+delegated to the user manager of `ci` only, otherwise a job's own `--cpus` and `--memory` are
+silently ignored. Job images take about 5 to 10 GB; the daemon's data root has a 25 GB alert. None of
+these numbers is observed yet.
+
+**CPU limit.** node1's Pentium G620 has SSE4.2 and POPCNT but no AVX: MongoDB 5 and later (the
+`mongo:8.0` of TheBulgariaWeLost's workflows) does not start there. Whether the JavaScript runtime
+for actions, .NET and the other images run on it is plan gate 0.0.
 
 ## Planned, not deployed
 
+- **Gitea 28.4.0, rootless CI and the repositories (M10).** Code written offline, nothing
+  applied; see [Planned: Gitea and CI](#planned-gitea-and-ci-m10).
 - **Vault in use.** Initialised, with the owner's admin login and the root token revoked
   (2026-12-06) and a nightly Raft snapshot, but it holds no secrets yet: the first
   consumers are roadmap M7.

@@ -1,0 +1,99 @@
+---
+# Stage dispatcher (contract K1). The order inside `base` is load-bearing:
+#   OS gate -> prep (account, subids) -> hidepid on /proc -> guard (ci_egress) -> slice and delegation drop-ins ->
+#   linger (this starts user@<uid> at once) -> the daemon
+# Every phase after the guard re-asserts the guard from the kernel first (guard_gate.yml), so a
+# partial run (--tags ci_daemon, --start-at-task) cannot get past it without the guard.
+- name: CI Docker stage is none, nothing is changed
+  ansible.builtin.debug:
+    msg: >-
+      ci_docker_stage=none: the rootless CI daemon is not touched. Stages: base, runner
+      (docs/runbooks/ci-docker.md; GitHub runners: docs/runbooks/ci-node.md).
+  when: ci_docker_stage == 'none'
+
+- name: Check the role's inputs
+  ansible.builtin.assert:
+    that:
+      - ci_docker_stage in ['none', 'base', 'runner']
+      - ci_docker_user is match('^[a-z_][a-z0-9_-]{0,31}$')
+      - ci_docker_uid | string is match('^[1-9][0-9]*$')
+      - ci_docker_uid | int > 999 and ci_docker_uid | int < 60000
+      - ci_docker_home is match('^/[A-Za-z0-9_./-]+$')
+      - not (ci_docker_home | regex_search('^/(home|root)(/|$)'))
+      - ci_docker_data_root is match('^/[A-Za-z0-9_./-]+$')
+      - ci_docker_data_root.startswith(ci_docker_home ~ '/')
+      - ci_docker_conf_dir is match('^/etc/[A-Za-z0-9_.-]+$')
+      - ci_docker_user_unit_dir == '/etc/systemd/user'
+      - ci_docker_subid_start | int >= 100000
+      - ci_docker_subid_count | int >= 65536
+      - ci_docker_slice_memory_high_mib | int < ci_docker_slice_memory_max_mib | int
+      - ci_docker_slice_cpu_quota_pct | int > 0
+      - ci_docker_port_driver in ['none', 'builtin']
+      - ci_docker_runner_labels | length > 0
+      - ci_docker_cleanup_script is match('^/[A-Za-z0-9_./-]+$')
+    fail_msg: >-
+      ci_docker_* inputs are inconsistent (stage {{ ci_docker_stage }}, user {{ ci_docker_user }},
+      uid {{ ci_docker_uid }}, home {{ ci_docker_home }}, data root {{ ci_docker_data_root }},
+      port driver {{ ci_docker_port_driver }})
+    quiet: true
+  when: ci_docker_stage != 'none'
+
+- name: Check the distribution and kernel
+  ansible.builtin.import_tasks: os_gate.yml
+  when: ci_docker_stage in ['base', 'runner']
+  tags: [ci_prep, ci_os]
+
+- name: Prepare the account
+  ansible.builtin.import_tasks: prep.yml
+  when: ci_docker_stage in ['base', 'runner']
+  tags: [ci_prep]
+
+- name: Hide other uids' processes from the account (hidepid on /proc)
+  ansible.builtin.import_tasks: hidepid.yml
+  when: ci_docker_stage in ['base', 'runner']
+  tags: [ci_prep, ci_hidepid]
+
+- name: Install the egress guard (role ci_egress)
+  ansible.builtin.import_tasks: guard.yml
+  when: ci_docker_stage in ['base', 'runner']
+  tags: [ci_guard]
+
+- name: Slice limits and cgroup delegation
+  ansible.builtin.import_tasks: slice.yml
+  when: ci_docker_stage in ['base', 'runner']
+  tags: [ci_slice]
+
+- name: The rootless daemon
+  ansible.builtin.import_tasks: daemon.yml
+  when: ci_docker_stage in ['base', 'runner']
+  tags: [ci_daemon]
+
+- name: Monitoring drop-in
+  ansible.builtin.import_tasks: monitoring.yml
+  when: ci_docker_stage in ['base', 'runner']
+  tags: [ci_monitor]
+
+- name: Preconditions of the runner
+  ansible.builtin.import_tasks: preconditions.yml
+  when: ci_docker_stage == 'runner'
+  tags: [ci_runner, ci_image]
+
+- name: The ci-base image and the test image
+  ansible.builtin.import_tasks: image.yml
+  when: ci_docker_stage == 'runner'
+  tags: [ci_image]
+
+- name: The runner
+  ansible.builtin.import_tasks: runner.yml
+  when: ci_docker_stage == 'runner'
+  tags: [ci_runner]
+
+- name: The GitHub runners
+  ansible.builtin.import_tasks: github.yml
+  when: ci_docker_stage in ['base', 'runner']
+  tags: [ci_github]
+
+- name: The cleanup timer
+  ansible.builtin.import_tasks: cleanup.yml
+  when: ci_docker_stage == 'runner' or (ci_docker_stage == 'base' and ci_docker_github_runners | length > 0)
+  tags: [ci_runner, ci_github]

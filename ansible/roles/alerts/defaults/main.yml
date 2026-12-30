@@ -7,6 +7,7 @@ alerts_max_disk_pct: 80
 alerts_max_backup_hours: 26
 alerts_max_wg_handshake_age: 180     # seconds; wg1 rekeys every two minutes
 alerts_max_pg_lag_mb: 64
+alerts_max_pg_replay_lag_s: 30       # replay_lag of the standby; the bytes above are blind on a small database
 alerts_max_redis_lag: 10             # seconds since the replica's last acknowledgement
 alerts_sentinel_master: homelab-redis
 
@@ -31,3 +32,17 @@ alerts_age_checks_seq:
 # lab that runs Studio.
 alerts_age_checks_studio:
   - { key: studio-backup, what: Content Studio backup, dir: /srv/company-backups, pattern: "studio-data-*.tar.enc" }
+
+# Drop-ins: checks that other roles install as /etc/homelab-check.d/<name>.sh (runbook
+# docs/runbooks/alerts.md). The paths are variables only so that the test can render the
+# check into a sandbox; production keeps the defaults, and the test proves that nothing
+# else differs. The service allows 240 s (TimeoutStartSec): the other checks take seconds,
+# so the drop-ins get 150 s in total and each at most 60 s.
+alerts_state_dir: /var/lib/homelab-check
+alerts_alert_cmd: /usr/local/sbin/homelab-alert
+alerts_dropin_dir: /etc/homelab-check.d
+alerts_dropin_owner_uid: 0           # drop-ins and their directory must belong to this uid
+alerts_dropin_timeout_s: 60
+alerts_dropin_budget_s: 150
+alerts_dropin_max_kib: 64            # output cap per drop-in; also caps any file it writes
+alerts_dropin_max_lines: 20          # KEY|MESSAGE lines per drop-in per run

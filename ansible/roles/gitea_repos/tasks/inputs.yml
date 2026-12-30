@@ -1,0 +1,30 @@
+---
+- name: Assert the stage is known
+  ansible.builtin.assert:
+    that: gitea_repos_stage in ['none', 'org', 'migrate']
+    fail_msg: "gitea_repos_stage must be none, org or migrate, not '{{ gitea_repos_stage }}'."
+    quiet: true
+
+# Gitea's own rule (alphanumeric plus . - _, no leading, trailing or doubled separators, at
+# most 40): a name it refuses would fail halfway, after the accounts exist.
+- name: Assert the organisation name
+  ansible.builtin.assert:
+    that:
+      - gitea_org is defined
+      - gitea_org | length > 0
+      - gitea_org | length <= 40
+      - gitea_org is regex('^[A-Za-z0-9]+([._-][A-Za-z0-9]+)*$')
+      - gitea_org not in [gitea_repos_deployer, gitea_repos_provisioner]
+    fail_msg: >-
+      Set gitea_org in the inventory (inventory/hosts.example.yml): the Gitea organisation
+      that owns the repositories, letters, digits and . - _ only, at most 40 characters.
+    quiet: true
+
+- name: Assert the connection settings
+  ansible.builtin.assert:
+    that:
+      - gitea_repos_container is regex('^[A-Za-z0-9][A-Za-z0-9_.-]*$')
+      - gitea_repos_config is regex('^/[A-Za-z0-9_./-]+$')
+      - gitea_repos_api is regex('^http://[A-Za-z0-9.:-]+/api/v1$')
+    fail_msg: gitea_repos_container, gitea_repos_config or gitea_repos_api has an unexpected shape (the API is plain http on the overlay or loopback).
+    quiet: true

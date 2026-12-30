@@ -72,11 +72,13 @@ step() {
 run() {   # run <name> <docker run arguments>
   local name="$1"; shift
   docker run -d --rm --name "drill-$name" --label homelab.drill --network none --log-driver none \
-    --security-opt no-new-privileges --memory 768m "$@" >/dev/null
+    --security-opt no-new-privileges --memory 768m "$@" >/dev/null   # a later --memory in "$@" wins
 }
 
 # A client that waits for input forever must not leave decrypted data mounted.
 dexec() { timeout -k 5 120 docker exec "$@"; }
+# `git fsck --full` of a large repository runs far longer than any other client call.
+dexec_long() { timeout -k 5 {{ restore_drill_fsck_timeout_s | int }} docker exec "$@"; }
 
 wait_for() {   # wait_for <seconds> <command>
   local end=$((SECONDS + $1)); shift
@@ -87,16 +89,32 @@ wait_for() {   # wait_for <seconds> <command>
 }
 
 drill_archive() {
-  local stamp age unknown f
+  local stamp age unknown f reserve
   stamp="$(basename "$ARCHIVE" | sed -nE 's/^homelab-([0-9]{8})-([0-9]{2})([0-9]{2})([0-9]{2})\.tar\.gz\.enc$/\1 \2:\3:\4/p')"
   [ -n "$stamp" ] || fail "not an archive name"
   age=$(( ($(date +%s) - $(date -u -d "$stamp" +%s)) / 3600 ))
   [ "$age" -le {{ restore_drill_max_age_hours }} ] || fail "the newest archive is ${age}h old"
+  # The RAM mount must hold 1.2 GiB + 3 x R; the archive's own size is an upper bound for
+  # R (the zip is most of it and is already compressed). The mount starts at the base
+  # size and is grown to the formula here, unless the controller's free RAM cannot cover it.
+  need=$(( {{ restore_drill_mount_base_mib | int }} * 1048576 + 3 * $(stat -c %s "$ARCHIVE") ))
+  have="$(df -B1 --output=size "$W" | tail -n 1 | tr -d ' ')"
+  if [ "$have" -lt "$need" ]; then
+    ram="$(awk '/^MemAvailable:/ {print $2 * 1024}' /proc/meminfo)"
+    reserve=$(( {{ restore_drill_ram_reserve_mib | int }} * 1048576 ))
+    [ "$ram" -ge $((need + reserve)) ] || fail "the formula needs $((need / 1048576)) MiB of RAM for this archive plus a reserve of $((reserve / 1048576)) MiB for the other services on this machine, only $((ram / 1048576)) MiB is available: the owner decides whether the repositories part may leave RAM (see restore_drill defaults)"
+    mount -o "remount,size=$need" "$W" || fail "could not grow the RAM mount to $((need / 1048576)) MiB"
+  fi
   printf '%s\n' "$ARCHIVE_PASS" \
     | openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass stdin -in "$ARCHIVE" \
-    | tar -xz --numeric-owner -C "$A" || fail "does not decrypt or unpack"
+    | tar -xz --numeric-owner -C "$A" || fail "does not decrypt or unpack (RAM mount free: $(df -B1048576 --output=avail "$W" | tail -n 1 | tr -d ' ') MiB)"
+  # node3 writes this marker when the last Gitea dump failed; the zip is then an older one.
+  if [ -e "$EXPORTS/FAILED_AT" ]; then
+    fail "node3 reports a failed Gitea export: $(sed -n 's/^reason=//p' "$EXPORTS/FAILED_AT" | head -n 1 | tr -c '[:print:]' ' ' | cut -c1-200)"
+  fi
   for f in postgres-globals.sql postgres/databases.txt redis.rdb rabbitmq-definitions.json \
            sftp-tree.tar etc-wireguard.tar node3-exports/EXPORTED_AT node3-exports/gitea-dump.zip \
+           {{ 'node3-exports/gitea-refs.txt node3-exports/gitea-ssh.tar node3-exports/EXPORT_STATS' if restore_drill_gitea_extended | bool else '' }} \
            {{ 'vault.snap' if restore_drill_vault | bool else '' }} {{ 'mongodb.archive.gz' if restore_drill_mongodb | bool else '' }}; do
     [ -s "$A/$f" ] || fail "missing or empty: $f"
   done
@@ -105,9 +123,9 @@ drill_archive() {
   done < "$A/postgres/databases.txt"
   # A new kind of backup must get a step here, not be silently skipped.
   unknown="$(cd "$A" && find . -type f ! -path './node3-exports/sqlite/*' -printf '%P\n' \
-    | grep -vxE 'postgres-globals\.sql|postgres/(databases\.txt|[A-Za-z0-9_-]+\.dump)|redis\.rdb|rabbitmq-definitions\.json|sftp-tree\.tar|etc-wireguard\.tar|node3-exports/(EXPORTED_AT|gitea-dump\.zip){{ '|vault\\.snap' if restore_drill_vault | bool else '' }}{{ '|mongodb\\.archive\\.gz' if restore_drill_mongodb | bool else '' }}' || true)"
+    | grep -vxE 'postgres-globals\.sql|postgres/(databases\.txt|[A-Za-z0-9_-]+\.dump)|redis\.rdb|rabbitmq-definitions\.json|sftp-tree\.tar|etc-wireguard\.tar|node3-exports/(EXPORTED_AT|gitea-dump\.zip|gitea-refs\.txt|gitea-ssh\.tar|EXPORT_STATS){{ '|vault\\.snap' if restore_drill_vault | bool else '' }}{{ '|mongodb\\.archive\\.gz' if restore_drill_mongodb | bool else '' }}' || true)"
   [ -z "$unknown" ] || fail "no drill step for: $(echo "$unknown" | tr '\n' ' ')"
-  echo "$(basename "$ARCHIVE"), ${age}h old; node3 exported at $(cat "$EXPORTS/EXPORTED_AT")"
+  echo "$(basename "$ARCHIVE"), ${age}h old{{ '' if restore_drill_gitea_extended | bool else ' (LEGACY MODE: refs, SSH keys and stats are not checked)' }}; node3 exported at $(cat "$EXPORTS/EXPORTED_AT")"
 }
 
 drill_postgres() {
@@ -246,12 +264,17 @@ PY
 }
 
 drill_gitea() {
-  local users users_db repos repos_db
-  mkdir -p "$W/gitea-dump" "$W/gitea/git/repositories"
+  local users users_db repos repos_db zip_bytes stats_bytes rel head br branches phase seen missing
+  mkdir -p "$W/gitea-dump" "$W/gitea/git"
+  zip_bytes="$(stat -c %s "$EXPORTS/gitea-dump.zip")"
   python3 -I -m zipfile -e "$EXPORTS/gitea-dump.zip" "$W/gitea-dump"
+  # The zip is a second copy of everything and nothing needs it again: free the RAM now.
+  rm -f "$EXPORTS/gitea-dump.zip"
   mv "$W/gitea-dump/data" "$W/gitea/gitea"
+  mkdir -p "$W/gitea/gitea/conf"
   cp "$W/gitea-dump/app.ini" "$W/gitea/gitea/conf/app.ini"
-  if [ -d "$W/gitea-dump/repos" ]; then cp -a "$W/gitea-dump/repos/." "$W/gitea/git/repositories/"; fi
+  # mv, not cp -a: a repository tree is the largest part and must not exist twice.
+  if [ -d "$W/gitea-dump/repos" ]; then mv "$W/gitea-dump/repos" "$W/gitea/git/repositories"; else mkdir "$W/gitea/git/repositories"; fi
   # The database comes from the SQL dump; the copied gitea.db was taken while in use.
   rm -f "$W"/gitea/gitea/gitea.db*
   users_db="$(python3 -I - "$W/gitea/gitea/gitea.db" "$W/gitea-dump/gitea-db.sql" <<'PY'
@@ -265,20 +288,72 @@ print(db.execute("select count(*) from user where type = 0").fetchone()[0],
 PY
 )" || fail "the SQL dump does not load"
   read -r users_db repos_db <<< "$users_db"
+  rm -rf "$W/gitea-dump"
   chown -R {{ restore_drill_gitea_uid }}:{{ restore_drill_gitea_uid }} "$W/gitea"
-  run gitea -e USER_UID={{ restore_drill_gitea_uid }} -e USER_GID={{ restore_drill_gitea_uid }} -v "$W/gitea:/data" {{ gitea_image }}
-  wait_for 120 dexec drill-gitea curl -fsS http://127.0.0.1:3000/api/healthz || fail "does not become healthy"
+  run gitea --memory {{ restore_drill_gitea_memory }} -e USER_UID={{ restore_drill_gitea_uid }} -e USER_GID={{ restore_drill_gitea_uid }} -v "$W/gitea:/data" {{ gitea_image }}
+  wait_for {{ restore_drill_gitea_start_timeout_s | int }} dexec drill-gitea curl -fsS http://127.0.0.1:3000/api/healthz || fail "does not become healthy"
+  # A newer image may add users of its own to an older database (see the defaults).
   users="$(dexec -u git drill-gitea gitea admin user list --config /data/gitea/conf/app.ini | tail -n +2 | grep -c . || true)"
-  [ "$users" = "$users_db" ] || fail "$users users, the dump has $users_db"
+  { [ "$users" -ge "$users_db" ] && [ "$users" -le "$((users_db + {{ restore_drill_gitea_extra_users | int }}))" ]; } \
+    || fail "$users users, the dump has $users_db (+ at most {{ restore_drill_gitea_extra_users | int }} added by the image)"
   repos=0
   while IFS= read -r -d '' repo; do
-    dexec -u git drill-gitea git -C "/data/git/repositories/${repo#"$W/gitea/git/repositories/"}" fsck --full >/dev/null || fail "a repository is damaged"
+    rel="${repo#"$W/gitea/git/repositories/"}"
+    dexec_long -u git drill-gitea git -C "/data/git/repositories/$rel" fsck --full >/dev/null 2>&1 || fail "a repository is damaged: $rel"
+{% if restore_drill_gitea_extended | bool %}
+    # HEAD must be a commit Gitea had before or after the dump (pushes during the dump make
+    # either legal); a repository with commits needs a branch and a default branch that exists.
+    read -r head br branches < <(dexec -u git drill-gitea sh -c 'cd "/data/git/repositories/$1" &&
+      h=$(git rev-parse --verify -q HEAD); rc=$?; [ "$rc" -le 1 ] || exit 3; [ -n "$h" ] || h=-;
+      b=$(git symbolic-ref -q HEAD || echo -);
+      n=$(git for-each-ref refs/heads | wc -l); echo "$h $b $n"' _ "$rel") || fail "cannot read the refs of $rel"
+    [ -n "$head" ] || fail "cannot read the refs of $rel"
+    awk -v r="$rel" -v h="$head" '$2 == "repo" && $3 == r && $4 == h {f = 1} END {exit !f}' "$EXPORTS/gitea-refs.txt" \
+      || fail "$rel: HEAD ${head:0:12} is neither before nor after the dump in gitea-refs.txt"
+    if [ "$head" != "-" ]; then
+      [ "$branches" -ge 1 ] || fail "$rel: no branch"
+      [ "$br" != "-" ] || fail "$rel: HEAD does not name a branch"
+    fi
+{% endif %}
     repos=$((repos + 1))
   done < <(find "$W/gitea/git/repositories" -mindepth 2 -maxdepth 2 -type d -name '*.git' ! -name '*.wiki.git' -print0)
   [ "$repos" = "$repos_db" ] || fail "$repos repositories, the dump has $repos_db"
-  echo "healthy, $users user(s), $repos repository(ies)$(empty "$((users + repos))")"
+  [ "$repos" -ge {{ restore_drill_gitea_min_repos | int }} ] || fail "$repos repositories, at least {{ restore_drill_gitea_min_repos | int }} expected (restore_drill_gitea_min_repos)"
+{% if restore_drill_gitea_extended | bool %}
+  # A repository that existed before AND after the dump must be in the restore; one seen
+  # at only one of the two may have been created or deleted meanwhile.
+  missing="$(awk '$2 == "repo" {c[$3] += ($1 == "before") ? 1 : 2} END {for (r in c) if (c[r] == 3) print r}' "$EXPORTS/gitea-refs.txt" \
+    | while IFS= read -r rel; do [ -d "$W/gitea/git/repositories/$rel" ] || echo "$rel"; done | tr '\n' ' ')"
+  [ -z "$missing" ] || fail "in gitea-refs.txt both before and after, missing from the restore: $missing"
+  stats_bytes="$(sed -n 's/^gitea_zip_bytes=//p' "$EXPORTS/EXPORT_STATS" | head -n 1)"
+  [ "$stats_bytes" = "$zip_bytes" ] || fail "EXPORT_STATS says a zip of ${stats_bytes:-?} bytes, the archive holds $zip_bytes"
+{% endif %}
+  echo "healthy, $users user(s), $repos repository(ies), zip $zip_bytes bytes$(empty "$((users + repos))")"
 }
 
+{% if restore_drill_gitea_extended | bool %}
+# `gitea dump` does not contain /data/ssh. Without these keys a restored Gitea invents new
+# ones and every pinned host key breaks, so prove the archived ones are intact pairs.
+drill_ssh() {
+  local pairs=0 key derived listed types=""
+  command -v ssh-keygen >/dev/null || fail "ssh-keygen is not installed here"
+  mkdir "$W/ssh"
+  tar -C "$W/ssh" --numeric-owner -xf "$EXPORTS/gitea-ssh.tar" || fail "gitea-ssh.tar does not unpack"
+  for key in "$W"/ssh/ssh/ssh_host_*_key; do
+    [ -f "$key" ] || continue
+    [ -f "$key.pub" ] || fail "no public half for $(basename "$key")"
+    derived="$(ssh-keygen -y -f "$key" | awk '{print $1, $2}')" || fail "$(basename "$key") is not a usable private key"
+    listed="$(awk '{print $1, $2}' "$key.pub")"
+    [ -n "$derived" ] && [ "$derived" = "$listed" ] || fail "$(basename "$key") does not match its public half"
+    ssh-keygen -lf "$key.pub" >/dev/null || fail "no readable fingerprint for $(basename "$key").pub"
+    pairs=$((pairs + 1)); types="$types ${derived%% *}"
+  done
+  [ "$pairs" -ge 1 ] || fail "no SSH host key pair in gitea-ssh.tar"
+  rm -rf "$W/ssh"
+  echo "$pairs host key pair(s):$types; fingerprints readable"
+}
+
+{% endif %}
 drill_sftp() {
   local files foreign
   mkdir "$W/sftp"
@@ -349,7 +424,7 @@ drill_mongodb() {
 START="$SECONDS"
 step archive
 if [ "$FAILED" -eq 0 ]; then
-  for s in postgres redis rabbitmq sqlite gitea sftp wireguard{{ ' mongodb' if restore_drill_mongodb | bool else '' }}{{ ' vault' if restore_drill_vault | bool else '' }}; do step "$s"; done
+  for s in postgres redis rabbitmq sqlite gitea{{ ' ssh' if restore_drill_gitea_extended | bool else '' }} sftp wireguard{{ ' mongodb' if restore_drill_mongodb | bool else '' }}{{ ' vault' if restore_drill_vault | bool else '' }}; do step "$s"; done
 fi
 if [ "$FAILED" -eq 0 ]; then
   echo "RESULT: everything restored in $((SECONDS - START))s"

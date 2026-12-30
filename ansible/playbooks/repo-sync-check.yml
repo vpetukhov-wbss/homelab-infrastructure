@@ -1,0 +1,9 @@
+---
+# Divergence guard on the controller (planned, not applied; inert until
+# repo_sync_check_enabled: true). Not imported by site.yml yet.
+# Runbook: docs/runbooks/repo-sync-check.md
+- name: Repository divergence guard
+  hosts: controller
+  gather_facts: false
+  roles:
+    - repo_sync_check

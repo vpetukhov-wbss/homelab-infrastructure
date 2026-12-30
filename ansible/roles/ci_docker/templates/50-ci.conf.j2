@@ -1,0 +1,17 @@
+# Managed by Ansible (homelab), role ci_docker. PLANNED, NOT YET APPLIED.
+# Limits of everything the CI account runs (the daemon stack, the runners, every job). The numbers
+# and why are in the role's defaults (ci_docker_slice_*).
+[Slice]
+MemoryHigh={{ ci_docker_slice_memory_high_mib }}M
+MemoryMax={{ ci_docker_slice_memory_max_mib }}M
+# Swap on the single spinning disk is worse than an OOM kill.
+MemorySwapMax={{ ci_docker_slice_swap_max }}
+TasksMax={{ ci_docker_slice_tasks_max }}
+CPUQuota={{ ci_docker_slice_cpu_quota_pct }}%
+# IOWeight is deliberately absent: the disk uses mq-deadline, which ignores weights. Absolute
+# limits on the physical disk are the only I/O control that works there. Starting values: tune
+# by measuring (docs/runbooks/ci-docker.md). The path is a /dev/disk/by-id name when the disk has
+# one (a kernel name can move to a USB stick at a boot); the ci:limits drop-in checks io.max.
+IOAccounting=yes
+IOReadBandwidthMax={{ ci_docker_io_path }} {{ ci_docker_io_read_mib }}M
+IOWriteBandwidthMax={{ ci_docker_io_path }} {{ ci_docker_io_write_mib }}M

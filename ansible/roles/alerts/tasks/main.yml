@@ -17,7 +17,7 @@
     owner: root
     group: root
     mode: "0700"
-  loop: [/etc/homelab-alerts, /var/lib/homelab-check]
+  loop: [/etc/homelab-alerts, "{{ alerts_state_dir }}", "{{ alerts_dropin_dir }}"]
   become: true
 
 # no_log and no diff: the topic is the only key to the alerts.
@@ -39,6 +39,8 @@
     owner: root
     group: root
     mode: "0750"
+    # A syntax slip would silence alerting on every node at once; refuse it before the swap.
+    validate: bash -n %s
   loop: [homelab-alert, homelab-check]
   become: true
 

@@ -3,7 +3,7 @@
 # On node4 (the controller) follow docs/runbooks/firewall-with-rollback.md: its SSH is
 # the owner's only remote path.
 - name: Firewall + SSH hardening
-  hosts: edge:data_primary:data_replica:controller
+  hosts: edge:data_primary:data_replica:controller:ci
   gather_facts: true
   roles:
     - firewall

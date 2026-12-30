@@ -88,6 +88,14 @@ Four facts from that table drive almost every decision:
    machine with AVX**, which MongoDB 5.0+ requires; the Pentium G630, the i5 M520 and the Core 2
    Duo do not have it. See `installer/README.md`.
 
+**Planned CI machine: node1 (M10, nothing applied).** Once node5 carries the gateway, node1 is
+cleaned in place and runs only CI: a rootless daemon for the Gitea runner and for GitHub runners of
+private repositories, in one slice of at most **2.8 GB** (`MemoryHigh` 2600 MiB, no swap, 180% CPU,
+`io.max` 80/60 MiB/s), leaving about 0.9 GB for the system. Its Pentium G620 has SSE4.2 and no AVX,
+so MongoDB 5+ cannot run there. These are starting values, not measured. Runbook:
+[ci-node](runbooks/ci-node.md); details:
+[architecture overview](architecture/overview.md#planned-gitea-and-ci-m10).
+
 **All three servers have static addresses from one role**, `lan_address`, since
 2026-12-04. It writes `/etc/netplan/90-homelab-lan.yaml`, which sorts after
 `50-cloud-init.yaml` and overrides its `dhcp4: true`. It also stops cloud-init from
@@ -120,7 +128,7 @@ addresses (narrowed from .10–.254 on 2026-12-04).
 |---|---|---|
 | **node1** | Caddy (public 80/443), Vault, SFTP primary, Redis Sentinel, RabbitMQ, backup job | The security boundary. Its disk is the least busy, which is why the broker and backups live here. |
 | **node2** | PostgreSQL **primary**, Redis, Sentinel | Newest CPU of the three. (It does *not* have a second data disk — see §2.) |
-| **node3** | PostgreSQL standby, Redis, Sentinel, nginx app host, SQLite, Gitea + Actions runner, SFTP mirror | Twice the disk of the others (466 G) — repositories, application data and the mirror all need space. Read-mostly database load leaves headroom. |
+| **node3** | PostgreSQL standby, Redis, Sentinel, nginx app host, SQLite, Gitea + Actions runner (planned, not applied: Gitea 28.4.0; the rootless runner goes to node1, M10), SFTP mirror | Twice the disk of the others (466 G) — repositories, application data and the mirror all need space. Read-mostly database load leaves headroom. |
 | **laptop → node4** | Ansible controller, LocalStack (since 2026-12-06), HomeLab Pulse receiver and dashboard (since 2026-12-07), the company's site (since 2026-12-07: its own deployment kit, a Caddy, three ASP.NET sites and PostgreSQL 18, on the overlay only behind node1's Caddy; about 330 MB of RAM, measured as the development server), MongoDB 8 (since 2026-12-07: single-node replica set, no HA, ~140 MB idle), TheBulgariaWeLost (since 2026-12-07: the owner's community archive, private, ~1.5 GB idle; [runbook](runbooks/bulgaria-archive.md)), a test copy of The Cunning Bears (since 2026-12-13: five containers, public behind node1's Caddy, ~320 MB idle; [runbook](runbooks/cunning-bears-test.md)) Seq (since 2026-12-15: the log server, on the overlay only, ~60 to 85 MiB idle and capped at 768 MiB; [runbook](runbooks/seq.md)) and Content Studio (since 2026-12-22: the owner's video studio and its PostgreSQL 17, on the overlay only behind node1's Caddy, ~120 MiB idle and ~770 MiB while it renders, capped at 2 GiB and 512 MiB; [runbook](runbooks/studio.md)) and Route Racoon staging (since 2026-12-23: a private API-gateway platform with its own PostgreSQL and Redis, loopback only behind an SSH tunnel, ~300 MiB a minute after the start and capped at about 2.7 GiB together, built under a 2 GiB ceiling because node4 had 2.3 GiB available; [runbook](runbooks/route-racoon.md)). Planned: Vaultwarden | Only AVX CPU, only SSD, most RAM (7.3 GB). CI stays on node3 so the password manager and MongoDB never share a host with CI. The company's site stayed where it already ran as a development server. |
 
 ### Placement decisions worth understanding
@@ -352,7 +360,7 @@ platform. Do not reintroduce them without revisiting the constraints in §2.
 |---|---|
 | **MongoDB** | WiredTiger's memory appetite on a 3.7 GB node; the 4.4 series is end-of-life; and **none of the three servers has AVX**, which MongoDB 5.0+ requires. It returned on node4 only, on 2026-12-07 (§3). |
 | **Microsoft SQL Server** | Developer/Standard needs 2 GB minimum, realistically 4+. Express would fit on node1 (it self-caps at ~1.4 GB) — **this was offered on 2026-11-20 and the user explicitly declined. Do not re-propose it.** |
-| **Jenkins** | A JVM controller plus agents did not fit beside the data services. CI is Gitea Actions. |
+| **Jenkins** | A JVM controller plus agents did not fit beside the data services. Light CI is Gitea Actions (planned, M10); heavy CI stays in GitHub until there is a bigger machine. |
 | **RabbitMQ** | Cut originally, then **reinstated** on 2026-11-20 once Mongo, SQL Server and Jenkins were gone and ~3 GB per node was free. |
 | **Dedicated DevOps node** | There was no fifth machine. The Dell Latitude that arrived on 2026-12-25 took over node1's role (§2); the Lenovo it replaced is to get the CI runner ([roadmap](roadmap.md#decisions-pending-owner)). |
 | **Terraform** | Planned for DNS/Cloudflare and Vault configuration; nothing provider-managed was ever created, so the empty `terraform/` directory was removed on 2026-11-21. Revisit only together with a real resource (e.g. DNS automation for TLS). |
@@ -399,6 +407,8 @@ exit 255 while the playbook reported success. The role now seeds
 > **Check `/var/log/lsyncd/lsyncd.log`, not the play recap.**
 
 ### The act_runner image ignores CLI flags
+
+*(The old runner; it leaves with the planned Gitea 28.4.0 upgrade, M10, not yet applied.)*
 
 Its entrypoint is `/sbin/tini -- run.sh`, a wrapper that configures itself from
 **environment variables**. Passing `--instance` to it yields `instance address is empty`
@@ -587,8 +597,174 @@ softdog and wrote softdog into the boot loader. On its second run softdog's devi
 already existed, so it wrote the locked `iTCO_wdt` into node3's loader. node3 would have
 booted without a watchdog. The role now asks which driver owns `watchdog0`.
 
+### Rootless CI: the egress filter is by uid in `raw OUTPUT`, not in `DOCKER-USER`
+
+*Planned, not applied; the capture is UNVERIFIED until plan gate 0.4д.* A rootless Docker
+daemon runs its containers' networking in user space (slirp4netns), so a job's packets leave
+node3 as ordinary connections of the unprivileged account `ci`. They never cross `docker0`
+or the `DOCKER-USER` chain, so a rule there filters nothing, and ufw does not see them
+either. The guard is an `iptables -t raw` chain jumped to from position 1 of `OUTPUT` with
+`-m owner --uid-owner <uid>`, loaded before `user@<uid>.service` starts. A "blocked" test
+must also read the DROP rule's packet counter, because a closed port looks like a block.
+See [ci-egress-guard](runbooks/ci-egress-guard.md).
+
+### The E8400 has no SSE4.2, POPCNT or AVX
+
+Anything built for a newer x86-64 level dies with "illegal instruction" or is silently
+slower on node3 (the other two servers also lack AVX): .NET 11 (it will not start), ReadyToRun code
+(.NET 10 starts but rejects it, so it JITs), MongoDB 5+ (already the reason it lives on
+node4), and possibly the Node 24 binary that JavaScript actions need. Plan gate 0.0 runs
+`node --version`, `dotnet --info` and a timed build in throwaway containers on node3
+**before** anything else; until it has run, do not claim these work. The planned workflow
+fails with a clear message if `global.json` asks for an SDK above 10.
+
+### Runner config `docker_host: '-'` gives jobs no socket; `''` is the default
+
+In the Gitea runner's config, `container.docker_host: "-"` means "mount no socket", which
+is what the old design wanted. The planned design needs the rootless daemon's socket in
+the job, and the value that gives it is the empty string. A config that looks right but
+keeps `'-'` produces jobs that fail to find Docker (Testcontainers included).
+
+### A bare `abort` in the Caddyfile does not stop a name that has a handler
+
+Measured on the planned Caddy lock: `abort` at the site level runs after every `handle`
+block, so a request for a name that has its own handler is answered by that handler and
+`abort` never fires. The existing `abort @outside_overlay` comment in the private block
+describes a second lock that named sites do not get; real exposure is low because of the
+overlay bind plus the raw overlay guard. The lock for the runner is therefore written to be
+tested from node3 (`curl --resolve ...` to the other names must be refused), and fixing the
+old rendered comment is a separate change with its own live test (changing the comment
+alters the Caddyfile bytes, so a normal edge run would restart Caddy). A guard that
+allows `:443` to Caddy is only as safe as that lock, and the lock lives in the inventory
+(`edge_git_only_hosts`), not in role defaults, which another host's `hostvars` cannot see;
+the `ci_egress` role asserts it.
+
+### A key removed from the Gitea compose stays in `app.ini`
+
+Gitea writes every `GITEA__section__KEY` it sees into `app.ini` once and never removes it.
+Dropping a variable from the compose (the dead `GITEA__server__DOMAIN`, for instance) does
+not unset it, and an assertion on the compose file passes while the live setting is
+unchanged. The planned upgrade role asserts on `app.ini` itself, and only for keys with a
+value (whether Gitea writes `KEY =` for an empty one is unproven).
+
+### Gitea 28.x migrates its SQLite database forward only
+
+The first start of 28.4.0 migrates the schema of the 1.22.6 data; the old image cannot read
+it afterwards. "Roll back to the old image" is false once it has started on real data. The
+rollback is the stop-time `tar` of the data directory taken first
+([gitea-upgrade](runbooks/gitea-upgrade.md)); `gitea dump` is not a rollback. That tar is
+plaintext (it holds `app.ini` and the database), so it sits root-only in
+`/srv/gitea-pre-upgrade` and is deleted on acceptance.
+
+### The runner's `.runner` registration is long-lived
+
+Registration does not consume the token it was given, and the `.runner` file keeps a
+credential that outlives it. Pass the registration token through the environment (never
+`--token` in argv, which any local uid can read on node3, which has no `hidepid`), never
+into a compose file, and **reset the token in the UI** after the runner registered. After
+any restore of Gitea from a dump, rotate it again: the dump resurrects revoked ones.
+
+### Gitea 28.x statuses 8 and 9 do not wait for a runner
+
+In 28.x an action job's status 8 is "cancelling" and 9 is "pending" (its `needs` are not
+finished); only status 5 is waiting for a runner. The plan's mapping of 8 as running and 9
+as blocked is wrong; the alert counts status 5 only. The same upgrade added reusable-workflow
+caller rows (`is_reusable_caller`) and `runners.is_disabled`: the old Pulse SQL still ran but
+**counted wrongly**, and a schema difference used to give "unavailable" with exit 0, so
+nothing looked failed. The probe now exits non-zero with one line in the journal. Also,
+the live DB holds two `action_runner` rows of the old runner; a naive "a runner row exists
+and nobody is online" alert would fire after the upgrade removes the container, so the
+runner-offline check has its own switch.
+
+### Root Ansible must not write inside a tree that a CI job can write
+
+Planned, not applied. A job holds the rootless daemon's socket and can bind-mount any path
+the account `ci` owns, so it can plant a symlink there; a root-run task that creates,
+chowns or chmods under the account's home would follow it and hand job code a root-owned
+file. The `ci_docker` role therefore writes nothing inside the account's tree as root: the
+runner configuration, compose file, `daemon.json`, Dockerfile and the user units are
+root-owned under `/etc/ci-docker` and `/etc/systemd/user` (the unit is `ci-docker.service`,
+not `docker.service`, which is LocalStack's name in the same directory), and the checks of
+the registration file run as `ci`. A static scan guards it:
+`ansible/roles/ci_docker/tests/test-no-root-writes.sh`.
+
+### A `homelab-check` child does not outlive the check
+
+`homelab-check.service` is a oneshot unit with the default `KillMode=control-group`:
+when the check exits, systemd kills every leftover process in the unit's cgroup, and
+`setsid` does not leave a cgroup. A drop-in that starts a slow measurement in the
+background (the `du` of the CI data root on a spinning disk) never produces its reading,
+and the missing reading is silent. Measurements that outlast a check run belong in a timer
+unit of their own (`homelab-ci-disk.timer`, every 6 hours); the drop-in only reads the cache
+and raises `ci:probe` when it is missing or stale.
+
+### A documented command can select no task and still exit green
+
+Found by review before the first live step. The guard's rollback was written as
+`ansible-playbook … --tags ci_egress_remove`, but the task file behind that tag was included
+by no play: the command selected zero tasks, printed a recap with `ok=0` and exited 0, while
+the guard stayed installed. The same shape hid in the runbook of another role. Every rollback
+or disruptive command in a runbook is now backed by a playbook of its own that fails without
+its confirmation variable (`playbooks/ci-egress-remove.yml`), and `--list-tasks` on the exact
+documented command must be non-empty.
+
+### A green test suite proves nothing until a deliberate bug turns it red
+
+A mutation review applied 52 one-line bugs to copies of the production code and ran the
+unchanged tests: 24 survived. A backup missing the database, a corrupt zip, the free-disk
+guard, the check that a recorded size matches, the busy-guard of the guard's own removal, and a
+dropped CIDR in the shipped defaults all went unnoticed. Several tests had hand-copied the
+value they were meant to check. A guard in this repository is not done until a test turns red
+when the guard is removed; the report of such a test names the mutant it kills.
+
+### Gitea prints its version in a different case on 1.22 and on 28
+
+`gitea --version` says `Gitea version 1.22.6` on the running instance and `gitea version
+28.4.0` on the pinned one. A parser written against the first would have stopped the account
+step right after the irreversible upgrade ("this role needs Gitea 28.x"). Every version check
+is case-insensitive.
+
+### Ansible's `environment:` is not a secret channel
+
+`environment:` on a `shell` or `command` task puts `KEY=value` into the argv of the module's
+`sh -c` wrapper, so `ps` and `/proc/<pid>/cmdline` show it for as long as the task runs, also
+under `no_log` (shown on this controller with ansible-core 2.22; the SSH connection builds the
+same command). On a node without `hidepid` every local uid can read it. Today that is harmless
+because no untrusted uid exists; the planned CI account on node3 is one. The roles that pass
+Redis or Mongo passwords this way (`redis_topology`, `redis_sentinel`, `mongodb`,
+`restore_drill_schedule`) are therefore not covered by "no secret in argv" until node3 mounts
+`/proc` with `hidepid=2` (planned in `ci_docker`, not applied); new code passes secrets on
+stdin, through a file descriptor or a 0600 file removed in a trap.
+
+### A host that stops at a guard leaves its partner's plays running
+
+`site.yml` stops node3 at the Gitea upgrade guard (the pin is 28.4.0, the node runs 1.22.6),
+but the plays for the other nodes still run. The new `backup.sh` on node1 asked for files that
+only the new exporter on node3 writes, so a plain full run before the upgrade would have turned
+the nightly backup red. A change that couples two hosts tolerates the old format of the other
+until the owner applies both together (the new parts are required only once the new exporter
+has published its marker file).
+
 ### Smaller ones
 
+- **The drop-in loader must not read output through a pipe.** A drop-in that starts a
+  background `sleep` keeps the pipe open and a `$(...)` or `|` collecting its output hangs
+  for as long as the grandchild lives. The planned loader writes to a file under `ulimit -f`
+  with `timeout`, which kills the process group. Drop-in text is also untrusted: the sender
+  neutralises a body that starts with `@`, which `curl --data-binary` would have taken as a
+  file name (a latent hole in the existing sender that drop-ins made reachable).
+- **Gitea API quirks found in the offline rehearsal on 28.4.0 (planned role, not applied).** A
+  team-membership GET answers 200, not 204, for a member; `GET /users/{name}` needs
+  `read:user`, so "restricted" is asserted through the team's member list; a `PATCH` on a
+  team without `units` wipes its grants; a Bot account cannot have a password (so a Bot
+  token cannot be retired without a DB row delete, unproven). An Ansible ad-hoc `-a` string
+  is Jinja-templated, so `docker --format '{{.Names}}'` breaks there; `ansible.cfg` lives in
+  `ansible/`, so a script run from elsewhere must set `ANSIBLE_CONFIG`.
+- **Restoring Gitea does not clear everything.** Webhook secrets, Actions secrets, 2FA and
+  sessions come back with a dump; the restore script says what it did not touch and the
+  [runbook](runbooks/gitea-restore.md) has a review step. `/data/ssh` (the host keys) is not
+  in the dump: without the separate export a restore generates new keys and breaks every
+  pinned host key.
 - **systemd 255 hands credentials over group-readable, and libpq then ignores a password
   file.** On Ubuntu 24.04 (node2) a `LoadCredential` file is `root:root 0440` with an ACL
   for the unit's user; on 22.04 it was the user's own `0400`. psql reads it, decides that
@@ -1111,6 +1287,11 @@ a link.
 - RabbitMQ 3.13.7. nginx app host + SQLite on node3.
 - Gitea 1.22.6 + act_runner 0.6.1: runner declared to Gitea, stable (0 restarts), jobs
   without the Docker socket and resource-capped. No job has been run as a test yet.
+  **Planned, not applied (M10):** Gitea 28.4.0 at a pinned digest, and a runner in a
+  rootless Docker daemon of the account `ci` instead of act_runner and the root socket; the
+  code is written and tested offline on branch `feat/node1-ci`, where the runners go to node1
+  ([roadmap M10](roadmap.md#m10--repositories-to-gitea-light-ci-in-gitea-heavy-ci-stays-in-github)).
+  Until the owner's go-ahead, the live state is the line above.
 - SFTP mirror node1 → node3 through the rrsync-confined `homelab-sync` account; shell
   access with the key refused.
 - Nightly encrypted backups: **every PostgreSQL database** (+ roles), Redis, RabbitMQ

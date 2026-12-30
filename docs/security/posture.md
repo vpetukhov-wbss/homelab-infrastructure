@@ -434,6 +434,89 @@ Jobs run in containers **without** the Docker socket (`container.docker_host: "-
 capped at 1 GB / 1 CPU / 512 PIDs, one at a time. The `:host` label is gone. Only the
 runner daemon itself holds the socket, which it needs to start job containers.
 
+**Planned, not applied (M10), on node1 (the former gateway, cleaned in place).** The owner accepted
+on 2026-12-09 a deviation from "jobs without the Docker socket": jobs get a Docker socket, but of a **rootless daemon of the
+unprivileged account `ci`**, because the site's tests need containers (Testcontainers). Root
+inside such a job is uid `ci` on the host, in a user namespace. It can still read the
+runner's own credential and start units in `ci`'s lingering user manager, so the risk is
+accepted only with these compensating controls, none of which is live yet:
+
+- **Egress guard by uid** (iptables `raw` `OUTPUT`, `--uid-owner`): the jobs reach the
+  internet, Gitea through Caddy and DNS, and not the overlay, the LAN, the router, or the
+  other nodes. A rootless daemon's traffic never crosses `DOCKER-USER`, so that is the only
+  place the filter works ([runbook](../runbooks/ci-egress-guard.md)). The guard starts
+  before `user@<uid>.service` (that unit `Requires=` it), so no guard means no daemon; a
+  once-a-minute recheck re-applies it and alerts. Known limits: reserved non-routable
+  ranges are not dropped, the self-address check runs at role time only, the boot-order
+  proof weakens if `user@<uid>` is restarted by hand, alerts are rate limited per kind
+  (900 s), and a deleted jump leaves the uid unfiltered for up to a minute.
+- **Caddy lock:** the runner's overlay address may reach only the `git` name on Caddy
+  (`edge_git_only_hosts`); the guard role refuses to allow job traffic to Caddy without it.
+  The existing `abort @outside_overlay` is not a lock for named sites (measured); a fix is a
+  separate planned change.
+- `ci` has **no supplementary groups**, a nologin shell and a home of mode 0700 outside the
+  owner's home; `user-<uid>.slice` caps memory, I/O and CPU.
+- The runner is registered at **organisation scope**, its registration token never lies on
+  disk, in argv or in a compose file and is reset in the UI afterwards; the job token is set
+  to "Restricted" in the UI with access between repositories off (no ini key exists for it).
+- **Alert on foreign processes or listeners of `ci`** (`ci:foreign`) and on a missing guard
+  (`ci:guard`), by `homelab-check` drop-ins.
+- **Root writes nothing inside the account's tree.** Jobs hold the daemon socket and can
+  bind-mount any path `ci` owns, so they can plant symlinks; Ansible as root therefore never
+  creates, chowns, chmods or follows paths there. The runner's configuration, compose file,
+  `daemon.json`, the Dockerfile and the user units are root-owned under `/etc/ci-docker` and
+  `/etc/systemd/user` (the runner reads its configuration read-only, so that file is
+  world-readable and holds no secret), and each stage run asserts that the daemon's unit is
+  exactly that file (no drop-ins) with the pinned command line. Between runs the account can
+  still shadow its own unit; root never executes it, and that is the accepted deviation. An
+  offline scan guards the rule (`ansible/roles/ci_docker/tests/test-no-root-writes.sh`).
+- **GitHub runner (planned), private repositories only.** One runner for the owner's organisation.
+  Every run asks GitHub without credentials and refuses an organisation with a public repository
+  other than `.github`, the profile README (a fork's pull request could run code here); between runs only GitHub's runner group setting (public
+  repositories off, the default, set by hand and not checked by Ansible) keeps one out. The runner
+  starts only for the url it was registered with. It runs in the same daemon as the Gitea runner, so
+  all jobs and both runners are **one trust domain**: a job can read either runner's credential and
+  what other repositories left in the work volume. The registration token
+  is typed at a hidden prompt and passed on stdin, never in argv, a file or a container's
+  configuration ([runbook](../runbooks/ci-node.md)).
+- **AND-gate for deploys:** the site deploys only when CI is green in Gitea **and** in
+  GitHub; Gitea holds the code and the runner's credential, so it is not an independent
+  witness. Owner's decision A of 2026-12-09 is a default, not yet confirmed.
+
+Accepted gap (planned): the CI data root has **no hard disk cap**. It shares node3's root
+file system with the PostgreSQL standby, Gitea and the backups, and one job can fill it
+with build cache or with containers started through the socket. The controls only react:
+`ci:disk` at 25 GB (measured by a role timer every 6 hours, because a check cannot run a
+slow measurement), the runner's health check at 4 GB free, and a weekly cleanup. A real cap
+needs a dedicated loop-mounted file system or logical volume, which is the owner's decision.
+The pre-flight read check scans only the listed paths (`/etc/ssh`, `/var/backups` and the
+rest are not scanned: they hold world-readable public files, and an allow list can only be
+tuned on the live host).
+
+Unproven until plan step 0.4д, so UNVERIFIED: that the uid match captures the rootless
+daemon's traffic including DNS through the stub, that the guard is active before the first
+process of `ci` after a reboot, and Testcontainers against the rootless daemon.
+
+### Gitea hardening and the homelab-check drop-ins (planned, not applied)
+
+The planned Gitea 28.4.0 role renders a hardening block into the compose environment and
+asserts every key with a value back from the generated `app.ini`: sign-in required to view
+anything, registration off, private default visibility for users and organisations,
+`FORCE_PRIVATE`, `DISABLE_WEBHOOKS`, `DISABLE_QUERY_AUTH_TOKEN`, no packages or projects,
+no mirrors, workflows read from `.gitea/workflows` only, run, log and artifact
+retention (30, 30 and 7 days), new repositories start without Actions and pull requests,
+and migrations in `EGRESS_MODE=strict` to a short host list (a pilot value, UNVERIFIED until the
+first real migration). Two-factor is not enforced, because the machine accounts use tokens.
+The accounts are the non-admin `homelab-provisioner` (owner of the organisation) and the
+restricted read-only Bot `homelab-deployer`; no site-admin token exists anywhere.
+
+The drop-in loader runs every file in `/etc/homelab-check.d/` **as root** every five
+minutes. The directory and the files must be root-owned and not group- or other-writable;
+the loader refuses symlinks and other owners, so a gap would need root-level write access
+already. Drop-in output is untrusted text (printable ASCII, 300 characters, passed as an
+argument), and the alert sender now neutralises a body that starts with `@`.
+The Gitea drop-in opens Gitea's database read-only with a 5 s deadline.
+
 ### HomeLab Pulse agents
 
 On every node the agent runs as `pulse-agent`, unprivileged, under `ProtectSystem=strict`,
@@ -860,12 +943,16 @@ already holds every ansible-vault secret, so this adds no new holder.
 | **Caddy's `remote_ip` lock on the private listener does not run** | `abort @outside_overlay` is written first in the private block, but Caddy sorts `abort` after `handle`, and a `handle` that proxies ends the request, so a routed private name (`vault`, `git`, `rabbitmq`, `bulgaria`, `seq`, `admin`, `cunningbears-seq`, and by the same construction `studio` and `my`) is answered before the abort is reached. For `my` the receiver's own check still decides: a source outside the WireGuard ranges, a container on node1's bridge among them, gets the stranger's view. Found on 2026-12-15 while Seq's name was checked: from node1's Docker bridge address, outside the overlay ranges, `seq.` and `git.` answered 200 and an unknown name was aborted. The first lock holds (bind address plus overlay guard: from node3 along a LAN route nothing answered and the guard counted the drops), so what is open is a process or container on node1 reaching every private name, and no second lock if the guard ever fails | Not fixed. Proposed: a first `handle @outside_overlay { abort }` in the private block, tested with a request from a non-overlay source. It restarts Caddy once, and callers on node1 itself would be refused too, so it needs the owner's decision ([trap](../PROJECT-CONTEXT.md#7-traps-discovered-the-hard-way)) |
 | **The `unreachable` overlay route disappears on a running node** | The guard's unit installs `unreachable 10.44.0.0/24` and `10.44.1.0/24` (metric 4000), so that a node whose `wg1` is down fails locally and does not send overlay traffic towards the ISP, where the range also exists ([above](#the-overlay-guard--the-control-that-actually-keeps-services-private)). `systemd-networkd` removes routes it did not create when it restarts (an update of systemd) or configures a link again (`netplan apply`), while the guard's unit still reads `active`. The routes were empty on node2 and node4 on 2026-12-15 and on node3 and node4 on 2026-12-29; the cause was measured on node5 that day (the guard ran at 18:14:45, an update restarted networkd at 18:19:24, both routes were gone). While `wg1` is up nothing leaks. With it down, such a node would send overlay traffic, a Redis `AUTH` or a Seq key in clear text, out of the default route | Fixed in the `firewall` role on 2026-12-29 (`ManageForeignRoutes=no`, and a run restarts the guard when a route is missing). Verified on node5 across a networkd restart, `netplan apply` and a reboot. The gateway (the Dell, node5's hardware) has it. **Not applied to node2–4 yet:** each gets it at its next run of the role. On node4, run it from a tree that also has the guard rule of `feat/route-racoon-edge`, or that rule is removed |
 | **node4 SSH is Internet-forwarded** | Besides node1's Caddy (public by design since 2026-12-07), the one public attack surface; key-only auth and Fail2Ban stand in front of it, and the firewall has to let 2345 in from anywhere | M4: remove the forward and the exception (`inventory/group_vars/controller/firewall.yml`), use WireGuard for remote access |
-| **CI job containers reach overlay services** | A job can open connections to PostgreSQL, Redis and RabbitMQ; only passwords stop it. The same was measured for Studio's app container on 2026-12-22 and closed for it on 2026-12-28 ([above](#content-studio)); the jobs' network needs the same rules | Rules in `DOCKER-USER` before the first pipeline (plan R4.8) |
+| **CI job containers reach overlay services** | A job can open connections to PostgreSQL, Redis and RabbitMQ; only passwords stop it. The same was measured for Studio's app container on 2026-12-22 and closed for it on 2026-12-28 ([above](#content-studio)); the jobs' network needs the same rules. **Stays open until the planned egress guard is proven live** (plan R4.8; the design moved from `DOCKER-USER` to a uid match in `raw OUTPUT`, because a rootless daemon's traffic never crosses `DOCKER-USER`; built offline, not applied) | The guard, proven along the attacker's path with a scratch runner before Actions are enabled on any repository ([runbook](../runbooks/ci-egress-guard.md)) |
+| **Plaintext pre-upgrade tar of Gitea (planned, not applied)** | The planned 1.22.6 to 28.4.0 upgrade first tars Gitea's data directory into `/srv/gitea-pre-upgrade` as the only rollback. It is unencrypted (it holds `app.ini` with Gitea's secrets and the database), root-only, on node3. Exists only from the upgrade until the owner accepts it | The runbook's retention step: delete (shred) it on acceptance ([gitea-upgrade](../runbooks/gitea-upgrade.md)) |
+| **Gitea export readable by `homelab-sync` (planned design, assessed low risk, not yet confirmed by the owner)** | The nightly Gitea export (the dump and the SSH host keys, both secrets-bearing) is carried forward by the confined `homelab-sync` account: the staged set (including `gitea-ssh.tar`, the SSH host private keys) is owned by `homelab-sync`, mode 0750, because the nightly pull runs as that account; so the compromise of the sync key (node1 to node3 through `rrsync`) yields `app.ini`, the database and the SSH host keys. That account has no shell or `docker`, only `rrsync` from node1 | Assessed as low risk by the package review; the owner has not confirmed it yet. Optional hardening: a stricter mode or a separate path for `gitea-ssh.tar` ([gitea-restore](../runbooks/gitea-restore.md)) |
+| **A Gitea Bot token cannot be retired (planned, UNVERIFIED)** | The read-only `homelab-deployer` is a Bot account with no password; its token can be retired only by a database row delete or a type change, unproven | Settle at the first rotation; the token is read-only ([gitea-repos](../runbooks/gitea-repos.md)) |
+| **A Gitea restore keeps old secrets (planned)** | A restored dump brings back webhook secrets, Actions secrets, 2FA and sessions, and revoked tokens | The review and rotation step in [gitea-restore](../runbooks/gitea-restore.md) |
 | **Reused sudo password** | node1–3 share one sudo password (node4 has its own) | Per-host passwords, kept in Vault (initialised, still empty) |
 | **PostgreSQL superuser over the overlay** | Every user incl. superuser may connect from `10.44.0.0/24` | A `pg_read_all_data` role for backups; superuser local-only |
 | **Kernel updates wait for reboots** | node2 runs an older kernel than installed (node3 rebooted 2026-12-06, node4 2026-12-07) | Plan R5 |
 | **Docker Engine is not updated automatically** | Four different versions; unattended-upgrades skips Docker's repository | One pinned version, a monthly window (plan R6.5, R6.6) |
-| **End-of-life versions** | Gitea 1.22, RabbitMQ 3.13 and nginx 1.27 no longer receive fixes (Vault went to 2.2.2 on 2026-12-05); Ubuntu 22.04 (node1, node3) leaves standard support in 2027 | Planned upgrades, after a backup (plan R6) |
+| **End-of-life versions** | Gitea 1.22 (the planned 28.4.0 upgrade is not applied), RabbitMQ 3.13 and nginx 1.27 no longer receive fixes (Vault went to 2.2.2 on 2026-12-05); Ubuntu 22.04 (node1, node3) leaves standard support in 2027 | Planned upgrades, after a backup (plan R6) |
 
 ## The overlay binding that protected nothing
 

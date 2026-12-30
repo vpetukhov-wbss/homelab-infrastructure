@@ -26,7 +26,7 @@ commit is authored by the owner and carries no AI co-author line (see `CLAUDE.md
 | `network-security-engineer` | WireGuard, firewall and overlay guard, Caddy/nginx, TLS, exposure |
 | `data-platform-sre` | PostgreSQL, Redis/Sentinel, RabbitMQ, SQLite, MongoDB, backup and restore |
 | `iac-engineer` | Ansible roles and inventory, the installer and recovery tooling |
-| `cicd-engineer` | Gitea, Gitea Actions and act_runner, GitHub publishing |
+| `cicd-engineer` | Gitea, Gitea Actions and the runner (act_runner live; a rootless-daemon `gitea/runner` planned, M10), GitHub publishing |
 | `sre-operations` | monitoring, incidents, backups, DR drills, runbooks |
 | `security-reviewer` | review before merge or deployment |
 | `technical-project-manager` | roadmap, sequencing, acceptance criteria |

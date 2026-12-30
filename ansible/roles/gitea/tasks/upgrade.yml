@@ -1,0 +1,210 @@
+---
+# Confirmed upgrade, steps (a) to (d) of docs/runbooks/gitea-upgrade.md. Imported only when
+# the guard found a pending upgrade and it was confirmed. Nothing here runs in check mode
+# (it would stop Gitea); check mode prints what would happen. Step (e), the start with the
+# new image, and the assertions of step (f) are core.yml and assert.yml.
+- name: Report what a confirmed upgrade would do (check mode)
+  ansible.builtin.debug:
+    msg: >-
+      Would record the SSH host-key fingerprints, stop Gitea, tar gitea-data (and runner-data)
+      into {{ gitea_upgrade_backup_dir }}, remove the orphan act_runner container and
+      runner-data, then start {{ gitea_image }}.
+  when: ansible_check_mode
+
+- name: Pre-upgrade backup, then removal of the old runner
+  when: not ansible_check_mode
+  block:
+    - name: Backup directory (root only)
+      ansible.builtin.file:
+        path: "{{ gitea_upgrade_backup_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0700"
+      become: true
+
+    - name: Take the UTC time stamp for the file names
+      ansible.builtin.command: date -u +%Y%m%dT%H%M%SZ
+      register: gitea_upgrade_ts
+      changed_when: false
+
+    - name: Name the backup after the version being left
+      ansible.builtin.set_fact:
+        gitea_upgrade_base: >-
+          {{ gitea_upgrade_backup_dir }}/gitea-{{
+            (gitea_running_image | regex_replace('@.*$', '') | regex_replace('^.*:', '') | regex_replace('[^A-Za-z0-9._-]', '_'))
+            if gitea_running_image != '' else 'unknown' }}-{{ gitea_upgrade_ts.stdout }}
+
+    # (a) The fingerprints a client has pinned. A changed host key would break every
+    # clone URL silently, so what the server presents now is recorded before anything moves.
+    - name: Record SSH host-key fingerprints (files in /data/ssh)
+      ansible.builtin.shell:
+        cmd: |
+          set -o pipefail
+          shopt -s nullglob
+          for f in {{ stack_dir }}/gitea-data/ssh/*.pub; do ssh-keygen -lf "$f" | cut -d' ' -f1-2; done
+        executable: /bin/bash
+      register: gitea_fp_before_files
+      changed_when: false
+      failed_when: gitea_fp_before_files.rc != 0 or gitea_fp_before_files.stdout | length == 0
+      become: true
+
+    - name: Record SSH host-key fingerprints (as served on the overlay; best effort)
+      ansible.builtin.shell:
+        cmd: |
+          set -o pipefail
+          ssh-keyscan -T 5 -p {{ gitea_ssh_port }} {{ wg_overlay_ip }} 2>/dev/null | ssh-keygen -lf - | cut -d' ' -f2 | sort
+        executable: /bin/bash
+      register: gitea_fp_before_served
+      changed_when: false
+      failed_when: false
+
+    - name: Write the fingerprints next to the backup
+      ansible.builtin.copy:
+        dest: "{{ gitea_upgrade_base }}.ssh-fingerprints.txt"
+        content: |
+          # files in gitea-data/ssh
+          {{ gitea_fp_before_files.stdout }}
+          # served on {{ wg_overlay_ip }}:{{ gitea_ssh_port }} before the upgrade
+          {{ gitea_fp_before_served.stdout }}
+        owner: root
+        group: root
+        mode: "0600"
+      become: true
+
+    # (b)
+    - name: Measure the data to be tarred and the free space
+      ansible.builtin.shell:
+        cmd: |
+          set -o pipefail
+          need=0
+          for d in {{ stack_dir }}/gitea-data {{ stack_dir }}/runner-data; do
+            [ -d "$d" ] && need=$((need + $(du -sb "$d" | cut -f1)))
+          done
+          echo "$need $(df --output=avail -B1 {{ gitea_upgrade_backup_dir }} | tail -n1 | tr -d ' ')"
+        executable: /bin/bash
+      register: gitea_space
+      changed_when: false
+      become: true
+
+    - name: Refuse when the tar will not fit
+      ansible.builtin.assert:
+        that:
+          - (gitea_space.stdout.split()[0] | int) + (gitea_upgrade_margin_bytes | int) < (gitea_space.stdout.split()[1] | int)
+        fail_msg: >-
+          Not enough free space in {{ gitea_upgrade_backup_dir }}: need {{ gitea_space.stdout.split()[0] }} bytes
+          plus a margin of {{ gitea_upgrade_margin_bytes }}, have {{ gitea_space.stdout.split()[1] }}.
+          Nothing was stopped.
+
+    - name: Look for the old runner directory and container
+      ansible.builtin.command:
+        cmd: docker ps -aq --filter name=^act_runner$
+      register: gitea_old_runner
+      changed_when: false
+
+    # Pulled while the old Gitea still runs: a failed pull aborts here, with nothing stopped.
+    - name: Pull the pinned Gitea image before anything is stopped
+      ansible.builtin.command:
+        cmd: docker pull {{ gitea_image }}
+      register: gitea_pull
+      changed_when: "'Downloaded newer image' in gitea_pull.stdout"
+
+    - name: Stop Gitea and tar the data
+      block:
+        # (c) A tar of a live SQLite database can be torn, so Gitea stops first.
+        - name: Stop Gitea
+          ansible.builtin.command:
+            cmd: docker stop gitea
+          register: gitea_stopped
+          when: gitea_container_present | bool
+          changed_when: gitea_stopped.rc == 0
+
+        - name: Stop the old runner (it holds the Docker socket and writes runner-data)
+          ansible.builtin.command:
+            cmd: docker stop act_runner
+          when: gitea_old_runner.stdout | length > 0
+          changed_when: true
+
+        - name: Is there an old runner directory
+          ansible.builtin.stat:
+            path: "{{ stack_dir }}/runner-data"
+          register: gitea_runner_data
+          become: true
+
+        - name: Choose what goes into the tar
+          ansible.builtin.set_fact:
+            gitea_tar_members: "{{ ['gitea-data'] + (['runner-data'] if gitea_runner_data.stat.exists else []) }}"
+
+        - name: Tar the data (ownership kept)
+          ansible.builtin.command:
+            argv: "{{ ['tar', '--numeric-owner', '-C', stack_dir, '-cpf', gitea_upgrade_base ~ '.tar'] + gitea_tar_members }}"
+          become: true
+          changed_when: true  # writes a new, time-stamped file every time
+
+        - name: Tar file mode 0600
+          ansible.builtin.file:
+            path: "{{ gitea_upgrade_base }}.tar"
+            owner: root
+            group: root
+            mode: "0600"
+          become: true
+
+        - name: Verify the tar can be read and holds the database
+          ansible.builtin.command:  # noqa: command-instead-of-module (lists, never extracts)
+            cmd: tar -tf {{ gitea_upgrade_base }}.tar
+          register: gitea_tar_list
+          become: true
+          changed_when: false
+          failed_when: gitea_tar_list.rc != 0 or 'gitea-data/gitea/conf/app.ini' not in gitea_tar_list.stdout_lines
+
+        - name: Record the old image identity next to the tar
+          ansible.builtin.copy:
+            dest: "{{ gitea_upgrade_base }}.image.txt"
+            content: |
+              # restore: stop Gitea, unpack the tar, set gitea_image in inventory/group_vars/all/images.yml back to this
+              reference: {{ gitea_running_image | default('') }}
+              image_id: {{ gitea_running_image_id | default('') }}
+              new_pin: {{ gitea_image }}
+              tar: {{ gitea_upgrade_base }}.tar
+            owner: root
+            group: root
+            mode: "0600"
+          become: true
+
+        - name: Mark the backup as verified
+          ansible.builtin.set_fact:
+            gitea_pre_upgrade_tar_verified: true
+      rescue:
+        # Nothing has been changed on disk but the tar. Put the old Gitea back and stop.
+        - name: Start the old Gitea again
+          ansible.builtin.command:
+            cmd: docker start gitea
+          when: gitea_container_present | bool
+          changed_when: true
+          failed_when: false
+
+        - name: Start the old runner again (it is only retired after the tar)
+          ansible.builtin.command:
+            cmd: docker start act_runner
+          when: gitea_old_runner.stdout | length > 0
+          changed_when: true
+          failed_when: false
+
+        - name: Stop the upgrade
+          ansible.builtin.fail:
+            msg: >-
+              The pre-upgrade tar failed, nothing was upgraded. The old Gitea was started again.
+              Fix the cause and rerun. Partial files, if any, are in {{ gitea_upgrade_backup_dir }}.
+
+    # (d) Only after the tar is verified. Gitea is empty, so the orphan holds nothing.
+    - name: Remove the orphan act_runner container
+      ansible.builtin.command:
+        cmd: docker rm -f act_runner
+      when: gitea_old_runner.stdout | length > 0
+      changed_when: true
+
+    - name: Remove the old runner-data (the tar holds it)
+      ansible.builtin.file:
+        path: "{{ stack_dir }}/runner-data"
+        state: absent
+      become: true

@@ -1,0 +1,14 @@
+# Managed by Ansible (homelab), role ci_docker. PLANNED, NOT YET APPLIED.
+[Unit]
+Description=Measure the CI rootless Docker data root (cache for the homelab-check drop-in)
+
+[Service]
+Type=oneshot
+Environment=CI_DATA_ROOT={{ ci_docker_data_root }}
+Environment=CI_STATE_DIR={{ ci_docker_state_dir }}
+# du walks the data root on the one spinning disk. The idle I/O class is ignored on mq-deadline
+# (it only helps under bfq): the real saving is that this runs every {{ ci_docker_monitor_disk_interval_h }} h, not hourly.
+Nice=19
+IOSchedulingClass=idle
+TimeoutStartSec=1800
+ExecStart={{ ci_docker_disk_script }}

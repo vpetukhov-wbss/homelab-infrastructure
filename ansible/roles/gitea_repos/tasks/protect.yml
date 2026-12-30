@@ -1,0 +1,7 @@
+---
+- name: Protect one repository after another
+  ansible.builtin.include_tasks: protect_one.yml
+  loop: "{{ gitea_repos_selected }}"
+  loop_control:
+    loop_var: gitea_repos_item
+    label: "{{ gitea_repos_item.name }}"

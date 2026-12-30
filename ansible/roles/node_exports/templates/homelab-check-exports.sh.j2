@@ -1,0 +1,35 @@
+#!/bin/bash
+# Managed by Ansible (homelab), role node_exports. A homelab-check drop-in (contract in
+# docs/runbooks/alerts.md, "Drop-ins"): prints KEY|MESSAGE lines, one per problem.
+# Run as root by homelab-check, stdin from /dev/null, stderr discarded. Planned, not
+# applied. It reads only the files the nightly export publishes.
+set -u
+SET="{{ sync_data_dir }}/exports/current"
+DURATION_MAX_S={{ exports_monitor_duration_max_s | int }}
+# KEY|MESSAGE: one line, printable characters, at most 300 characters.
+emit() { printf '%s|%s\n' "$1" "$(printf '%s' "$2" | tr -c '[:print:]' ' ' | cut -c1-280)"; }
+
+if [ ! -d "$SET" ] || [ ! -r "$SET/EXPORTED_AT" ]; then
+  emit exports:probe "the published export set at $SET is missing or unreadable"
+  exit 0
+fi
+
+# The marker is written by the export when the Gitea dump (or part of the Gitea set)
+# failed; a later clean run removes it, which sends the "recovered" message.
+if [ -e "$SET/FAILED_AT" ]; then
+  when="$(sed -n '1p' "$SET/FAILED_AT" 2>/dev/null)"
+  why="$(sed -n 's/^reason=//p' "$SET/FAILED_AT" 2>/dev/null | head -n 1)"
+  emit exports:failed "the Gitea export failed at ${when:-unknown time}; the last good zip is kept: ${why:-no reason recorded}"
+fi
+
+# The dump has to finish well inside the unit's timeout and before the 00:00 pull.
+secs="$(sed -n 's/^gitea_dump_seconds=//p' "$SET/EXPORT_STATS" 2>/dev/null | head -n 1)"
+case "$secs" in
+  ''|*[!0-9]*) emit exports:probe "no readable gitea_dump_seconds in $SET/EXPORT_STATS" ;;
+  *)
+    if [ "$secs" -gt "$DURATION_MAX_S" ]; then
+      emit exports:duration "the Gitea dump took ${secs}s (limit ${DURATION_MAX_S}s); the zip is growing toward the timeout"
+    fi
+    ;;
+esac
+exit 0

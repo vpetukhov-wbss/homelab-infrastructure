@@ -32,6 +32,7 @@ $V/ansible-playbook playbooks/edge.yml       # or a single layer
 | `edge` | node1-gateway | Caddy, Vault, SFTP, RabbitMQ, Sentinel, backup job |
 | `data_primary` | node2 | PostgreSQL primary + Redis, Sentinel |
 | `data_replica` | node3-data | PostgreSQL standby + Redis, Sentinel, app host, Gitea + runner, sync account |
+| `ci` | node1-ci (planned: the former gateway) | CI only: the rootless daemon with the Gitea and GitHub runners ([runbook](../docs/runbooks/ci-node.md)) |
 | `controller` | node4-laptop (local connection) | Firewall, SSH hardening, Fail2Ban and the persistent session, until node4 is onboarded (roadmap M3) |
 
 A group name says which role was **installed** on the host. Failover moves the live
@@ -58,7 +59,14 @@ instead of trusting names.
 | `vault-autounseal.yml` | node3, node4; node1 | `vault_autounseal` | Tang servers, then Clevis and the unseal timer on the gateway (needs `edge.yml`). The owner enrols the key once: `vault-autounseal-enroll.yml` |
 | `app-host.yml` | node3 | `app_host` | |
 | `rabbitmq.yml` | node1 | `rabbitmq` | |
-| `gitea.yml` | node3 | `gitea` | Registers the runner and waits until it is declared |
+| `gitea.yml` | node3 | `gitea` | Gitea only. The pin is 28.4.0 (planned): a run on a node that still runs 1.22.6 stops at the upgrade guard and changes nothing until `-e gitea_upgrade_confirmed=true` ([runbook](../docs/runbooks/gitea-upgrade.md)). The old runner leaves with that upgrade; its replacement is the planned `ci_docker` role |
+| `gitea-repos.yml` | node3 | `gitea_repos` | Planned, inert (`gitea_repos_stage: none`). Stage `org`: the two machine accounts and the organisation with its read-only team ([runbook](../docs/runbooks/gitea-repos.md)) |
+| `gitea-migrate.yml` | node3 | `gitea_repos` (stage `migrate`) | Planned, **not in `site.yml`**: it asks for the GitHub token on a hidden prompt and is run by the owner, one repository per run (`-e gitea_repos_only=<name>`). Migrates code, tags, releases and the wiki, protects `main`, compares refs with GitHub ([runbook](../docs/runbooks/gitea-migration.md)) |
+| `ci-node-clean.yml` | node1-ci | tasks in the play | Planned, **not in `site.yml`**, one way: cleans the former gateway after the move, keeping the OS. Refuses until the new gateway has a later backup on its stick, and on a node already set up for CI ([runbook](../docs/runbooks/ci-node.md)) |
+| `github-runner-register.yml` | node1-ci | `ci_docker` (task file `github_register`) | Planned, **not in `site.yml`**: registers the GitHub runner of the owner's organisation; asks for GitHub's one-hour token on a hidden prompt |
+| `ci.yml` | node1-ci | `ci_docker` | Planned, inert (`ci_docker_stage: none`). Stage `base`: the `ci` account, the egress guard, slice limits and the rootless daemon, no runner; stage `runner`: the `ci-base` image, the registered runner and the cleanup timer. Needs the Caddy lock first ([runbook](../docs/runbooks/ci-docker.md)) |
+| `ci-egress-remove.yml` | node1-ci | `ci_egress` (task file `remove`) | Planned, **not in `site.yml`**, disruptive: the rollback of the CI egress guard. Fails unless `-e ci_egress_remove_confirmed=true`, and the script refuses while the CI user manager or any process of the account runs ([runbook](../docs/runbooks/ci-egress-guard.md)) |
+| `repo-sync-check.yml` | node4 | `repo_sync_check` | Planned, inert (`repo_sync_check_enabled: false`). A `homelab-check` drop-in that compares heads and tags of GitHub and Gitea for every repository in `gitea_repos_list` and alerts after two differing runs in a row ([runbook](../docs/runbooks/repo-sync-check.md)) |
 | `sftp-mirror.yml` | node3; node1 | `node_exports`; `sftp_mirror` | Sync account and exports first, then the mirror (needs `edge.yml`) |
 | `mongodb.yml` | node4 | `mongodb` | Single-node replica set, no HA. Before `backup.yml`, which dumps it once its backup password is in the vault |
 | `backup.yml` | node1 | `backup` | Runs after every service: it snapshots what they created |
@@ -106,7 +114,11 @@ the app host's SQLite, and the backup pulls those exports.
 | `pulse_agent` | HomeLab Pulse's collector on every node: systemd timers, a per-node token, SMART and Docker producers with their own accounts |
 | `pulse_server` | On node4: Pulse's receiver and dashboard, built from the committed tree and tagged by its hash, overlay only. Asserts the publish addresses, the hidden ingest and that every node reports |
 | `rabbitmq` | RabbitMQ 3.13 + management UI, on the overlay only, with an absolute memory cap |
-| `gitea` | Gitea + act_runner. Jobs run without the Docker socket and with CPU/RAM/PID caps |
+| `gitea` | Gitea, pinned at 28.4.0 (planned; the live one is still 1.22.6): upgrade guard, a tar taken before the upgrade, hardening asserted back from `app.ini`, and an optional homelab-check drop-in. The old runner leaves with the upgrade; its replacement is the planned `ci_docker` role |
+| `gitea_repos` | Planned, inert by default. Stage `org`: the two machine accounts (the deployer Bot and the provisioner) and the organisation with its read-only team. Stage `migrate` (Phase 1): migration of the repositories from GitHub, branch protection and verification that refs are identical; used only through `gitea-migrate.yml` |
+| `ci_docker` | Planned, inert by default. A rootless Docker daemon for the account `ci` on node1-ci with per-uid cgroup limits, a GitHub runner for an organisation's private repositories (`ci_docker_github_org`), the `ci-base` image, the Gitea runner at organisation scope inside that daemon, a cleanup timer and `homelab-check` drop-in. Root writes nothing inside the account's tree: configuration and user units are root-owned under `/etc/ci-docker` and `/etc/systemd/user` |
+| `ci_egress` | Planned, not applied. The egress guard of the CI account (iptables-nft `raw OUTPUT` by uid) and the proof that it started before the user manager. Included by `ci_docker`, not run on its own |
+| `repo_sync_check` | Planned, inert by default. The divergence guard between GitHub and Gitea: token files under `/etc/homelab-repo-sync` (root only), a `homelab-check` drop-in on node4, state in `/var/lib/homelab-repo-sync` |
 | `backup` | See [`backup`](#backup) below |
 | `wifi_power_save` | On node4: Wi-Fi power saving off, bound to the interface. Asserts the live setting |
 | `lan_address` | Pins the address a server already holds as static (netplan `90-homelab-lan.yaml`), because the router cannot reserve addresses. Moves the hand-written files it replaces aside as `*.pre-homelab` and installs `/usr/local/sbin/homelab-lan-rollback`, which puts them back. Applies under a dead-man timer that runs that script if the host stops answering, reconnects over the address from the controller, and asserts no DHCP lease, a static default route and the resolvers |

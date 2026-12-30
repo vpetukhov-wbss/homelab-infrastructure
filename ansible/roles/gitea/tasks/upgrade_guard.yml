@@ -1,0 +1,70 @@
+---
+# Decides, before anything changes, whether this run would upgrade Gitea. Read-only, so it
+# also runs in check mode. Sets gitea_upgrade_pending and refuses to go on without
+# -e gitea_upgrade_confirmed=true.
+- name: Inspect the Gitea container, if there is one
+  ansible.builtin.command:
+    cmd: docker container inspect gitea
+  register: gitea_current
+  changed_when: false
+  # Only "no such container" means a fresh node; any other error (daemon down) must stop here.
+  failed_when: gitea_current.rc != 0 and 'No such container' not in gitea_current.stderr
+  check_mode: false
+
+- name: Inspect the pinned image if it is already pulled
+  ansible.builtin.command:
+    cmd: docker image inspect {{ gitea_image }}
+  register: gitea_pinned_local
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Look for existing Gitea data and the applied-pin marker
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - "{{ stack_dir }}/gitea-data/gitea/conf/app.ini"
+    - "{{ gitea_applied_marker }}"
+  register: gitea_state_files
+  become: true
+  check_mode: false
+
+- name: Read the marker
+  ansible.builtin.slurp:
+    src: "{{ gitea_applied_marker }}"
+  register: gitea_marker
+  when: gitea_state_files.results[1].stat.exists
+  become: true
+  check_mode: false
+
+- name: Work out whether an upgrade is pending
+  ansible.builtin.set_fact:
+    gitea_container_present: "{{ gitea_current.rc == 0 }}"
+    gitea_running_image: "{{ (gitea_current.stdout | from_json)[0].Config.Image if gitea_current.rc == 0 else '' }}"
+    gitea_running_image_id: "{{ (gitea_current.stdout | from_json)[0].Image if gitea_current.rc == 0 else '' }}"
+    gitea_pinned_image_id: "{{ (gitea_pinned_local.stdout | from_json)[0].Id if gitea_pinned_local.rc == 0 else '' }}"
+    gitea_data_exists: "{{ gitea_state_files.results[0].stat.exists }}"
+    gitea_marker_pin: "{{ (gitea_marker.content | b64decode | trim) if gitea_marker.content is defined else '' }}"
+  tags: [always]
+
+- name: Set the verdict
+  ansible.builtin.set_fact:
+    # (1) a container exists and runs another image than the pin; (2) no container, but
+    # data from an unknown version is there (container removed by hand, or a restore).
+    gitea_upgrade_pending: >-
+      {{ (gitea_container_present and
+          (gitea_running_image != gitea_image or
+           (gitea_pinned_image_id != '' and gitea_running_image_id != gitea_pinned_image_id)))
+         or (not gitea_container_present and gitea_data_exists and gitea_marker_pin != gitea_image) }}
+    gitea_old_image_label: "{{ gitea_running_image | default('', true) or 'no container, data of unknown version' }}"
+  tags: [always]
+
+- name: Refuse an unconfirmed upgrade
+  ansible.builtin.fail:
+    msg: >-
+      Gitea would be upgraded: {{ gitea_old_image_label }} -> {{ gitea_image }}. Nothing was changed.
+      28.x migrates the SQLite database forward only, so the way back is the tar this run
+      takes first, not an older image. Read docs/runbooks/gitea-upgrade.md, then run
+      "ansible-playbook playbooks/gitea.yml --limit {{ inventory_hostname }} -e gitea_upgrade_confirmed=true".
+  when: gitea_upgrade_pending | bool and not (gitea_upgrade_confirmed | default(false) | bool)
+  tags: [always]

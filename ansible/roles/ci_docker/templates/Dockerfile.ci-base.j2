@@ -1,0 +1,29 @@
+# Managed by Ansible (homelab), role ci_docker. PLANNED, NOT YET APPLIED.
+# ci-base: the one image behind the labels ubuntu-24.04 and ubuntu-latest. Jobs run as root in
+# the user namespace of the CI account. No docker CLI, no sudo.
+# The x86-64 Node and .NET binaries are the official ones. Whether they start on the CI node's CPU
+# (no SSE4.2, POPCNT or AVX) is plan gate 0.0, not a property of this file.
+FROM {{ ci_base_image_ubuntu }}
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends {{ ci_docker_base_packages | join(' ') }} \
+ && rm -rf /var/lib/apt/lists/*
+# Node {{ ci_docker_node_version }}: nodejs.org/dist/v{{ ci_docker_node_version }}/SHASUMS256.txt
+RUN curl -fsSL -o /tmp/node.tar.xz https://nodejs.org/dist/v{{ ci_docker_node_version }}/node-v{{ ci_docker_node_version }}-linux-x64.tar.xz \
+ && echo "{{ ci_docker_node_sha256 }}  /tmp/node.tar.xz" | sha256sum -c - \
+ && tar -xJf /tmp/node.tar.xz -C /usr/local --strip-components=1 --no-same-owner \
+      --exclude=CHANGELOG.md --exclude=LICENSE --exclude=README.md \
+ && rm /tmp/node.tar.xz
+# .NET SDK {{ ci_docker_dotnet_sdk_version }}: SHA512 from the official release metadata
+RUN curl -fsSL -o /tmp/dotnet.tar.gz https://builds.dotnet.microsoft.com/dotnet/Sdk/{{ ci_docker_dotnet_sdk_version }}/dotnet-sdk-{{ ci_docker_dotnet_sdk_version }}-linux-x64.tar.gz \
+ && echo "{{ ci_docker_dotnet_sdk_sha512 }}  /tmp/dotnet.tar.gz" | sha512sum -c - \
+ && mkdir -p /usr/share/dotnet \
+ && tar -xzf /tmp/dotnet.tar.gz -C /usr/share/dotnet \
+ && ln -s /usr/share/dotnet/dotnet /usr/local/bin/dotnet \
+ && rm /tmp/dotnet.tar.gz
+# The NuGet cache is a named volume mounted here (runner config container.volumes).
+RUN mkdir -p /nuget
+ENV DOTNET_ROOT=/usr/share/dotnet \
+    DOTNET_CLI_TELEMETRY_OPTOUT=1 \
+    DOTNET_NOLOGO=1 \
+    NUGET_PACKAGES=/nuget

@@ -1,0 +1,6 @@
+---
+- name: Reload systemd (ci_egress)
+  ansible.builtin.systemd:
+    daemon_reload: true
+  become: true
+  when: not ansible_check_mode

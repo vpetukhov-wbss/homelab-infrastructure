@@ -1,0 +1,44 @@
+---
+# The script and the units are root-owned and outside the account's reach (the units in
+# /etc/systemd/user); only the enablement state is the account's own, in its user manager.
+- name: Install the cleanup script
+  ansible.builtin.copy:
+    src: ci-docker-cleanup.sh
+    dest: "{{ ci_docker_cleanup_script }}"
+    owner: root
+    group: root
+    mode: "0755"
+    validate: "bash -n %s"
+
+- name: Template the cleanup service and timer
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "{{ ci_docker_user_unit_dir }}/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [ci-docker-cleanup.service, ci-docker-cleanup.timer]
+  register: ci_docker_cleanup_units
+
+- name: Enable the timer in the account's user manager
+  vars:
+    ci_docker_timer_script: >-
+      systemctl --user daemon-reload; c=0;
+      systemctl --user is-enabled --quiet ci-docker-cleanup.timer
+      && systemctl --user is-active --quiet ci-docker-cleanup.timer
+      || { systemctl --user enable --now ci-docker-cleanup.timer; c=1; };
+      echo changed=$c
+  ansible.builtin.command:
+    argv: "{{ ci_docker_as_ci + ['sh', '-c', ci_docker_timer_script] }}"
+  register: ci_docker_cleanup_enable
+  changed_when: "'changed=1' in ci_docker_cleanup_enable.stdout or ci_docker_cleanup_units is changed"
+  when: not ansible_check_mode
+
+- name: Assert the timer is scheduled
+  ansible.builtin.command:
+    argv: "{{ ci_docker_as_ci + ['systemctl', '--user', 'list-timers', 'ci-docker-cleanup.timer', '--no-legend'] }}"
+  register: ci_docker_cleanup_timers
+  changed_when: false
+  failed_when: "'ci-docker-cleanup.timer' not in ci_docker_cleanup_timers.stdout"
+  check_mode: false
+  when: not ansible_check_mode

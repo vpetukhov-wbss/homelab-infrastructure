@@ -1,0 +1,101 @@
+---
+# Register (or register again) the GitHub runner; used by playbooks/github-runner-register.yml.
+# The registration token is the only secret. It goes Ansible memory -> module stdin -> the stdin of a
+# throwaway container, so it is never in argv, in a file or in a container's configuration
+# (`docker inspect`). The runner keeps only its own credential, in its volume.
+- name: Check the inputs
+  ansible.builtin.assert:
+    that:
+      - ci_docker_github_runners | length == 1
+      - github_runner_token | trim is match('^[A-Za-z0-9_]{20,}$')
+    fail_msg: >-
+      Set ci_docker_github_org in the inventory, and give the registration token GitHub shows under
+      New runner in the organisation's settings.
+    quiet: true
+
+- name: Prepare the GitHub runners
+  ansible.builtin.import_tasks: github_prepare.yml
+
+- name: Register the runner and start it
+  vars:
+    ci_docker_github_entry: "{{ ci_docker_github_runners | first }}"
+    ci_docker_github_container: "{{ ci_docker_github_containers | first }}"
+    ci_docker_github_register_script: >-
+      set -euo pipefail; IFS= read -r ACTIONS_RUNNER_INPUT_TOKEN; export ACTIONS_RUNNER_INPUT_TOKEN;
+      cd /home/runner; ./config.sh --unattended --replace --url "$1" --name "$2" --labels "$3" --work "$4";
+      install -o 1001 -g 1001 -m 600 .runner .credentials .credentials_rsaparams /state/
+  when: not ansible_check_mode
+  block:
+    - name: Remove a leftover registration container
+      ansible.builtin.command:
+        argv: "{{ ci_docker_as_ci + ['docker', 'rm', '-f', ci_docker_github_register_container] }}"
+      changed_when: false
+
+    # Root only inside the account's user namespace (the image's runner user cannot write the volume).
+    - name: Register through stdin, inside a throwaway container
+      ansible.builtin.command:
+        argv: >-
+          {{ ci_docker_as_ci + ['docker', 'run', '--rm', '-i', '--name', ci_docker_github_register_container,
+             '--user', 'root', '-e', 'RUNNER_ALLOW_RUNASROOT=1',
+             '-v', ci_docker_github_container ~ '-state:/state', '--entrypoint', 'bash', ci_github_runner_image,
+             '-c', ci_docker_github_register_script, 'bash', ci_docker_github_entry.url,
+             inventory_hostname, ci_docker_github_labels | join(','),
+             ci_docker_github_volumes_dir ~ '/' ~ ci_docker_github_container ~ '-work/_data'] }}
+        stdin: "{{ github_runner_token | trim }}"
+      register: ci_docker_github_registration
+      changed_when: true
+      failed_when: false
+      no_log: true
+
+    - name: Assert the registration succeeded (the token is cut out of the shown output)
+      ansible.builtin.assert:
+        that: ci_docker_github_registration.rc == 0
+        fail_msg: >-
+          {{ (ci_docker_github_registration.stdout_lines + ci_docker_github_registration.stderr_lines)[-15:]
+             | map('replace', github_runner_token | trim, '***') | join(' / ') }}
+        quiet: true
+
+    # Read back by github_start.yml: a runner is started only for the url it was registered with.
+    - name: Record the url of this registration
+      ansible.builtin.copy:
+        content: "{{ ci_docker_github_container }} {{ ci_docker_github_entry.url }}\n"
+        dest: "{{ ci_docker_github_dir }}/{{ ci_docker_github_entry.name }}.url"
+        owner: root
+        group: root
+        mode: "0644"
+
+    # --force-recreate: with an unchanged compose file a running container would keep the old credential.
+    - name: Start the runner on its new registration
+      ansible.builtin.command:
+        argv: >-
+          {{ ci_docker_as_ci + ['docker', 'compose', '-f', ci_docker_github_dir ~ '/docker-compose.yml',
+             'up', '-d', '--force-recreate', ci_docker_github_container] }}
+        chdir: "{{ ci_docker_github_dir }}"
+      changed_when: true
+      tags: [disruptive]
+
+    - name: Let the runner connect
+      ansible.builtin.pause:
+        seconds: 30
+
+    - name: Read the runner's log
+      ansible.builtin.command:
+        argv: "{{ ci_docker_as_ci + ['docker', 'logs', '--tail', '200', ci_docker_github_container] }}"
+      register: ci_docker_github_log
+      changed_when: false
+
+    - name: Assert the runner is listening for jobs
+      ansible.builtin.assert:
+        that: (ci_docker_github_log.stdout ~ ci_docker_github_log.stderr) is search('Listening for Jobs')
+        fail_msg: >-
+          {{ ci_docker_github_container }} does not report "Listening for Jobs" after 30 s:
+          {{ (ci_docker_github_log.stdout_lines
+          + ci_docker_github_log.stderr_lines)[-10:] | join(' / ') }}
+        quiet: true
+
+  always:
+    - name: Remove the registration container whatever happened
+      ansible.builtin.command:
+        argv: "{{ ci_docker_as_ci + ['docker', 'rm', '-f', ci_docker_github_register_container] }}"
+      changed_when: false
+      failed_when: false

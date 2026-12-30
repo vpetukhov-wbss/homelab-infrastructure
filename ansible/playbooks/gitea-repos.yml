@@ -1,0 +1,13 @@
+---
+# Planned, not yet applied; inert until a stage is given. Accounts need no token, the
+# organisation does (docs/runbooks/gitea-repos.md):
+#   ansible-playbook playbooks/gitea-repos.yml -e gitea_repos_stage=org --tags gitea_repos_accounts
+#   ... scripts/gitea-new-token.sh (owner) ...
+#   ansible-playbook playbooks/gitea-repos.yml -e gitea_repos_stage=org --tags gitea_repos_org
+# Runs on the Gitea host: the CLI is a docker exec there, the API is the overlay address.
+- name: Gitea organisation and machine accounts
+  hosts: data_replica
+  gather_facts: false
+  become: true
+  roles:
+    - gitea_repos

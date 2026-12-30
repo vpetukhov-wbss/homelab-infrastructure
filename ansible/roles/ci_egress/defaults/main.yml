@@ -1,0 +1,60 @@
+---
+# PLANNED, NOT YET APPLIED (Gitea-migration plan, step 0.4). The role is included by ci_docker
+# (stage base and runner), which is in site.yml and inert at stage none.
+#
+# Egress guard for the CI account: the jobs run in a rootless Docker daemon owned by one uid,
+# and every connection a job makes leaves the host as a socket owned by that uid. The filter
+# is therefore iptables -t raw OUTPUT with -m owner --uid-owner (DOCKER-USER never sees it).
+# Design, rule table, rollback: docs/runbooks/ci-egress-guard.md.
+
+# Required, no default, so that a wrong or missing value fails loudly instead of protecting
+# nobody:
+#   ci_egress_user   the CI account (K2: ci)
+#   ci_egress_uid    its numeric uid (K2: 1200); asserted against getent
+
+# The resolver stub every job's DNS ends up at (slirp4netns forwards 10.0.2.3 to the host's
+# resolv.conf). The only loopback address a job may reach. The role asserts that the FIRST
+# nameserver of /etc/resolv.conf is this address (a LAN resolver would make jobs lose DNS, and
+# the quick fix of widening the guard is the wrong one): changing the resolver means changing
+# the guard on purpose.
+ci_egress_dns_stub: 127.0.0.53
+
+# Private destinations a job may reach (tcp only). Default: Caddy on the edge node, which
+# fronts Gitea. Caddy also fronts Vault, RabbitMQ and more: this entry is only safe together
+# with the Caddy lock (edge_git_only_hosts in the edge role); the role asserts it.
+ci_egress_allow_tcp:
+  - {ip: "{{ hostvars[groups['edge'][0]].wg_overlay_ip }}", port: 443, comment: "Caddy on the edge node (git name only, see edge_git_only_hosts)"}
+
+# Escape hatch for the assertion that the Caddy lock names this host when the list above reaches
+# an edge node. Leave false: with true, job code can reach every private name behind that Caddy.
+ci_egress_allow_without_caddy_lock: false
+
+# Everything private, in the order of the plan (П1). No protocol on a DROP: UDP and ICMP are
+# covered too. The Internet is what is left.
+ci_egress_drop_cidrs:
+  - 127.0.0.0/8
+  - 10.0.0.0/8
+  - 172.16.0.0/12
+  - 192.168.0.0/16
+  - 169.254.0.0/16
+  - 100.64.0.0/10
+  - 0.0.0.0/8
+  - 224.0.0.0/3
+
+# A local address of this host outside the DROP ranges would be reachable by every job (the
+# role fails on it). List an address here only after deciding that it may be.
+ci_egress_accept_uncovered_self_addresses: []
+
+ci_egress_state_dir: /var/lib/homelab-ci
+
+# Boot proof (assert_boot_proof): the CI user manager must have started this many seconds after
+# the guard became active, otherwise it was restarted since boot and the proof does not count.
+ci_egress_proof_max_start_gap_seconds: 300
+
+# One-minute recheck: how it alerts. The command is the alerts role's.
+ci_egress_alert_command: /usr/local/sbin/homelab-alert
+# No more than one message per this many seconds, however often the guard is broken.
+ci_egress_alert_min_interval: 900
+
+# homelab-check drop-ins (contract K3); the role creates the directory itself.
+ci_egress_checkd_dir: /etc/homelab-check.d

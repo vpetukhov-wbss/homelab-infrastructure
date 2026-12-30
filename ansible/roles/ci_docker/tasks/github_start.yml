@@ -1,0 +1,126 @@
+---
+# Start what is registered and check that it listens. Never registers.
+# Asked as the account, never as root: the volumes live in a tree the account owns.
+- name: Which GitHub runners are registered
+  vars:
+    ci_docker_github_registered_script: >-
+      d=$(docker volume inspect --format "$2" "$1") || exit 1; f="$d/.runner";
+      [ -L "$f" ] && { echo symlink; exit 0; }; [ -f "$f" ] && echo yes || echo no
+  ansible.builtin.command:
+    argv: "{{ ci_docker_as_ci + ['sh', '-c', ci_docker_github_registered_script, 'sh', item ~ '-state', ci_docker_fmt_mountpoint] }}"
+  loop: "{{ ci_docker_github_containers }}"
+  register: ci_docker_github_registered
+  changed_when: false
+  check_mode: false
+  when: not ansible_check_mode
+
+- name: Refuse a registration file that is a symlink
+  ansible.builtin.assert:
+    that: item.stdout | trim in ['yes', 'no']
+    fail_msg: >-
+      .runner in the volume of {{ item.item }} is a symbolic link. Only a job (or the account) can have
+      made it. Investigate before going on, then remove the volume and register again.
+    quiet: true
+  loop: "{{ ci_docker_github_registered.results | default([]) }}"
+  loop_control:
+    label: "{{ item.item | default('') }}"
+  when: not ansible_check_mode
+
+# The registration decides whose jobs a runner takes, so the url the privacy check asks about must be
+# the registered one: the registration play records it, root-owned, beside the compose file.
+- name: Read which url the runner was registered for
+  ansible.builtin.slurp:
+    src: "{{ ci_docker_github_dir }}/{{ item.name }}.url"
+  loop: "{{ ci_docker_github_runners }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: ci_docker_github_records
+  failed_when: false  # no record: never registered
+  when: not ansible_check_mode
+
+- name: Note the runners registered for their url
+  vars:
+    ci_docker_github_with_credential: >-
+      {{ ci_docker_github_registered.results | default([]) | selectattr('stdout', 'equalto', 'yes')
+         | map(attribute='item') | list }}
+    ci_docker_github_matching: >-
+      {{ ci_docker_github_containers | zip(ci_docker_github_runners | map(attribute='url')) | map('join', ' ')
+         | intersect(ci_docker_github_records.results | default([]) | selectattr('content', 'defined')
+                     | map(attribute='content') | map('b64decode') | map('trim'))
+         | map('split') | map('first') | list }}
+  ansible.builtin.set_fact:
+    ci_docker_github_ready: "{{ ci_docker_github_with_credential | intersect(ci_docker_github_matching) }}"
+    ci_docker_github_elsewhere: "{{ ci_docker_github_with_credential | difference(ci_docker_github_matching) }}"
+  when: not ansible_check_mode
+
+- name: Remove the containers of runners registered for another url
+  ansible.builtin.command:
+    argv: "{{ ci_docker_as_ci + ['docker', 'rm', '-f', item] }}"
+  loop: "{{ ci_docker_github_elsewhere | default([]) }}"
+  register: ci_docker_github_elsewhere_removal
+  changed_when: ci_docker_github_elsewhere_removal.stdout != ''
+  failed_when: >-
+    ci_docker_github_elsewhere_removal.rc != 0
+    and 'No such container' not in ci_docker_github_elsewhere_removal.stderr
+  tags: [disruptive]
+
+- name: Report the runners that need a registration
+  ansible.builtin.debug:
+    msg: >-
+      Not registered for https://github.com/{{ ci_docker_github_org }}:
+      {{ ci_docker_github_containers | difference(ci_docker_github_ready) | join(', ') }}
+      (playbooks/github-runner-register.yml).
+  when:
+    - not ansible_check_mode
+    - ci_docker_github_containers | difference(ci_docker_github_ready) | length > 0
+
+- name: Start the registered GitHub runners
+  when: not ansible_check_mode and ci_docker_github_ready | length > 0
+  block:
+    - name: Start them
+      ansible.builtin.command:
+        argv: "{{ ci_docker_as_ci + ['docker', 'compose', '-f', ci_docker_github_dir ~ '/docker-compose.yml', 'up', '-d'] + ci_docker_github_ready }}"
+        chdir: "{{ ci_docker_github_dir }}"  # the caller's cwd (root's home) is unreadable for the account
+      register: ci_docker_github_up
+      changed_when: ci_docker_github_up.stderr is search('(Created|Recreated|Started)')
+      tags: [disruptive]
+
+    # The script is read at start, so a change takes a restart (it kills a running job).
+    - name: Restart them after a change of the entry script  # noqa: no-handler -- before the asserts below
+      ansible.builtin.command:
+        argv: "{{ ci_docker_as_ci + ['docker', 'restart'] + ci_docker_github_ready }}"
+      when: ci_docker_github_entrypoint is changed
+      changed_when: true
+      tags: [disruptive]
+
+    - name: Let the runners connect
+      ansible.builtin.pause:
+        seconds: 20
+
+    - name: Read each runner's state
+      ansible.builtin.command:
+        argv: "{{ ci_docker_as_ci + ['docker', 'inspect', '--format', ci_docker_fmt_state, item] }}"
+      loop: "{{ ci_docker_github_ready }}"
+      register: ci_docker_github_state
+      changed_when: false
+
+    - name: Read each runner's processes
+      ansible.builtin.command:
+        argv: "{{ ci_docker_as_ci + ['docker', 'top', item] }}"
+      loop: "{{ ci_docker_github_ready }}"
+      register: ci_docker_github_top
+      changed_when: false
+      failed_when: false
+
+    - name: Assert every registered runner runs and listens
+      ansible.builtin.assert:
+        that:
+          - item.0.stdout | trim is match('^true false ')
+          - item.1.stdout is search('Runner[.]Listener')
+        fail_msg: >-
+          {{ item.0.item }} is not running its listener (state: {{ item.0.stdout | trim }}). Read
+          `docker logs {{ item.0.item }}` as the CI account; if GitHub removed the runner, register it again.
+        quiet: true
+      loop: "{{ ci_docker_github_state.results | zip(ci_docker_github_top.results) | list }}"
+      loop_control:
+        label: "{{ item.0.item }}"

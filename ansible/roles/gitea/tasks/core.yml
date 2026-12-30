@@ -1,0 +1,48 @@
+---
+# The converge itself. While an upgrade is pending, everything that could change a running
+# Gitea waits for the verified pre-upgrade tar (upgrade.yml). Undefined means the guard was
+# skipped (--skip-tags always): treated as pending, so nothing changes.
+- name: Decide whether the compose file and the container may change
+  ansible.builtin.set_fact:
+    gitea_may_change: "{{ not (gitea_upgrade_pending | default(true) | bool) or (gitea_pre_upgrade_tar_verified | default(false) | bool) }}"
+
+- name: Create stack + data directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0755"
+  loop:
+    - "{{ stack_dir }}"
+    - "{{ stack_dir }}/gitea-data"
+  when: gitea_may_change | bool
+
+- name: Template Gitea compose
+  ansible.builtin.template:
+    src: docker-compose.yml.j2
+    dest: "{{ stack_dir }}/docker-compose.yml"
+    mode: "0644"
+    # A broken file must not replace a working one (the next "up" would recreate Gitea from it).
+    validate: docker compose -f %s config -q
+  when: gitea_may_change | bool
+
+# The orphan act_runner of the old stack is NOT removed here (--remove-orphans would
+# delete it without the tar); the confirmed upgrade does that, after the tar.
+- name: Start Gitea
+  ansible.builtin.command:
+    cmd: docker compose up -d gitea
+    chdir: "{{ stack_dir }}"
+  register: gitea_up
+  changed_when: "'Started' in gitea_up.stderr or 'Created' in gitea_up.stderr or 'Recreated' in gitea_up.stderr"
+  when: gitea_may_change | bool
+
+- name: Wait for Gitea HTTP to come up
+  ansible.builtin.uri:
+    url: "http://{{ wg_overlay_ip }}:{{ gitea_http_port }}/api/healthz"
+    status_code: 200
+    return_content: true
+  register: gitea_health
+  until: gitea_health.status == 200
+  retries: 30
+  delay: 5
+  # Read-only, so it also runs in check mode, unless a fresh node has no container yet.
+  when: gitea_container_present | default(true) | bool or not ansible_check_mode

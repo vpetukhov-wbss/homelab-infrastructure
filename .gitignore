@@ -19,6 +19,9 @@ inventory/group_vars/homelab/
 .homelab_recovery_pass
 *.retry
 
+# Output of scripts/github-repo-inventory.sh: names private repositories and Actions secrets
+inventory/github-inventory*.json
+
 # Installer build output (real disk serials, keys, Wi-Fi PSK; multi-GB images)
 installer/build/
 *.iso
@@ -87,6 +90,8 @@ logs/
 __pycache__/
 *.pyc
 .venv/
+# Collections, modules and roles that ansible-lint caches when it runs from the repository root.
+.ansible/
 
 # Editors and OS files
 .vscode/*

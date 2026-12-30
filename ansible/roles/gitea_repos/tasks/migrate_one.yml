@@ -1,0 +1,214 @@
+---
+# One repository. In: gitea_repos_item. The order is the lesson of the plan: GET decides whether
+# to migrate (a repeated POST would give a 409 or a half repository), the migration is one
+# synchronous request, then the three units are switched off and read back.
+- name: Remember the repository's API path
+  ansible.builtin.set_fact:
+    gitea_repos_rpath: "/repos/{{ gitea_org }}/{{ gitea_repos_item.name }}"
+    gitea_repos_migrated_now: false
+
+- name: "Look for {{ gitea_repos_item.name }}"
+  ansible.builtin.include_tasks: api.yml
+  vars:
+    gitea_repos_call_method: GET
+    gitea_repos_call_path: "{{ gitea_repos_rpath }}"
+    gitea_repos_call_ok: [200, 404]
+
+- name: Remember whether it exists
+  ansible.builtin.set_fact:
+    gitea_repos_exists: "{{ gitea_repos_last.status == 200 }}"
+
+# A repository that exists but is empty or has no default branch is a failed or interrupted
+# migration. This role never deletes anything: the owner removes it in the Gitea UI and reruns.
+- name: Refuse an existing repository that is empty or incomplete
+  ansible.builtin.assert:
+    that:
+      - not (gitea_repos_last.json.empty | default(false))
+      - (gitea_repos_last.json.default_branch | default('')) | length > 0
+      - not (gitea_repos_last.json.mirror | default(false))
+    fail_msg: >-
+      '{{ gitea_repos_item.name }}' exists in Gitea but is empty, has no default branch or is a mirror: an interrupted
+      migration. Delete it in the Gitea UI (Repository, Settings, Delete this repository) and run this
+      playbook again. This role never deletes a repository.
+    quiet: true
+  when: gitea_repos_exists
+
+- name: Say that an existing repository is skipped
+  ansible.builtin.debug:
+    msg: "'{{ gitea_repos_item.name }}' already exists and is not empty: migration skipped, protection and verification still run."
+  when: gitea_repos_exists
+
+- name: Migrate from GitHub (one synchronous request, the token is only in this body)
+  ansible.builtin.uri:
+    url: "{{ gitea_repos_api }}/repos/migrate"
+    method: POST
+    headers:
+      Authorization: "token {{ vault_gitea_provisioner_token }}"
+    body_format: json
+    body:
+      service: github
+      clone_addr: "{{ gitea_repos_github_clone_base }}/{{ gitea_repos_item.github }}.git"
+      auth_token: "{{ github_migration_token }}"
+      repo_owner: "{{ gitea_org }}"
+      repo_name: "{{ gitea_repos_item.name }}"
+      private: "{{ gitea_repos_item.private }}"
+      lfs: "{{ gitea_repos_item.lfs | default(false) }}"
+      releases: true
+      wiki: true
+      mirror: false
+      issues: false
+      pull_requests: false
+      labels: false
+      milestones: false
+    status_code: [201]
+    timeout: "{{ gitea_repos_migrate_timeout | int }}"
+    return_content: false
+  register: gitea_repos_migrate_result
+  # From the controller, not through SSH to node3: the token then never leaves this machine except
+  # in the request to Gitea over the overlay. The status is judged by the task below, because
+  # no_log would otherwise hide even the HTTP status.
+  delegate_to: localhost
+  become: false
+  failed_when: false
+  changed_when: gitea_repos_migrate_result.status | default(0) == 201
+  no_log: true
+  when:
+    - not gitea_repos_exists
+    - not ansible_check_mode
+  tags: [disruptive]
+
+- name: Judge the migration (fixed text, never the request or the reply)
+  ansible.builtin.assert:
+    that: (gitea_repos_migrate_result.status | default(-1) | int) == 201
+    fail_msg: >-
+      Migrating '{{ gitea_repos_item.name }}' answered HTTP {{ gitea_repos_migrate_result.status | default('nothing') }}
+      (201 expected). 401: provisioner token wrong or revoked. 403: it lacks write:repository or is not an owner of the
+      organisation. 409: the repository exists or a migration is still running. 413 or 422: Gitea refused the request
+      (a host not in [migrations] ALLOWED_HOST_LIST, a GitHub token that cannot read this repository, a bad name).
+      500: Gitea failed, read 'docker logs gitea' on the Gitea host. -1: no answer within
+      {{ gitea_repos_migrate_timeout }} s or no connection; Gitea may still be working or may have finished. Wait, then run
+      this playbook again: the GET decides what is there. If an empty or half-made repository is left, delete it in the
+      Gitea UI first. Never repeat the request by hand.
+    quiet: true
+  when: gitea_repos_migrate_result is not skipped
+
+# The registered result carries the request (and so the token) in memory; drop it.
+- name: Forget the migration request
+  ansible.builtin.set_fact:
+    gitea_repos_migrated_now: "{{ gitea_repos_migrate_result is not skipped }}"
+    gitea_repos_migrate_result: {}
+
+- name: Read the repository again
+  ansible.builtin.include_tasks: api.yml
+  vars:
+    gitea_repos_call_method: GET
+    gitea_repos_call_path: "{{ gitea_repos_rpath }}"
+    gitea_repos_call_ok: [200, 404]
+
+# In check mode a repository that does not exist yet stays absent: nothing more to read.
+- name: Say what check mode would have done
+  ansible.builtin.debug:
+    msg: "check mode: '{{ gitea_repos_item.name }}' would be migrated from GitHub, then its units switched off."
+  when:
+    - ansible_check_mode
+    - not gitea_repos_exists
+
+- name: Assert the repository is complete and private
+  ansible.builtin.assert:
+    that:
+      - gitea_repos_last.status == 200
+      - gitea_repos_last.json.owner.login | lower == gitea_org | lower
+      - not (gitea_repos_last.json.empty | default(true))
+      - (gitea_repos_last.json.default_branch | default('')) | length > 0
+      - not (gitea_repos_last.json.mirror | default(true))
+      - gitea_repos_last.json.private | default(false)
+    fail_msg: >-
+      After the migration '{{ gitea_repos_item.name }}' is missing, empty, a mirror or not private. If it is empty or
+      has no default branch, delete it in the Gitea UI and run again; if it is not private, [repository] FORCE_PRIVATE
+      is not in effect and that is a security fault to fix first.
+    quiet: true
+  when: gitea_repos_exists or not ansible_check_mode
+
+- name: Remember which units are on
+  ansible.builtin.set_fact:
+    gitea_repos_units_on: >-
+      {{ ['has_actions', 'has_issues', 'has_pull_requests']
+         | select('in', gitea_repos_last.json | dict2items | selectattr('value', 'equalto', true) | map(attribute='key') | list) | list }}
+  when: gitea_repos_exists or not ansible_check_mode
+
+# Only the run that created the repository switches the units off (or a run that asks for it):
+# the CI stage enables Actions on purpose, and a later run must not undo it.
+- name: Switch Actions, issues and pull requests off
+  ansible.builtin.include_tasks: api.yml
+  vars:
+    gitea_repos_call_method: PATCH
+    gitea_repos_call_path: "{{ gitea_repos_rpath }}"
+    gitea_repos_call_ok: [200]
+    gitea_repos_call_body:
+      has_actions: false
+      has_issues: false
+      has_pull_requests: false
+  when:
+    - gitea_repos_exists or not ansible_check_mode
+    - gitea_repos_units_on | length > 0
+    - gitea_repos_migrated_now or gitea_repos_enforce_units | bool
+
+- name: Read the units back
+  ansible.builtin.include_tasks: api.yml
+  vars:
+    gitea_repos_call_method: GET
+    gitea_repos_call_path: "{{ gitea_repos_rpath }}"
+    gitea_repos_call_ok: [200]
+  when: gitea_repos_exists or not ansible_check_mode
+
+# PATCH answering 200 proves nothing: the GET shows whether the switch took effect.
+- name: Assert the units are off
+  ansible.builtin.assert:
+    that:
+      - gitea_repos_last.json.has_actions is defined
+      - gitea_repos_last.json.has_issues is defined
+      - gitea_repos_last.json.has_pull_requests is defined
+      - not gitea_repos_last.json.has_actions
+      - not gitea_repos_last.json.has_issues
+      - not gitea_repos_last.json.has_pull_requests
+    fail_msg: >-
+      '{{ gitea_repos_item.name }}': Actions, issues or pull requests are still on after the switch-off (or Gitea does not
+      report them). A workflow in the repository could be queued by the next push: turn them off in the repository
+      settings before anything is pushed.
+    quiet: true
+  when:
+    - gitea_repos_exists or not ansible_check_mode
+    - gitea_repos_migrated_now or gitea_repos_enforce_units | bool or gitea_repos_units_on | length == 0
+
+# An existing repository with units on is either the aftermath of an interrupted migration (the
+# safe default, decision 1, is unmet) or one the CI stage enabled on purpose. The role cannot tell
+# which, so it stops unless the owner says it is the second case.
+- name: Fail on units left on in an existing repository that nobody acknowledged
+  ansible.builtin.assert:
+    that: gitea_repos_keep_units | bool
+    fail_msg: >-
+      '{{ gitea_repos_item.name }}' existed before this run and has {{ gitea_repos_units_on | join(', ') }} on. If this is the
+      aftermath of an interrupted migration and the CI is not enabled yet, run again with -e gitea_repos_enforce_units=true
+      (switches them off). If the CI stage enabled them on purpose, run again with -e gitea_repos_keep_units=true.
+    quiet: true
+  when:
+    - gitea_repos_exists or not ansible_check_mode
+    - gitea_repos_units_on | length > 0
+    - not (gitea_repos_migrated_now or gitea_repos_enforce_units | bool)
+
+- name: Say that units of an existing repository are left alone on request
+  ansible.builtin.debug:
+    msg: "'{{ gitea_repos_item.name }}' has {{ gitea_repos_units_on | join(', ') }} on and was left alone (gitea_repos_keep_units)."
+  when:
+    - gitea_repos_exists or not ansible_check_mode
+    - gitea_repos_units_on | length > 0
+    - not (gitea_repos_migrated_now or gitea_repos_enforce_units | bool)
+    - gitea_repos_keep_units | bool
+
+- name: Remember the outcome
+  ansible.builtin.include_tasks: note.yml
+  vars:
+    gitea_repos_note_name: "{{ gitea_repos_item.name }}"
+    gitea_repos_note_key: migrate
+    gitea_repos_note_value: >-
+      {{ 'migrated' if gitea_repos_migrated_now else ('skipped (exists)' if gitea_repos_exists else 'would migrate (check mode)') }}

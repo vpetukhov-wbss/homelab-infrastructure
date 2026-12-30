@@ -5,7 +5,7 @@
 # Run: ansible-playbook playbooks/netconsole.yml  (after security.yml: it adds a ufw rule)
 
 - name: Netconsole senders and receiver
-  hosts: edge:data_primary:data_replica
+  hosts: edge:data_primary:data_replica:ci
   gather_facts: true
   roles:
     - netconsole

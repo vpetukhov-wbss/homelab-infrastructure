@@ -1,0 +1,22 @@
+---
+# The guard hard-allows ONE resolver: the stub address. slirp4netns forwards the job's DNS
+# (10.0.2.3) to whatever /etc/resolv.conf names first, and that connect is made by the CI uid, so
+# a LAN or router nameserver there is dropped by the 192.168/16 or 10/8 rule (CI fails closed).
+# The tempting quick fix is to widen the guard; this assertion makes the resolver and the guard
+# change together, on purpose. Read-only, so also in check mode.
+- name: Read the first nameserver of /etc/resolv.conf
+  ansible.builtin.command:
+    argv: [awk, '$1 == "nameserver" {print $2; exit}', /etc/resolv.conf]
+  register: ci_egress_resolver
+  changed_when: false
+  check_mode: false
+
+- name: Assert the host resolver is the stub the guard allows
+  ansible.builtin.assert:
+    that: ci_egress_resolver.stdout | trim == ci_egress_dns_stub
+    fail_msg: >-
+      The first nameserver in /etc/resolv.conf is '{{ ci_egress_resolver.stdout | trim }}', but the guard allows
+      only {{ ci_egress_dns_stub }} (UDP and TCP 53). Job DNS goes through slirp4netns to that first nameserver,
+      so jobs would lose DNS (the guard drops the rest of the private ranges). Changing the host resolver means
+      changing the guard on purpose (ci_egress_dns_stub and the runbook); never widen the guard to make DNS work.
+    success_msg: "the host resolver is {{ ci_egress_dns_stub }}, the one address the guard allows"

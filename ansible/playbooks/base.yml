@@ -3,13 +3,13 @@
 # Run: ansible-playbook playbooks/base.yml  (become password from the git-ignored ansible-vault file)
 
 - name: Install Docker where it was not preinstalled
-  hosts: data_primary:controller
+  hosts: data_primary:controller:ci
   gather_facts: true
   roles:
     - docker
 
 - name: Install base packages + enable IP forwarding on the fleet
-  hosts: edge:data_primary:data_replica:controller
+  hosts: edge:data_primary:data_replica:controller:ci
   gather_facts: true
   roles:
     - base_packages

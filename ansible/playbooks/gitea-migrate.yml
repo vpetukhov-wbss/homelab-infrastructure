@@ -1,0 +1,34 @@
+---
+# Planned, not yet applied. Moves the repositories of gitea_repos_list from GitHub into the Gitea
+# organisation (docs/runbooks/gitea-migration.md). Never part of site.yml.
+#   ansible-playbook playbooks/gitea-migrate.yml -e gitea_repos_only=<name>             all halves
+#   ansible-playbook playbooks/gitea-migrate.yml -e gitea_repos_only=<name> --tags gitea_repos_protect
+#   (tags: gitea_repos_migrate, gitea_repos_protect, gitea_repos_verify, to resume a failed run)
+#   add --check to read without writing
+# The GitHub token is asked on a hidden prompt, lives in this run only and is never stored. The
+# play prints nothing of it, also with -v; do not pass it with -e (it would land in the shell
+# history). Runs on the Gitea host (the Gitea CLI and git checks use docker exec there); the
+# migrate request and the ref comparison run from the controller.
+- name: Migrate repositories from GitHub into Gitea
+  hosts: data_replica
+  gather_facts: false
+  become: true
+  vars_prompt:
+    - name: github_migration_token
+      prompt: "GitHub fine-grained token (read-only, one-time; input hidden)"
+      private: true
+  vars:
+    gitea_repos_stage: migrate
+  pre_tasks:
+    - name: Assert the stage and the selection before anything is touched
+      ansible.builtin.assert:
+        that:
+          - gitea_repos_stage == 'migrate'
+          - gitea_repos_only | default('', true) | length > 0
+        fail_msg: >-
+          This playbook is the migrate stage: do not override gitea_repos_stage, and name the repository with
+          -e gitea_repos_only=<name> (one per run).
+        quiet: true
+      tags: [always]
+  roles:
+    - gitea_repos

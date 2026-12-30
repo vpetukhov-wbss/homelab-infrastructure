@@ -52,6 +52,15 @@ data nodes, and node4's applications and releases (below).
 - nginx `stub_status` and the access log on the app host;
 - LocalStack: it runs on a rootless daemon, and the Docker probe sees only the root daemon.
 
+**Gitea Actions probe after the planned Gitea 28.x upgrade (code written, not yet applied).**
+`gitea_actions_probe.py` counts waiting = 5, running = 6 and 8, blocked = 7 and 9, skips
+reusable-workflow caller rows and disabled runners where those columns exist, and checks the
+schema first. If a required table or column is missing, a status falls outside 0-9, or the database
+cannot be read, the snapshot stays `unavailable` (no new status value) and the producer exits
+non-zero with one line on stderr: the unit shows as failed and `homelab-check` alerts. Read the
+cause with `journalctl -u pulse-actions`. UNVERIFIED (gate: first run on the upgraded node3): the
+live 28.4.0 schema and the meaning of status 9 beyond the source reading.
+
 **Cost** (against [PROJECT-CONTEXT §2](../PROJECT-CONTEXT.md#2-the-hardware--this-is-the-whole-constraint)):
 on node4 the receiver uses about 93 MB and nginx about 3 MB when idle. The agents are
 oneshot timers, so nothing stays resident on the nodes. A sample is 2.2 to 3.3 KB and

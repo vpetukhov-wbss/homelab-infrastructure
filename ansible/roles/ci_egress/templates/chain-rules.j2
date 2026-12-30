@@ -1,0 +1,10 @@
+-N {{ ci_egress_chain }}
+-A {{ ci_egress_chain }} -d {{ ci_egress_dns_stub }}/32 -p udp -m udp --dport 53 -j RETURN
+-A {{ ci_egress_chain }} -d {{ ci_egress_dns_stub }}/32 -p tcp -m tcp --dport 53 -j RETURN
+{% for e in ci_egress_allow_tcp %}
+-A {{ ci_egress_chain }} -d {{ e.ip }}/32 -p tcp -m tcp --dport {{ e.port }} -j RETURN
+{% endfor %}
+{% for c in ci_egress_drop_cidrs %}
+-A {{ ci_egress_chain }} -d {{ c }} -j DROP
+{% endfor %}
+-A {{ ci_egress_chain }} -j RETURN

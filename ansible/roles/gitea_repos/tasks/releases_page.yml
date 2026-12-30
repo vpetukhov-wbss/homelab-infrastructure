@@ -1,0 +1,66 @@
+---
+# One page of the published (non-draft) releases of one side, then the next page until a short
+# page. In: gitea_repos_rel_side (github|gitea), gitea_repos_rel_page, gitea_repos_item. Out:
+# gitea_repos_rel_tags, the tag names so far. Compared by tag name, not only by count.
+- name: Start the list of release tags
+  ansible.builtin.set_fact:
+    gitea_repos_rel_tags: []
+  when: gitea_repos_rel_page | int == 1
+
+- name: Read a page of GitHub releases
+  ansible.builtin.uri:
+    url: "{{ gitea_repos_github_api }}/repos/{{ gitea_repos_item.github }}/releases?per_page=100&page={{ gitea_repos_rel_page }}"
+    headers:
+      Authorization: "Bearer {{ github_migration_token }}"
+      Accept: application/vnd.github+json
+      X-GitHub-Api-Version: "2022-11-28"
+    return_content: true
+    timeout: 30
+    status_code: [200, 401, 403, 404]
+  register: gitea_repos_rel_github_page
+  delegate_to: localhost
+  become: false
+  check_mode: false
+  failed_when: false
+  changed_when: false
+  no_log: true
+  when: gitea_repos_rel_side == 'github'
+
+- name: Assert GitHub answered the release list
+  ansible.builtin.assert:
+    that: gitea_repos_rel_github_page.status | default(-1) | int == 200
+    fail_msg: >-
+      GitHub answered HTTP {{ gitea_repos_rel_github_page.status | default('nothing') }} for the releases of
+      '{{ gitea_repos_item.github }}' (401 or 403: the token lacks Contents read; 404: no such repository).
+    quiet: true
+  when: gitea_repos_rel_side == 'github'
+
+- name: Remember the GitHub page
+  ansible.builtin.set_fact:
+    gitea_repos_rel_items: "{{ gitea_repos_rel_github_page.json }}"
+    gitea_repos_rel_size: 100
+  when: gitea_repos_rel_side == 'github'
+
+- name: Read a page of Gitea releases
+  ansible.builtin.include_tasks: api.yml
+  vars:
+    gitea_repos_call_method: GET
+    gitea_repos_call_path: "{{ gitea_repos_rpath }}/releases?limit=50&page={{ gitea_repos_rel_page }}"
+    gitea_repos_call_ok: [200]
+  when: gitea_repos_rel_side == 'gitea'
+
+- name: Remember the Gitea page
+  ansible.builtin.set_fact:
+    gitea_repos_rel_items: "{{ gitea_repos_last.json }}"
+    gitea_repos_rel_size: 50
+  when: gitea_repos_rel_side == 'gitea'
+
+- name: Add the published tags of this page
+  ansible.builtin.set_fact:
+    gitea_repos_rel_tags: "{{ gitea_repos_rel_tags + (gitea_repos_rel_items | rejectattr('draft', 'equalto', true) | map(attribute='tag_name') | list) }}"
+
+- name: Next page
+  ansible.builtin.include_tasks: releases_page.yml
+  vars:
+    gitea_repos_rel_page: "{{ gitea_repos_rel_page | int + 1 }}"
+  when: gitea_repos_rel_items | length >= gitea_repos_rel_size | int and gitea_repos_rel_page | int < gitea_repos_release_pages_max | int

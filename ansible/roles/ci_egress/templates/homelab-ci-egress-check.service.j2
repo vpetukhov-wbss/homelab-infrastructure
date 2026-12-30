@@ -1,0 +1,9 @@
+# Managed by Ansible (homelab), role ci_egress. PLANNED, NOT YET APPLIED.
+[Unit]
+Description=Homelab CI egress guard recheck (repair and alert if the rules were changed)
+ConditionPathExists={{ ci_egress_script }}
+
+[Service]
+Type=oneshot
+ExecStart={{ ci_egress_script }} recheck
+TimeoutStartSec=150

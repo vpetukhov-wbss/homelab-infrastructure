@@ -1,0 +1,68 @@
+---
+# Contract K4. Input: ci_egress_uid. Fails unless a reboot after the guard's installation has
+# shown that the guard became active BEFORE the CI user manager started. "The rules are there"
+# is not that proof: a guard that starts after user@ passes a rules check and fails this.
+- name: Look for the recorded boot id
+  ansible.builtin.stat:
+    path: "{{ ci_egress_state_dir }}/egress-installed-boot-id"
+  register: ci_egress_proof_file
+  become: true
+
+- name: Read the recorded and the current boot ids
+  ansible.builtin.slurp:
+    src: "{{ item }}"
+  loop:
+    - "{{ ci_egress_state_dir }}/egress-installed-boot-id"
+    - /proc/sys/kernel/random/boot_id
+  register: ci_egress_proof_ids
+  become: true
+  when: ci_egress_proof_file.stat.exists
+
+- name: Read the guard's and the user manager's start times of this boot
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+  loop:
+    - "{{ ci_egress_unit }}"
+    - "user@{{ ci_egress_uid }}.service"
+  register: ci_egress_proof_times
+  check_mode: false
+  become: true
+
+- name: Assert the guard preceded the user manager in this boot
+  vars:
+    ci_egress_proof_guard: "{{ ci_egress_proof_times.results[0].status }}"
+    ci_egress_proof_user: "{{ ci_egress_proof_times.results[1].status }}"
+  ansible.builtin.assert:
+    that:
+      - ci_egress_proof_file.stat.exists
+      # (1) The node has rebooted since the guard was installed.
+      - >-
+        (ci_egress_proof_ids.results[1].content | b64decode | trim)
+        != (ci_egress_proof_ids.results[0].content | b64decode | trim)
+      # (2) In this boot the guard became active before the user manager's first process.
+      - ci_egress_proof_guard.ActiveState == 'active'
+      - ci_egress_proof_user.ActiveState == 'active'
+      - ci_egress_proof_guard.ActiveEnterTimestampMonotonic | int > 0
+      - ci_egress_proof_user.ExecMainStartTimestampMonotonic | int > 0
+      - ci_egress_proof_guard.ActiveEnterTimestampMonotonic | int < ci_egress_proof_user.ExecMainStartTimestampMonotonic | int
+      # (2b) That start is the boot-time start, not a later restart (see the header).
+      - ci_egress_proof_user.InactiveExitTimestampMonotonic | int > ci_egress_proof_guard.ActiveEnterTimestampMonotonic | int
+      - >-
+        ci_egress_proof_user.InactiveExitTimestampMonotonic | int - ci_egress_proof_guard.ActiveEnterTimestampMonotonic | int
+        <= ci_egress_proof_max_start_gap_seconds | int * 1000000
+    fail_msg: >-
+      Boot-order proof failed: recorded boot id present={{ ci_egress_proof_file.stat.exists }};
+      guard {{ ci_egress_proof_guard.ActiveState | default('?') }}
+      at {{ ci_egress_proof_guard.ActiveEnterTimestampMonotonic | default('?') }};
+      user manager {{ ci_egress_proof_user.ActiveState | default('?') }}
+      first process at {{ ci_egress_proof_user.ExecMainStartTimestampMonotonic | default('?') }},
+      last start (InactiveExit) at {{ ci_egress_proof_user.InactiveExitTimestampMonotonic | default('?') }} (the proof
+      needs it within {{ ci_egress_proof_max_start_gap_seconds }} s after the guard's start, microseconds above).
+      If user@{{ ci_egress_uid }} was restarted since the boot, this proof does not count: reboot the node and run
+      the proof again before any task that can restart the manager (docs/runbooks/ci-egress-guard.md, "The reboot
+      proof"). Keep user@{{ ci_egress_uid }} lingering.
+    success_msg: "The guard became active before user@{{ ci_egress_uid }} in this boot"
+
+# (3) The chain and the jump exist now.
+- name: Assert the live rules
+  ansible.builtin.include_tasks: assert_rules.yml

@@ -244,7 +244,7 @@ flowcharts: [apps/homelab-pulse/README.md](apps/homelab-pulse/README.md).
 - Vault (initialised, with the owner's login and the root token revoked; on the overlay
   only; no secrets in it yet; unsealed by hand after every restart until the owner enrols
   its key for automatic unsealing with Clevis and Tang);
-- Gitea with its Actions runner (registered, no pipelines yet);
+- Gitea 1.22.6 with its Actions runner (act_runner, registered, no pipelines yet);
 - nightly encrypted backups with an off-node copy and a monthly restore drill;
 - key-only SSH, Fail2Ban, SMART monitoring and watchdogs on every server;
 - health checks every five minutes on every machine, which send alerts through ntfy
@@ -298,7 +298,12 @@ cd ansible && ~/homelab/.venv/bin/ansible-playbook playbooks/site.yml
 [docs/runbooks/](docs/runbooks/) holds the runbooks: Vault initialisation, Redis
 failover and rolling reboots, PostgreSQL promotion, restoring a backup, recovering
 the controller, operating HomeLab Pulse, carrying the company's site behind the edge,
-running TheBulgariaWeLost, the test copy of The Cunning Bears and WBSS Content Studio.
+running TheBulgariaWeLost, the test copy of The Cunning Bears and WBSS Content Studio. For the planned (written and tested offline, **not applied**) move of
+the owner's repositories into Gitea 28.4.0 with light CI in a rootless-Docker runner
+([roadmap M10](docs/roadmap.md#m10--repositories-to-gitea-light-ci-in-gitea-heavy-ci-stays-in-github)):
+[Gitea upgrade](docs/runbooks/gitea-upgrade.md), [organisation and accounts](docs/runbooks/gitea-repos.md),
+[CI egress guard](docs/runbooks/ci-egress-guard.md), [Gitea restore](docs/runbooks/gitea-restore.md)
+and [the rootless CI daemon](docs/runbooks/ci-docker.md).
 
 ## Repository layout
 

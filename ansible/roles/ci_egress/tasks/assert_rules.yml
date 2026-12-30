@@ -1,0 +1,96 @@
+---
+# The kernel's view of the guard, read with read-only commands (also in check mode). Used by
+# the role itself and by ci_docker through tasks_from: assert_rules.
+- name: Read the live v4 chain
+  ansible.builtin.command: "iptables -w -t raw -S {{ ci_egress_chain }}"
+  register: ci_egress_live_chain
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  become: true
+
+- name: Read the live v4 raw table
+  ansible.builtin.command: "iptables -w -t raw -S"
+  register: ci_egress_live_raw
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  become: true
+
+- name: Read the live v6 raw OUTPUT
+  ansible.builtin.command: "ip6tables -w -t raw -S OUTPUT"
+  register: ci_egress_live_raw6
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  become: true
+
+- name: Read the counters
+  ansible.builtin.command: "iptables -w -t raw -L {{ ci_egress_chain }} -n -v -x"
+  register: ci_egress_live_counters
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  become: true
+
+- name: Run the script's own check
+  ansible.builtin.command: "{{ ci_egress_script }} check"
+  register: ci_egress_live_check
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  become: true
+
+- name: Read the user manager's dependencies
+  ansible.builtin.systemd_service:
+    name: "user@{{ ci_egress_uid }}.service"
+  register: ci_egress_live_user
+  check_mode: false
+  become: true
+
+- name: Look for the user manager's drop-in
+  ansible.builtin.stat:
+    path: "/etc/systemd/system/user@{{ ci_egress_uid }}.service.d/10-egress.conf"
+  register: ci_egress_live_dropin
+
+- name: Assert the live rules are exactly the expected ones
+  ansible.builtin.assert:
+    that:
+      # The chain, text for text: no extra rule, no duplicate, no missing one.
+      - ci_egress_live_chain.rc == 0
+      - ci_egress_live_chain.stdout_lines == (lookup('ansible.builtin.template', 'chain-rules.j2') | trim).splitlines()
+      # One jump to it in the whole raw table, and it is rule 1 of OUTPUT for this uid.
+      - ci_egress_live_raw.stdout_lines | select('search', ' -j ' ~ ci_egress_chain ~ '$') | list | length == 1
+      - ci_egress_live_raw.stdout_lines | select('match', '^-A OUTPUT ') | first
+        == '-A OUTPUT -m owner --uid-owner ' ~ ci_egress_uid ~ ' -j ' ~ ci_egress_chain
+      # IPv6: nothing of this uid leaves.
+      - ci_egress_live_raw6.rc == 0
+      - ci_egress_live_raw6.stdout_lines | select('match', '^-A OUTPUT ') | first
+        == '-A OUTPUT -m owner --uid-owner ' ~ ci_egress_uid ~ ' -j DROP'
+      - ci_egress_live_raw6.stdout_lines | select('search', '--uid-owner ' ~ ci_egress_uid ~ ' ') | list | length == 1
+      # Counters are readable (the matrix reads them before and after).
+      - ci_egress_live_counters.rc == 0
+      - ci_egress_live_check.rc == 0
+      # The boot-order drop-in is installed.
+      - ci_egress_live_dropin.stat.exists
+    fail_msg: >-
+      CI egress guard is NOT in the expected state. chain: {{ ci_egress_live_chain.stdout_lines }}
+      check: {{ ci_egress_live_check.stdout }}
+    success_msg: "CI egress guard rules are exactly as expected"
+  when: not ansible_check_mode
+
+- name: Assert the user manager depends on the guard (when systemd has it loaded)
+  ansible.builtin.assert:
+    that:
+      - ci_egress_unit in ci_egress_live_user.status.Requires.split()
+      - ci_egress_unit in ci_egress_live_user.status.After.split()
+    fail_msg: >-
+      user@{{ ci_egress_uid }}.service is not ordered after and bound to {{ ci_egress_unit }}
+      (Requires={{ ci_egress_live_user.status.Requires }} After={{ ci_egress_live_user.status.After }})
+    success_msg: "user@{{ ci_egress_uid }}.service requires and follows {{ ci_egress_unit }}"
+  when:
+    - not ansible_check_mode
+    - ci_egress_live_user.status.LoadState == 'loaded'
+
+- name: Assert the host resolver is the one the guard allows
+  ansible.builtin.include_tasks: assert_resolver.yml

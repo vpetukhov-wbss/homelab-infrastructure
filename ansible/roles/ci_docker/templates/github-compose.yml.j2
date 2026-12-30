@@ -1,0 +1,47 @@
+# Managed by Ansible (homelab), role ci_docker.
+# The GitHub runner, in the CI account's rootless daemon. No token here: registration is a one-shot
+# container (tasks/github_register.yml) and the runner keeps only its own credential in its volume.
+services:
+{% for r in ci_docker_github_runners %}
+  gh-runner-{{ r.name }}:
+    image: "{{ ci_github_runner_image }}"
+    container_name: gh-runner-{{ r.name }}
+    restart: unless-stopped
+    # The network namespace of this account's daemon, NOT of the machine: a job's `services:` answer on
+    # localhost as on GitHub-hosted runners, and nothing is reachable from outside (port driver none).
+    network_mode: host
+    mem_limit: {{ ci_docker_github_memory }}
+    memswap_limit: {{ ci_docker_github_memory }}
+    cpus: {{ ci_docker_github_cpus }}
+    pids_limit: {{ ci_docker_github_pids }}
+    # The image's runner user (uid 1001) reaches this account's socket through group 0, which is the
+    # account itself inside its user namespace. Not no-new-privileges: jobs install packages with sudo.
+    group_add: ["0"]
+    entrypoint: ["/bin/bash", "/config/entrypoint.sh"]
+    environment:
+{% for key, value in ci_docker_github_envs | dictsort %}
+      {{ key }}: "{{ value }}"
+{% endfor %}
+{% set work = ci_docker_github_volumes_dir ~ '/gh-runner-' ~ r.name ~ '-work/_data' %}
+      HOMELAB_WORK: "{{ work }}"
+      # setup-dotnet installs into /usr/share/dotnet by default, which the runner user cannot write;
+      # in the work volume the SDK and the packages also outlive the container.
+      DOTNET_INSTALL_DIR: "{{ work }}/_dotnet"
+      NUGET_PACKAGES: "{{ work }}/_nuget"
+    volumes:
+      - gh-runner-{{ r.name }}-state:/state:ro
+      # The same path as the daemon's own: what a job creates there, the daemon can mount.
+      - gh-runner-{{ r.name }}-work:{{ work }}
+      - {{ ci_docker_compose_plugin }}:/usr/local/lib/docker/cli-plugins/docker-compose:ro
+      # A directory, not a file: a bind-mounted file keeps its old inode after a rewrite.
+      - {{ ci_docker_github_dir }}/config:/config:ro
+      # THIS account's rootless daemon, never the root daemon's.
+      - {{ ci_docker_socket }}:/var/run/docker.sock
+
+{% endfor %}
+volumes:
+{% for volume in ci_docker_github_volumes %}
+  {{ volume }}:
+    name: {{ volume }}
+    external: true
+{% endfor %}

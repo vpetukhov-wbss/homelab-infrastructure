@@ -1,0 +1,34 @@
+# Managed by Ansible (homelab), role ci_docker. PLANNED, NOT YET APPLIED.
+# The rootless Docker daemon of the CI account, started at boot by its lingering user manager.
+# Nothing is published to the host: there is no wait for wg1 (compare the LocalStack unit).
+[Unit]
+Description=Docker, rootless, for CI jobs
+StartLimitBurst=3
+StartLimitIntervalSec=60s
+
+[Service]
+Environment=PATH=/usr/bin:/sbin:/usr/sbin:/bin
+# Every name below is read by /usr/bin/dockerd-rootless.sh of docker-ce-rootless-extras 29.4.2.
+Environment=DOCKERD_ROOTLESS_ROOTLESSKIT_NET={{ ci_docker_net_driver }}
+Environment=DOCKERD_ROOTLESS_ROOTLESSKIT_DISABLE_HOST_LOOPBACK={{ ci_docker_disable_host_loopback }}
+Environment=DOCKERD_ROOTLESS_ROOTLESSKIT_SLIRP4NETNS_SANDBOX={{ ci_docker_slirp_sandbox }}
+Environment=DOCKERD_ROOTLESS_ROOTLESSKIT_SLIRP4NETNS_SECCOMP={{ ci_docker_slirp_seccomp }}
+Environment=DOCKERD_ROOTLESS_ROOTLESSKIT_PORT_DRIVER={{ ci_docker_port_driver }}
+# The script hands its arguments to dockerd. The config is the root-owned one, not ~/.config/docker.
+ExecStart=/usr/bin/dockerd-rootless.sh --config-file={{ ci_docker_conf_dir }}/daemon.json
+ExecReload=/bin/kill -s HUP $MAINPID
+TimeoutSec=0
+RestartSec=5
+Restart=always
+LimitNOFILE=infinity
+LimitNPROC=infinity
+LimitCORE=infinity
+# The slice caps the tasks (TasksMax in user-<uid>.slice); this unit does not add a second cap.
+TasksMax=infinity
+Delegate=yes
+Type=notify
+NotifyAccess=all
+KillMode=mixed
+
+[Install]
+WantedBy=default.target

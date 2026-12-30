@@ -1,0 +1,63 @@
+---
+# The Gitea and CI checks of homelab-check, as a drop-in (contract: docs/runbooks/alerts.md).
+# Planned, not applied. The role installs its own file and makes sure the directory exists,
+# so it does not depend on the alerts role having run first; the alerts role owns the loader.
+
+- name: Create the homelab-check drop-in directory
+  ansible.builtin.file:
+    path: /etc/homelab-check.d
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  become: true
+  tags: [gitea_monitoring]
+
+# validate: the rendered file must parse as bash before it replaces the live one.
+- name: Install the Gitea drop-in
+  ansible.builtin.template:
+    src: homelab-check-gitea.sh.j2
+    dest: /etc/homelab-check.d/gitea.sh
+    owner: root
+    group: root
+    mode: "0700"
+    validate: bash -n %s
+  become: true
+  tags: [gitea_monitoring]
+
+- name: Read the drop-in's effective owner and mode
+  ansible.builtin.stat:
+    path: /etc/homelab-check.d/gitea.sh
+  register: gitea_monitor_stat
+  become: true
+  when: not ansible_check_mode
+  tags: [gitea_monitoring]
+
+- name: Assert the drop-in is root-owned, 0700 and a regular file
+  ansible.builtin.assert:
+    that:
+      - gitea_monitor_stat.stat.isreg
+      - gitea_monitor_stat.stat.pw_name == 'root'
+      - gitea_monitor_stat.stat.mode == '0700'
+    quiet: true
+  when: not ansible_check_mode
+  tags: [gitea_monitoring]
+
+# Run it once: the contract allows no output (healthy) but the loader would also run it a
+# few minutes later, so this proves the file works before the timer finds out. Read-only.
+- name: Run the drop-in once
+  ansible.builtin.command:
+    cmd: bash /etc/homelab-check.d/gitea.sh
+  register: gitea_monitor_run
+  changed_when: false
+  failed_when: gitea_monitor_run.rc != 0
+  check_mode: false
+  become: true
+  when: not ansible_check_mode
+  tags: [gitea_monitoring]
+
+- name: Show what the drop-in reports now
+  ansible.builtin.debug:
+    msg: "{{ gitea_monitor_run.stdout_lines | default([]) }}"
+  when: not ansible_check_mode
+  tags: [gitea_monitoring]

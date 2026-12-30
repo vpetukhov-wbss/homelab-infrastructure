@@ -1,0 +1,275 @@
+#!/bin/bash
+# Managed by Ansible (homelab), role ci_egress. PLANNED, NOT YET APPLIED.
+#
+# Egress guard for the CI account (uid {{ ci_egress_uid }}): every connection a CI job makes leaves
+# the host as a socket owned by that uid, so the filter is iptables -t raw OUTPUT matched
+# with -m owner. Design and rollback: docs/runbooks/ci-egress-guard.md.
+#
+#   apply    fill the chain in ONE iptables-restore transaction, then make the jump the first
+#            rule of raw OUTPUT (v4 and v6). Idempotent: when everything is already exactly
+#            right it changes nothing (and keeps the packet counters).
+#   check    silent and exit 0 when the live rules equal the expected ones exactly; otherwise
+#            one line with the reason and exit 1.
+#   status   rules with packet counters (read before and after a matrix run).
+#   recheck  for the timer: check; on failure re-apply (never restart the unit: that would
+#            restart user@{{ ci_egress_uid }} and kill the running daemon) and alert, rate-limited.
+#   remove   delete the jump and the chain. Refuses while the CI user manager or any process
+#            of the account runs.
+set -Eeuo pipefail
+umask 022
+
+readonly CI_USER="{{ ci_egress_user }}"
+readonly CI_UID="{{ ci_egress_uid }}"
+readonly CHAIN="{{ ci_egress_chain }}"
+readonly STATE_DIR="{{ ci_egress_state_dir }}"
+readonly ALERT_CMD="{{ ci_egress_alert_command }}"
+readonly ALERT_MIN_INTERVAL="{{ ci_egress_alert_min_interval }}"
+readonly GUARD_UNIT="{{ ci_egress_unit }}"
+readonly LOCK_FILE="${HOMELAB_CI_EGRESS_LOCK:-/run/lock/homelab-ci-egress.lock}"
+# Overridable ONLY so that the offline test can use a fake subuid file; neither the unit nor any
+# playbook sets it (it can only come from the environment of the root user who runs the script).
+readonly SUBUID_FILE="${HOMELAB_CI_EGRESS_SUBUID_FILE:-/etc/subuid}"
+readonly FORCE_FLAG="--force-remove-while-ci-is-running"
+
+# The rules exactly as `iptables -S CHAIN` prints them (the role compares the live chain to
+# this same text, rendered from the same file).
+EXPECTED=$(cat <<'RULES'
+{% include 'chain-rules.j2' %}
+
+RULES
+)
+readonly EXPECTED
+{% raw %}
+readonly JUMP4="-A OUTPUT -m owner --uid-owner $CI_UID -j $CHAIN"
+readonly JUMP6="-A OUTPUT -m owner --uid-owner $CI_UID -j DROP"
+
+usage() {
+  cat <<USAGE
+Usage: homelab-ci-egress apply | check | status | recheck | remove [$FORCE_FLAG]
+  apply    install the egress guard for $CI_USER (uid $CI_UID); idempotent
+  check    exit 0 and print nothing when the live rules are exactly the expected ones
+  status   print the rules with packet and byte counters
+  recheck  check, re-apply on failure and alert (run by homelab-ci-egress-check.timer)
+  remove   delete the guard; refuses while $CI_USER has a user manager or a process
+           ($FORCE_FLAG overrides: only for a lost-cause recovery,
+           it leaves the jobs' traffic unfiltered)
+USAGE
+}
+
+log() { echo "homelab-ci-egress: $*" >&2; }
+die() { log "$*"; exit 1; }
+
+lock() {
+  mkdir -p "$(dirname "$LOCK_FILE")"
+  exec 9>"$LOCK_FILE"
+  flock -w 30 9 || die "cannot take $LOCK_FILE (another apply is running?)"
+}
+
+ipt4() { iptables -w -t raw "$@"; }
+ipt6() { ip6tables -w -t raw "$@"; }
+
+identity_ok() {
+  local got
+  got=$(id -u "$CI_USER" 2>/dev/null) || return 1
+  [ "$got" = "$CI_UID" ]
+}
+
+# Rule numbers (1-based, as iptables -D counts them) of the lines that equal $2 in OUTPUT.
+jump_positions() {
+  local ipt=$1 want=$2
+  "$ipt" -w -t raw -S OUTPUT | awk -v want="$want" '/^-A / {n++; if ($0 == want) print n}'
+}
+
+# Reason on stdout and return 1 when the live state is not the expected one.
+check_reason() {
+  local live out first n
+  identity_ok || { echo "user $CI_USER does not exist or its uid is not $CI_UID"; return 1; }
+  live=$(ipt4 -S "$CHAIN" 2>&1) || { echo "chain $CHAIN is missing from raw (v4)"; return 1; }
+  [ "$live" = "$EXPECTED" ] || { echo "chain $CHAIN differs from the expected rules (v4)"; return 1; }
+  out=$(ipt4 -S OUTPUT 2>&1) || { echo "cannot read raw OUTPUT (v4)"; return 1; }
+  first=$(printf '%s\n' "$out" | awk '/^-A / {print; exit}')
+  [ "$first" = "$JUMP4" ] || { echo "the uid jump is not the first rule of raw OUTPUT (v4)"; return 1; }
+  n=$(ipt4 -S 2>&1 | grep -c -e " -j $CHAIN\$" || true)
+  [ "$n" = 1 ] || { echo "$n jumps to $CHAIN in the raw table (v4), expected 1"; return 1; }
+  out=$(ipt6 -S OUTPUT 2>&1) || { echo "cannot read raw OUTPUT (v6)"; return 1; }
+  first=$(printf '%s\n' "$out" | awk '/^-A / {print; exit}')
+  [ "$first" = "$JUMP6" ] || { echo "the v6 DROP for uid $CI_UID is not the first rule of raw OUTPUT"; return 1; }
+  n=$(printf '%s\n' "$out" | grep -c -e "--uid-owner $CI_UID " || true)
+  [ "$n" = 1 ] || { echo "$n v6 rules for uid $CI_UID, expected 1"; return 1; }
+  return 0
+}
+
+# Make the jump (target $2, command $1) rule 1 of raw OUTPUT and the only one.
+ensure_jump() {
+  local ipt=$1 target=$2 want i
+  local -a pos
+  want="-A OUTPUT -m owner --uid-owner $CI_UID -j $target"
+  mapfile -t pos < <(jump_positions "$ipt" "$want")
+  if [ "${pos[0]:-}" != 1 ]; then
+    "$ipt" -w -t raw -I OUTPUT 1 -m owner --uid-owner "$CI_UID" -j "$target" || return 1
+    mapfile -t pos < <(jump_positions "$ipt" "$want")
+  fi
+  # Duplicates, highest number first so that the numbers of the others stay valid.
+  for ((i = ${#pos[@]} - 1; i >= 1; i--)); do
+    "$ipt" -w -t raw -D OUTPUT "${pos[i]}" || return 1
+  done
+}
+
+# Explicit error handling: this runs inside `if` and subshell contexts where set -e is off.
+do_apply() {
+  local live reason
+  identity_ok || { log "refusing: user $CI_USER does not exist or its uid is not $CI_UID"; return 1; }
+  modprobe -q xt_owner || true
+  if reason=$(check_reason); then
+    log "already in place, nothing changed"
+    return 0
+  fi
+  log "applying ($reason)"
+  live=$(ipt4 -S "$CHAIN" 2>/dev/null || true)
+  if [ "$live" != "$EXPECTED" ]; then
+    # One transaction: the chain is created if needed, flushed and refilled atomically, so a
+    # packet never meets an empty or half-filled chain. A failure leaves the old chain.
+    {
+      echo '*raw'
+      echo ":$CHAIN - [0:0]"
+      echo "-F $CHAIN"
+      printf '%s\n' "$EXPECTED" | grep -v '^-N '
+      echo 'COMMIT'
+    } | iptables-restore -w --noflush || { log "iptables-restore failed; the chain is unchanged"; return 1; }
+  fi
+  # The jump only after the chain is complete (and, when it already exists, it stays).
+  ensure_jump iptables "$CHAIN" || { log "cannot place the v4 jump"; return 1; }
+  ensure_jump ip6tables DROP || { log "cannot place the v6 DROP"; return 1; }
+  reason=$(check_reason) || { log "verification after apply failed: $reason"; return 1; }
+  log "applied and verified"
+}
+
+cmd_apply() {
+  lock
+  do_apply || exit 1
+}
+
+cmd_check() {
+  local reason
+  lock
+  if ! reason=$(check_reason); then
+    echo "$reason"
+    exit 1
+  fi
+}
+
+cmd_status() {
+  echo "== iptables -t raw $CHAIN (v4)"
+  ipt4 -L "$CHAIN" -n -v -x --line-numbers || true
+  echo "== iptables -t raw OUTPUT, first rules (v4)"
+  ipt4 -L OUTPUT -n -v -x --line-numbers | head -n 6 || true
+  echo "== ip6tables -t raw OUTPUT (v6)"
+  ipt6 -L OUTPUT -n -v -x --line-numbers || true
+}
+
+# One rate-limit stamp per kind of message: an urgent "could not be re-applied" must not be
+# swallowed by the "re-applied" notice sent a few minutes earlier.
+notify() { # kind title message [priority]
+  local now last stamp
+  [ -x "$ALERT_CMD" ] || return 0
+  mkdir -p "$STATE_DIR" 2>/dev/null || return 0
+  now=$(date +%s)
+  stamp="$STATE_DIR/guard-last-alert-$1"
+  shift
+  last=$(stat -c %Y "$stamp" 2>/dev/null || echo 0)
+  if [ $((now - last)) -lt "$ALERT_MIN_INTERVAL" ]; then return 0; fi
+  # A failed send is not retried every minute: the next message waits for the interval.
+  : >"$stamp"
+  timeout 60 "$ALERT_CMD" "$1" "$2" "${3:-high}" rotating_light >/dev/null 2>&1 || log "alert could not be sent"
+}
+
+cmd_recheck() {
+  local reason host
+  lock
+  host=$(hostname -s)
+  # A stopped guard unit is a deliberate rollback (user@ stops with it): leave it alone.
+  # The homelab-check drop-in reports a unit that is not active.
+  systemctl is-active --quiet "$GUARD_UNIT" || exit 0
+  if reason=$(check_reason); then
+    if [ -e "$STATE_DIR/guard-incident" ]; then
+      rm -f "$STATE_DIR/guard-incident"
+      notify recovered "$host: CI egress guard recovered" "The guard rules are complete again."
+    fi
+    exit 0
+  fi
+  log "guard is broken ($reason); re-applying"
+  if do_apply; then
+    rm -f "$STATE_DIR/guard-incident"
+    notify repaired "$host: CI egress guard was broken and re-applied" "Cause: $reason. Someone changed the rules: find out who (journalctl -u homelab-ci-egress-check)."
+    exit 0
+  fi
+  if [ ! -e "$STATE_DIR/guard-incident" ]; then
+    mkdir -p "$STATE_DIR" 2>/dev/null && : >"$STATE_DIR/guard-incident"
+    notify broken "$host: CI egress guard is BROKEN and could not be re-applied" "Cause: $reason. CI jobs may reach private addresses. See docs/runbooks/ci-egress-guard.md." urgent
+  fi
+  exit 1
+}
+
+# True (and a reason on stdout) while the CI account is in use.
+busy_reason() {
+  local first count n
+  if systemctl is-active --quiet "user@$CI_UID.service"; then
+    echo "user@$CI_UID.service is active (the rootless daemon may be running)"; return 0
+  fi
+  # Processes of the account, and of its subordinate ids (a job's container processes).
+  first=$(awk -F: -v u="$CI_USER" '$1 == u {print $2; exit}' "$SUBUID_FILE" 2>/dev/null || true)
+  count=$(awk -F: -v u="$CI_USER" '$1 == u {print $3; exit}' "$SUBUID_FILE" 2>/dev/null || true)
+  n=$(ps -e -o uid= | awk -v u="$CI_UID" -v f="${first:-0}" -v c="${count:-0}" \
+        '{ if ($1 == u || (c > 0 && $1 >= f && $1 < f + c)) k++ } END { print k + 0 }')
+  if [ "$n" -gt 0 ]; then
+    echo "$n process(es) run as uid $CI_UID or in its subuid range"; return 0
+  fi
+  return 1
+}
+
+delete_jumps() { # command target
+  local ipt=$1 target=$2 want i
+  local -a pos
+  want="-A OUTPUT -m owner --uid-owner $CI_UID -j $target"
+  mapfile -t pos < <(jump_positions "$ipt" "$want")
+  for ((i = ${#pos[@]} - 1; i >= 0; i--)); do
+    "$ipt" -w -t raw -D OUTPUT "${pos[i]}" || die "cannot delete a jump ($ipt)"
+  done
+}
+
+cmd_remove() {
+  local force=0 reason arg
+  for arg in "$@"; do
+    case "$arg" in
+      "$FORCE_FLAG") force=1 ;;
+      *) usage >&2; exit 2 ;;
+    esac
+  done
+  lock
+  if reason=$(busy_reason); then
+    if [ "$force" != 1 ]; then
+      die "refusing to remove the guard: $reason. Stop user@$CI_UID.service first, or use $FORCE_FLAG only to recover from a lost cause."
+    fi
+    log "WARNING: removing the guard although $reason. The jobs' traffic is unfiltered until apply."
+  fi
+  delete_jumps iptables "$CHAIN"
+  delete_jumps ip6tables DROP
+  if ipt4 -S "$CHAIN" >/dev/null 2>&1; then
+    ipt4 -F "$CHAIN" || die "cannot flush $CHAIN"
+    ipt4 -X "$CHAIN" || die "cannot delete $CHAIN"
+  fi
+  log "guard removed"
+}
+
+main() {
+  case "${1:-}" in
+    -h | --help | help) usage ;;
+    apply | check | status | recheck | remove)
+      [ "$(id -u)" = 0 ] || die "must run as root"
+      "cmd_$1" "${@:2}"
+      ;;
+    *) usage >&2; exit 2 ;;
+  esac
+}
+main "$@"
+{% endraw %}

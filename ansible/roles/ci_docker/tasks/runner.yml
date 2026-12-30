@@ -1,0 +1,208 @@
+---
+# The runner (gitea/runner, the renamed act_runner) in the CI account's daemon. The registration
+# token is the only secret here. It never appears in argv (the process list is not private to the account on
+# every node), a file, the compose file or the log: it goes
+# Ansible memory -> module stdin (the module arguments are in a root-only temp file) -> a shell
+# variable of the account's process -> `docker run -e NAME` -> a --rm container. Handing it to
+# `docker compose` instead would store the value in the long-lived container's config, visible to
+# every `docker inspect` (and to any job, which has the socket).
+- name: The guard must be in place before the runner
+  ansible.builtin.import_tasks: guard_gate.yml
+
+# Everything below is templated into the root-owned ci_docker_conf_dir: the runner's config,
+# its health script and the compose file cannot be rewritten by a job (which has the daemon
+# socket), and root never writes into a tree the account owns. The config directory is mounted
+# into the runner read-only, as a directory (not file by file); the runner reads it at start,
+# so a change restarts it from the handler. The state the runner owns (.runner) lives in its
+# data volume and is never templated, chowned or chmodded by root.
+- name: Create the runner's stack directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+  loop:
+    - "{{ ci_docker_runner_dir }}"
+    - "{{ ci_docker_runner_dir }}/config"
+
+# validate: checks the rendered file BEFORE it replaces the old one, so a bad render never
+# reaches disk (a later container restart would otherwise start the runner on it).
+- name: Template the runner's config and its health check
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ ci_docker_runner_dir }}/{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "0644"
+    validate: "{{ item.validate }}"
+  loop:
+    - {src: runner-config.yaml.j2, dest: config/config.yaml, validate: "python3 -I -c 'import sys, yaml; yaml.safe_load(open(sys.argv[1]))' %s"}
+    - {src: runner-health.sh.j2, dest: config/health.sh, validate: "sh -n %s"}
+  notify: Restart the CI runner
+
+- name: Template the compose file
+  ansible.builtin.template:
+    src: runner-compose.yml.j2
+    dest: "{{ ci_docker_runner_dir }}/docker-compose.yml"
+    owner: root
+    group: root
+    mode: "0644"
+    validate: "docker compose -f %s config -q"
+  register: ci_docker_compose_file
+
+- name: Create the named volumes
+  ansible.builtin.shell:
+    cmd: |
+      c=0
+      for v in {{ ci_docker_runner_data_volume | quote }} {{ ci_docker_nuget_volume | quote }}; do
+        {{ ci_docker_as_ci | map('quote') | join(' ') }} docker volume inspect "$v" >/dev/null 2>&1 \
+          || { {{ ci_docker_as_ci | map('quote') | join(' ') }} docker volume create "$v" >/dev/null; c=1; }
+      done
+      echo changed=$c
+    executable: /bin/bash
+  register: ci_docker_volumes
+  changed_when: "'changed=1' in ci_docker_volumes.stdout"
+  when: not ansible_check_mode
+
+- name: Find the runner's data volume on disk
+  ansible.builtin.command:
+    argv: "{{ ci_docker_as_ci + ['docker', 'volume', 'inspect', '--format', ci_docker_fmt_mountpoint, ci_docker_runner_data_volume] }}"
+  register: ci_docker_runner_mount
+  changed_when: false
+  check_mode: false
+  when: not ansible_check_mode
+
+# Asked as the account, never as root: the volume lives in a tree the account owns, and root
+# following a planted symlink there is the whole risk (see ci_docker_home in defaults).
+- name: Is the runner registered already
+  vars:
+    ci_docker_registered_script: >-
+      f="$1"; [ -L "$f" ] && { echo symlink; exit 0; }; [ -f "$f" ] && echo yes || echo no
+  ansible.builtin.command:
+    argv: "{{ ci_docker_as_ci + ['sh', '-c', ci_docker_registered_script, 'sh', ci_docker_runner_mount.stdout | trim ~ '/.runner'] }}"
+  register: ci_docker_runner_file
+  changed_when: false
+  check_mode: false
+  when: not ansible_check_mode
+
+- name: Refuse a runner credential that is a symlink
+  ansible.builtin.assert:
+    that: ci_docker_runner_file.stdout | trim in ['yes', 'no']
+    fail_msg: >-
+      .runner in the runner's data volume is a symbolic link. Only a job (or the account) can have
+      made it. Do not continue: investigate, then remove the volume's .runner by hand.
+    quiet: true
+  when: not ansible_check_mode
+
+- name: Register the runner
+  when: not ansible_check_mode and ci_docker_runner_file.stdout | trim == 'no'
+  block:
+    # A registration container killed with the play would keep the long-lived token in its
+    # configuration (visible to `docker inspect` and to jobs): remove a leftover first.
+    - name: Remove a leftover registration container
+      ansible.builtin.command:
+        argv: "{{ ci_docker_as_ci + ['docker', 'rm', '-f', ci_docker_register_container] }}"
+      changed_when: false
+
+    # Runs on the ROOT daemon's Gitea container. Needs the organisation to exist.
+    - name: Generate the organisation's runner registration token
+      ansible.builtin.command:
+        argv:
+          - docker
+          - exec
+          - -u
+          - git
+          - "{{ ci_docker_gitea_container }}"
+          - gitea
+          - --config
+          - "{{ ci_docker_gitea_config }}"
+          - actions
+          - generate-runner-token
+          - --scope
+          - "{{ gitea_org }}"
+      register: ci_docker_reg_token
+      changed_when: false   # the token is not consumed by registration
+      failed_when: false    # judged below with a message that does not print the output
+      no_log: true
+
+    - name: Assert a registration token was produced
+      ansible.builtin.assert:
+        that:
+          - ci_docker_reg_token.rc == 0
+          - ci_docker_reg_token.stdout_lines | length > 0
+          - ci_docker_reg_token.stdout_lines | last | trim is match('^[A-Za-z0-9]{20,}$')
+        fail_msg: >-
+          No registration token from `gitea actions generate-runner-token --scope {{ gitea_org }}` in
+          container {{ ci_docker_gitea_container }} (the output is hidden on purpose). Likely causes:
+          the organisation {{ gitea_org }} does not exist (create it: playbooks/gitea-repos.yml stage
+          org), the Gitea container is not running or has another name, or the config path
+          {{ ci_docker_gitea_config }} is wrong. Run the command by hand on the host to see the error.
+        quiet: true
+
+    - name: Register through the environment, inside a throwaway container
+      ansible.builtin.command:
+        argv: >-
+          {{ ci_docker_as_ci + ['sh', '-c',
+             'IFS= read -r GITEA_RUNNER_REGISTRATION_TOKEN && export GITEA_RUNNER_REGISTRATION_TOKEN && exec "$@"',
+             'sh', 'docker', 'run', '--rm', '--name', ci_docker_register_container, '-e', 'GITEA_RUNNER_REGISTRATION_TOKEN',
+             '-v', ci_docker_runner_data_volume ~ ':/data',
+             '-v', ci_docker_runner_dir ~ '/config:/config:ro',
+             '-w', '/data', '--entrypoint', 'gitea-runner', ci_runner_image,
+             '--config', '/config/config.yaml', 'register', '--no-interactive',
+             '--instance', ci_docker_gitea_url, '--name', ci_docker_runner_name] }}
+        stdin: "{{ ci_docker_reg_token.stdout_lines | last | trim }}"
+      changed_when: true
+      no_log: true
+      register: ci_docker_registration
+
+    - name: Remind that the token is long-lived
+      ansible.builtin.debug:
+        msg: >-
+          Runner registered. The registration token is NOT consumed: reset it now in the Gitea UI
+          (organisation, Actions, Runners) so that the value that passed through this run is dead
+          (docs/runbooks/ci-docker.md).
+
+  always:
+    - name: Remove the registration container whatever happened
+      ansible.builtin.command:
+        argv: "{{ ci_docker_as_ci + ['docker', 'rm', '-f', ci_docker_register_container] }}"
+      changed_when: false
+      failed_when: false
+
+# The runner file holds the runner's own credential: root of the user namespace creates it, so
+# it is the account's on the host. A mode fix runs as the account (never as root: root following
+# a symlink planted in the volume would chown/chmod an arbitrary host file).
+- name: Keep the runner's credential private
+  vars:
+    ci_docker_runner_mode_script: >-
+      f="$1"; { [ -f "$f" ] && [ ! -L "$f" ]; } || { echo missing; exit 1; };
+      [ "$(stat -c %a "$f")" = 600 ] || { chmod 0600 "$f"; echo changed; }
+  ansible.builtin.command:
+    argv: "{{ ci_docker_as_ci + ['sh', '-c', ci_docker_runner_mode_script, 'sh', ci_docker_runner_mount.stdout | trim ~ '/.runner'] }}"
+  register: ci_docker_runner_mode
+  changed_when: "'changed' in ci_docker_runner_mode.stdout"
+  when: not ansible_check_mode
+
+- name: Start the runner
+  ansible.builtin.command:
+    argv: "{{ ci_docker_as_ci + ['docker', 'compose', '-f', ci_docker_runner_dir ~ '/docker-compose.yml', 'up', '-d'] }}"
+    chdir: "{{ ci_docker_runner_dir }}"  # the caller's cwd (root's home) is unreadable for the account
+  register: ci_docker_runner_up
+  changed_when: ci_docker_runner_up.stderr is search('(Created|Recreated|Started)')
+  when: not ansible_check_mode
+  tags: [disruptive]
+
+- name: Pick up a restart the config change asked for
+  ansible.builtin.meta: flush_handlers
+
+- name: Let the runner settle
+  ansible.builtin.pause:
+    seconds: 30
+  when: not ansible_check_mode
+  # A crash loop shows within 30 s (restart: unless-stopped, 5 s back-off): the assertion
+  # below reads the restart count afterwards.
+
+- name: Assert the runner and its surroundings
+  ansible.builtin.import_tasks: assert_runner.yml
+  when: not ansible_check_mode

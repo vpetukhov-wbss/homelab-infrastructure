@@ -6,7 +6,45 @@ restore_drill_copies:
   - { host: node1-gateway, dir: "/home/{{ ansible_user }}/backups" }
 restore_drill_max_age_hours: 26           # the job is nightly
 restore_drill_mount: /run/homelab-restore-drill
-restore_drill_mount_size: 1g
+# The RAM mount holds the decrypted archive. With Gitea repositories it must hold, besides
+# a fixed 1.2 GiB for the other parts and the containers, 3 x R, where R is the Gitea zip
+# size: the unpacked zip (R), the repositories unpacked from it (R, moved not copied) and
+# a margin of R for the database import and fsck temporary files. The script also refuses
+# to start when its mount is smaller than that formula applied to the archive's own size
+# (an upper bound for R), with a readable message. Set restore_drill_gitea_zip_mib to R
+# (MiB, from EXPORT_STATS, `gitea_zip_bytes`) once repositories exist; 0 is right while
+# Gitea holds no repositories (planned: the five-repository migration). The mount is
+# RAM on the controller (7 GiB, shared): if 1.2 GiB + 3 x R does not fit, the owner decides
+# whether the repositories part may leave the "decrypted only in RAM" rule.
+restore_drill_mount_base_mib: 1200
+restore_drill_gitea_zip_mib: 0
+# RAM that must stay free on top of the grown mount: node4 is the controller and runs
+# other services with swap already in use, and a noswap tmpfs that takes all of
+# MemAvailable pushes them into OOM. Lowering it is the owner's decision.
+restore_drill_ram_reserve_mib: 1536
+restore_drill_mount_size: "{{ (restore_drill_mount_base_mib | int + 3 * (restore_drill_gitea_zip_mib | int)) }}m"
+# The script grows the mount to the formula for the real archive when free RAM allows.
+# Whole-run limit; `git fsck --full` of one large repository may take up to
+# restore_drill_fsck_timeout_s, and the run holds one per repository.
+restore_drill_timeout_s: 3600
+restore_drill_fsck_timeout_s: 1800
+# Gitea checks. min_repos: 0 until the migration, then 5 (planned). extra_users: how many
+# users a newer Gitea adds on its own to the restored database (system/bot users); 0 for
+# the running version. When rehearsing the upgrade (-e gitea_image=<28.4.0 pin> on a dump
+# from 1.22.6) raise it to what the rehearsal shows. Checked 2026-12-10 on a throwaway 28.4.0 with a fresh
+# database: `gitea admin user list` shows only the created user (no Ghost/Actions row), so 0 holds for a
+# fresh install. UNVERIFIED (gate: upgrade rehearsal, plan step 0.1) whether the 1.22.6 -> 28.4.0 migration
+# adds any; if the drill reports N users against N+k in the dump, set k here.
+restore_drill_gitea_min_repos: 0
+restore_drill_gitea_extra_users: 0
+# Newer Gitea migrates the old schema at first start, which takes longer than a start.
+restore_drill_gitea_start_timeout_s: 180
+# Was 768m, the production limit; the drill also runs `git fsck --full` in it.
+restore_drill_gitea_memory: 1024m
+# Check gitea-refs.txt, gitea-ssh.tar and EXPORT_STATS. Archives made before the new
+# node_exports script was applied do not have them: rehearse the upgrade on such an
+# archive with -e restore_drill_gitea_extended=false (the run then says so). Leave true.
+restore_drill_gitea_extended: true
 restore_drill_gitea_uid: "1000"
 restore_drill_sftp_uid: "1001"
 restore_drill_wg_peer: "{{ hostvars['node1-gateway'].wg_overlay_ip }}"

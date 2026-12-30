@@ -120,3 +120,12 @@ vault_publish_ip: 127.0.0.1
 edge_caddy_version: "v{{ image_caddy | regex_replace('^caddy:([0-9.]+).*$', '\\1') }}"
 edge_caddy_inputs: "{{ (image_caddy ~ image_caddy_builder ~ caddy_dns_cloudflare_version) | hash('sha1') }}"
 edge_caddy_image: "homelab/caddy:{{ edge_caddy_version }}-cloudflare-{{ edge_caddy_inputs[:8] }}"
+
+# Inventory host names whose overlay address may open ONLY the git name on the private
+# listener (Caddy fronts Vault, RabbitMQ, the Bulgaria archive and the company's admin too).
+# PLANNED, NOT YET APPLIED: the CI host (node3) goes here when the rootless CI is set up
+# (Gitea migration, plan step 0.4b), together with the egress guard that lets that host's
+# CI account reach Caddy:443 and nothing else private. [] renders the Caddyfile exactly as
+# before. Applying a change restarts Caddy (admin is off): every name behind it, the public
+# site included, is gone for a few seconds. See docs/runbooks/ci-egress-guard.md.
+edge_git_only_hosts: []
