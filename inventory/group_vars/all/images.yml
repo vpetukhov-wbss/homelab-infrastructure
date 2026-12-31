@@ -33,6 +33,8 @@ image_seq: "datalust/seq:2026.2.17886@sha256:64ade58f3f5e4100f6ee6b0b73744609851
 # the FROM of the local ci-base image; ci_test_image_postgres is pre-pulled for Testcontainers.
 ci_base_image_ubuntu: "ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391"
 ci_test_image_postgres: "postgres:18.6-alpine3.24@sha256:9ba53c7d41ea093baf5c1ba635ba5434c4f979880527d49bb7d9237d3193085b"
+# Started and removed by every run of role ci_docker: the proof that a container can start.
+ci_smoke_image: "busybox:stable@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662"
 # The GitHub runner (role ci_docker, planned). The official image; the runner updates itself inside the
 # container, so this is the version a new container starts from. Digest read from ghcr.io on 2026-12-29.
 ci_github_runner_image: "ghcr.io/actions/actions-runner:2.339.1@sha256:c42d2486c3e48af611257202bf1616cceaa916d5b56d5a1c84a5a138d206e84f"

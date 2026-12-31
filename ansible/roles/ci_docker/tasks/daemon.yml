@@ -42,6 +42,22 @@
   notify: Restart rootless docker
   tags: [disruptive]
 
+- name: The directory of the programs that come first in the daemon's PATH
+  ansible.builtin.file:
+    path: "{{ ci_docker_libexec_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: The busctl that lets runc find the user's systemd under hidepid
+  ansible.builtin.template:
+    src: ci-busctl.sh.j2
+    dest: "{{ ci_docker_libexec_dir }}/busctl"
+    owner: root
+    group: root
+    mode: "0755"
+
 # Before the start: the handler only restarts a running daemon, so a first install is one start.
 - name: Apply pending restarts
   ansible.builtin.meta: flush_handlers
@@ -74,4 +90,13 @@
 
 - name: Assert the limits are effective in the cgroup
   ansible.builtin.import_tasks: assert_limits.yml
+  when: not ansible_check_mode
+
+# `docker info` looks right while every container fails, so one is really started. The memory limit
+# makes the run also prove that a container gets its own cgroup.
+- name: Start a throwaway container, the proof that jobs can start
+  ansible.builtin.command:
+    argv: "{{ ci_docker_as_ci + ['docker', 'run', '--rm', '--memory', '64m', ci_docker_smoke_image, 'true'] }}"
+  changed_when: false
+  check_mode: false
   when: not ansible_check_mode

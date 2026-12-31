@@ -27,6 +27,10 @@ ci_docker_home: /var/lib/ci-docker
 # container needs them.
 ci_docker_conf_dir: /etc/ci-docker
 ci_docker_user_unit_dir: /etc/systemd/user
+# Root-owned programs that come first in the daemon's PATH (templates/ci-busctl.sh.j2).
+ci_docker_libexec_dir: /usr/local/libexec/ci-docker
+# A tiny image, started once per run: the proof that a container can start at all.
+ci_docker_smoke_image: "{{ ci_smoke_image }}"
 ci_docker_subid_start: 165536   # right after the owner's 100000-165535 and localstack's range
 ci_docker_subid_count: 65536
 ci_docker_packages: [uidmap, slirp4netns, dbus-user-session, docker-ce-rootless-extras]
