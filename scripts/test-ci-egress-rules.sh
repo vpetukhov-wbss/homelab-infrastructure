@@ -72,12 +72,15 @@ if d.get("ci_egress_dns_stub") != "127.0.0.53":
 allow = d.get("ci_egress_allow_tcp")
 if not isinstance(allow, list) or [e.get("port") for e in allow] != [443] or "wg_overlay_ip" not in str(allow[0].get("ip")):
     errors.append("ci_egress_allow_tcp must be exactly one entry: the edge node's overlay IP, port 443 (got %r)" % (allow,))
+udp = d.get("ci_egress_allow_udp")
+if not isinstance(udp, list) or [e.get("port") for e in udp] != [51821] or "ansible_host" not in str(udp[0].get("ip")):
+    errors.append("ci_egress_allow_udp must be exactly one entry: the edge node's LAN address, the wg1 port 51821 (got %r)" % (udp,))
 if d.get("ci_egress_allow_without_caddy_lock") is not False:
     errors.append("ci_egress_allow_without_caddy_lock must default to false")
 if errors:
     print("\n".join(errors)); sys.exit(1)
 PY
-  ); then spass "role defaults equal the plan: eight DROP ranges, 127.0.0.53 the only loopback exception, one allow entry (edge:443)"
+  ); then spass "role defaults equal the plan: eight DROP ranges, 127.0.0.53 the only loopback exception, one allow entry (edge:443) and wg1's packets to it (udp 51821)"
   else sfail "role defaults drifted from the plan: $out"; fi
 }
 
@@ -185,6 +188,7 @@ v = {
     "ci_egress_state_dir": state, "ci_egress_alert_command": alert, "ci_egress_alert_min_interval": 900,
     "ci_egress_dns_stub": "127.0.0.53",
     "ci_egress_allow_tcp": [{"ip": "10.44.0.1", "port": 443, "comment": "Caddy"}],
+    "ci_egress_allow_udp": [{"ip": "192.168.0.101", "port": 51821, "comment": "wg1"}],
     # Hand-copied from the plan (П1) as an independent statement of it; the shipped defaults are
     # compared to the plan by the static checks above.
     "ci_egress_drop_cidrs": ["127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
@@ -392,13 +396,14 @@ ping_as "$TUID" 10.44.0.2 && pass "control: before apply, ICMP works through pin
 if guard apply >"$WORK/apply1.out" 2>&1; then pass "apply exits 0"; else fail "apply failed: $(cat "$WORK/apply1.out")"; fi
 expect "check passes after apply" guard check
 chain_now=$(nsx iptables -w -t raw -S "$CHAIN")
-[ "$(printf '%s\n' "$chain_now" | wc -l)" = 13 ] && pass "chain has 13 lines (-N + 12 rules, plan order)" || fail "chain has $(printf '%s\n' "$chain_now" | wc -l) lines"
+[ "$(printf '%s\n' "$chain_now" | wc -l)" = 14 ] && pass "chain has 14 lines (-N + 13 rules, plan order)" || fail "chain has $(printf '%s\n' "$chain_now" | wc -l) lines"
 # The plan's order, written out by hand (independent of the template):
 expected_text=$(cat <<'EOF'
 -N HOMELAB-CI-EGRESS
 -A HOMELAB-CI-EGRESS -d 127.0.0.53/32 -p udp -m udp --dport 53 -j RETURN
 -A HOMELAB-CI-EGRESS -d 127.0.0.53/32 -p tcp -m tcp --dport 53 -j RETURN
 -A HOMELAB-CI-EGRESS -d 10.44.0.1/32 -p tcp -m tcp --dport 443 -j RETURN
+-A HOMELAB-CI-EGRESS -d 192.168.0.101/32 -p udp -m udp --dport 51821 -j RETURN
 -A HOMELAB-CI-EGRESS -d 127.0.0.0/8 -j DROP
 -A HOMELAB-CI-EGRESS -d 10.0.0.0/8 -j DROP
 -A HOMELAB-CI-EGRESS -d 172.16.0.0/12 -j DROP

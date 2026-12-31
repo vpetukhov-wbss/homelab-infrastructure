@@ -25,6 +25,12 @@ ci_egress_dns_stub: 127.0.0.53
 ci_egress_allow_tcp:
   - {ip: "{{ hostvars[groups['edge'][0]].wg_overlay_ip }}", port: 443, comment: "Caddy on the edge node (git name only, see edge_git_only_hosts)"}
 
+# The packets wg1 sends to the edge keep the job's uid and go to the edge's LAN address, so without
+# this the guard drops what it allows above through the overlay. UDP to the WireGuard port only,
+# which answers nobody it does not know.
+ci_egress_allow_udp:
+  - {ip: "{{ hostvars[groups['edge'][0]].ansible_host }}", port: 51821, comment: "wg1's own packets to the edge node"}
+
 # Escape hatch for the assertion that the Caddy lock names this host when the list above reaches
 # an edge node. Leave false: with true, job code can reach every private name behind that Caddy.
 ci_egress_allow_without_caddy_lock: false
