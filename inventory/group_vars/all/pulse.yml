@@ -78,6 +78,10 @@ pulse_nodes:
     postgresql: {alias: postgresql-data-2}
     redis: {alias: redis-data-2}
 
+  node1-ci:                        # the Lenovo: CI runners only since 2026-12-31
+    alias: ci
+    disks: {system: sda}           # its jobs run on a rootless daemon, which the Docker probe cannot see
+
   node4-laptop:
     alias: controller
     disks: {system: sda}

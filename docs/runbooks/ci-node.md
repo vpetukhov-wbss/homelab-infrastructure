@@ -105,9 +105,10 @@ home (old data kept at step 2 is the likely case): remove it by hand or fix its 
 Do not run `security.yml` on node4 from a tree without the Route Racoon edge rule: it would open
 that port to the whole overlay.
 
-Step 2 removes what is left of the gateway's Pulse agent. To watch node1-ci, add it to
-`pulse_nodes` with a token in `vault_pulse_agent_tokens` and run `pulse.yml`; the public dashboard then
-shows one more machine.
+Step 2 removes what is left of the gateway's Pulse agent. node1-ci has reported again since
+2026-12-31, as `ci` on the public dashboard: host metrics, SMART and fail2ban bans, no containers
+([pulse](pulse.md)). After the install, `ci` could not read its token or anything outside
+`/opt/pulse-agent` under the paths step 5 checks.
 
 ## GitHub runner
 

@@ -5,7 +5,7 @@ host and the services on it, and sends the readings over WireGuard to a private 
 receiver. The receiver keeps the history and drives a live dashboard.
 
 > The Python agent, .NET receiver and Angular dashboard are in this repository.
-> Deployed on 2026-12-07: an agent on all four machines, the receiver and the dashboard
+> Deployed on 2026-12-07: an agent on every machine (five since 2026-12-31), the receiver and the dashboard
 > on node4, on the overlay only ([runbook](../../docs/runbooks/pulse.md)). The public name
 > goes through Caddy on node1; the router forwards TCP 443 and 80 there since 2026-12-07
 > (checked through the forward from inside the home, not yet from outside).

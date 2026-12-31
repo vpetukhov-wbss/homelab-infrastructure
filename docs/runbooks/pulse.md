@@ -4,7 +4,9 @@
 `playbooks/pulse.yml`, also the last entry of `site.yml`). All four nodes report, and all
 28 services read "available" (2026-12-07): with PostgreSQL and Redis on both data nodes,
 read as `pulse-monitor` (role `pulse_monitoring`), and the company site's five containers.
-Since the same day node4 deploys the receiver and the dashboard by itself after a signed
+Since 2026-12-31 a fifth machine reports, `node1-ci` (the old gateway hardware, now CI only), and
+`gateway` is node5, the Dell, since 2026-12-29.
+Since 2026-12-07 node4 deploys the receiver and the dashboard by itself after a signed
 merge into `main` whose CI passed ([deploy after merge](deploy-after-merge.md)); the agents
 stay this manual run. The dashboard answers over WireGuard at
 `https://my.homelab.<domain>` (since 2026-12-22, the owner's own name: the owner's view) and at
@@ -39,12 +41,17 @@ published on node4's overlay address only. Port 5080 is never behind a public na
 
 What each node reports, and what the public sees of it, is in
 [`inventory/group_vars/all/pulse.yml`](../../inventory/group_vars/all/pulse.yml). Public
-node aliases: `gateway` (node1), `data-1` (node2), `data-2` (node3), `controller`
-(node4). Host names never appear on the dashboard. Every node: CPU, memory, swap, root
+node aliases: `gateway` (node5, the Dell, inventory name `node1-gateway`), `data-1` (node2),
+`data-2` (node3), `controller` (node4), `ci` (`node1-ci`). Host names never appear on the dashboard. Every node: CPU, memory, swap, root
 disk, LAN network, CPU temperature, uptime and load, a hardware profile, and SMART of the
 system disk. Services: the listed Docker workloads, the TLS certificate of node1's
 private listener, Gitea's health, Pulse's own SQLite file, PostgreSQL and Redis on both
-data nodes, and node4's applications and releases (below).
+data nodes, and node4's applications and releases (below). `ci` lists no services: its jobs run on a
+rootless daemon, which the Docker probe does not see (`homelab-check` watches it).
+
+**A new node:** add it to `pulse_nodes` and its token to `vault_pulse_agent_tokens`, then run
+`pulse.yml --limit <node>,node4-laptop` from the branch **before** merging it: the deployer reads
+every listed node's saved hardware profile and fails on a node that has none yet.
 
 **Not covered yet:**
 - RabbitMQ: it needs a monitoring account, which its role does not create;
