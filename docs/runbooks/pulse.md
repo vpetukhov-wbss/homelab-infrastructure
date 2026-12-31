@@ -36,7 +36,7 @@ Pulse sends no alerts. Alerts to the phone stay with the `alerts` role
 | the owner's name `my.homelab.<domain>` (`pulse_owner_prefix`) | Caddy on node1, private listener (`edge_homelab_private_sites`) | — | the same proxy, over WireGuard only; the receiver gives this name the owner's view (`Dashboard:OwnerNames`) |
 
 Both containers have a read-only root, `cap_drop: ALL`, `no-new-privileges`, memory
-limits (receiver 384 MB, nginx 64 MB), pids limits and health checks. Both ports are
+limits (receiver 1 GB since 2026-12-31, nginx 64 MB), pids limits and health checks. Both ports are
 published on node4's overlay address only. Port 5080 is never behind a public name.
 
 What each node reports, and what the public sees of it, is in
@@ -67,6 +67,10 @@ cannot be read, the snapshot stays `unavailable` (no new status value) and the p
 non-zero with one line on stderr: the unit shows as failed and `homelab-check` alerts. Read the
 cause with `journalctl -u pulse-actions`. UNVERIFIED (gate: first run on the upgraded node3): the
 live 28.4.0 schema and the meaning of status 9 beyond the source reading.
+
+**The receiver's memory.** On 2026-12-31 it was killed for memory again and again under 384 MB: what SQLite
+spills to the `/tmp` tmpfs while it builds the history counts against the limit, and the database had reached
+830 MB. `journalctl -k | grep oom-kill` shows it; the dashboard answers 502 in between.
 
 **Cost** (against [PROJECT-CONTEXT §2](../PROJECT-CONTEXT.md#2-the-hardware--this-is-the-whole-constraint)):
 on node4 the receiver uses about 93 MB and nginx about 3 MB when idle. The agents are
