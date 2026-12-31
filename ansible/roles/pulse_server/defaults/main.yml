@@ -24,5 +24,7 @@ pulse_server_sites_told: "{{ pulse_sites | difference(pulse_server_sites_hidden)
 # Of those, the private ones: a stranger must be told that they are.
 pulse_server_sites_listed: "{{ pulse_server_sites_told | selectattr('access', 'equalto', 'private') | list }}"
 # Measured idle: the receiver about 90 MB, nginx under 10 MB.
-pulse_server_receiver_memory: 384m
+# The limit also holds what SQLite spills to the /tmp tmpfs while it builds the history, which grows with
+# the database: at 830 MB the receiver was killed for memory in a loop under 384m (2026-12-31).
+pulse_server_receiver_memory: 1g
 pulse_server_web_memory: 64m
