@@ -1,5 +1,6 @@
 {
   "data-root": "{{ ci_docker_data_root }}",
+  "group": "root",
   "log-driver": "local",
   "log-opts": {"max-size": "{{ ci_docker_log_max_size }}", "max-file": "{{ ci_docker_log_max_file }}"},
   "max-concurrent-downloads": {{ ci_docker_max_concurrent_downloads }},

@@ -112,6 +112,14 @@
       changed_when: false
       failed_when: false
 
+    # A listening runner is not enough: every job starts with a call to the daemon, as the runner's
+    # own user. The daemon's default socket group `docker` is one that user is not in.
+    - name: Ask the daemon from inside each runner
+      ansible.builtin.command:
+        argv: "{{ ci_docker_as_ci + ['docker', 'exec', item, 'docker', 'version'] }}"
+      loop: "{{ ci_docker_github_ready }}"
+      changed_when: false
+
     - name: Assert every registered runner runs and listens
       ansible.builtin.assert:
         that:
