@@ -710,7 +710,8 @@ running.
 **Status: started. On 2026-12-31 the CI machine was set up: node1 cleaned in place as `node1-ci`,
 the account `ci` with its rootless Docker daemon, the slice, the egress guard, the Caddy lock and a
 reboot proof; from inside containers Gitea and GitHub answer while the LAN, the overlay, Vault and
-RabbitMQ do not. Nothing of the Gitea steps is applied.** The full egress matrix, the
+RabbitMQ do not. The GitHub runner is registered. Nothing of the Gitea steps is applied.** A first
+job, the runner's return after a reboot, the full egress matrix, the
 Testcontainers pilot and the feasibility gate have not run.
 Since 2026-12-29 the CI machine is node1 (cleaned in place after the gateway move, not node3) and
 self-hosted GitHub runners for private repositories are added: [ci-node](runbooks/ci-node.md). Gitea is still 1.22.6
@@ -760,7 +761,7 @@ each live step. The plan uses Cyrillic letters for the sub-steps of 0.4.
 | 0.4 (а–в) | Rootless CI: `ci` account, egress guard by uid, Caddy lock, slice limits, the rootless daemon, **no runner** | roles `ci_docker` (stages `none`/`base`/`runner`; **applied on node1-ci 2026-12-31**) and `ci_egress`; offline netns test 97 of 97 on node4's iptables, not run on node3's; [ci-egress-guard](runbooks/ci-egress-guard.md), [ci-docker](runbooks/ci-docker.md) | „приложи ci на node1“ |
 | 0.4г | One reboot of node1: proof that the guard starts before `user@<uid>` | **done 2026-12-31**: rebooted, the assertion passed, a container started | „рестартирай node1“ |
 | 0.4д | Scratch runner and repository: the matrix of blocked destinations, Testcontainers pilot, limits, cleanup, `actions/checkout`, re-run | `scripts/ci-egress-matrix.sh` | within the 0.4 go-ahead; the runner starts only at stage `runner` |
-| GitHub | One self-hosted GitHub runner for the private repositories of the owner's organisation, in the same rootless daemon | role `ci_docker` (`github_*` tasks) and `playbooks/github-runner-register.yml`; prepared on node1-ci 2026-12-31; registration next ([ci-node](runbooks/ci-node.md)) | the organisation, the transfer, one registration token |
+| GitHub | One self-hosted GitHub runner for the private repositories of the owner's organisation, in the same rootless daemon | role `ci_docker` (`github_*` tasks) and `playbooks/github-runner-register.yml`; **registered on node1-ci 2026-12-31**; no job run yet ([ci-node](runbooks/ci-node.md)) | the organisation, the transfer, one registration token |
 | 0.4е | Actions enabled on a real repository, only after 0.4д | | „пусни Actions на <repo>“ |
 | 0.5 | Persistence and restore: a standing canary repository, the Gitea restore drill extended to real repositories | `scripts/gitea-restore.sh`, [gitea-restore](runbooks/gitea-restore.md), the extended drill and exports; the restore itself not exercised | — |
 | 1 | Migration of the five repositories (code only), identical refs, branch protection, dual push (GitHub first, Gitea second), a divergence guard, backup sized by measured repository size | **code written, tested offline** against stub servers and local git, never against GitHub or a real Gitea: `scripts/github-repo-inventory.sh`, role `gitea_repos` stage `migrate` with `playbooks/gitea-migrate.yml` (not in `site.yml`: it asks for a token), `scripts/dual-push-setup.sh`, role `repo_sync_check` (in `site.yml`, inert); runbooks [gitea-migration](runbooks/gitea-migration.md), [dual-push](runbooks/dual-push.md), [repo-sync-check](runbooks/repo-sync-check.md); Pulse's Gitea probe adapted to 28.x. Needs steps 0.1 and 0.3, **not** the rootless CI: the live order is the owner's decision (see Open) | the owner's token in a hidden prompt, per batch |

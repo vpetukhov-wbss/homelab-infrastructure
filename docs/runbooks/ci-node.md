@@ -2,7 +2,8 @@
 
 **Status: steps 1 to 6 run on 2026-12-31** (the machine is `node1-ci`, the rootless daemon is up,
 a container starts, the guard held from inside containers and after a reboot). Step 1's old data was
-kept. The Gitea runner (step 8) is not applied.
+kept. Step 7 too: the GitHub runner was registered and online the same day. **No job has run on it,
+and its return after a reboot is not proven.** The Gitea runner (step 8) is not applied.
 
 The owner's decisions of 2026-12-29: once node5 carries the gateway, node1 (the Lenovo, Pentium
 G620, 3.7 GB, one HDD) is **cleaned in place**, without a reinstall (Ubuntu 22.04.5 stays), and
@@ -42,6 +43,10 @@ registrations, which a new token re-creates.
 then asks the system's systemd and no container starts (`Interactive authentication required`).
 `/usr/local/libexec/ci-docker/busctl`, first in the daemon's `PATH`, adds the missing line. Every
 run of `ci.yml` starts a throwaway container, so a broken daemon fails the run.
+
+A container that does not run as root (the GitHub runner) shows on the host as a uid of `ci`'s
+subordinate range, a bare number. The role's "`ci` sees only its own processes" check counts those
+as its own.
 
 ## What a self-hosted job does not get
 

@@ -93,8 +93,9 @@ Four facts from that table drive almost every decision:
 **CI machine: node1-ci (M10, base applied 2026-12-31).** It runs only CI: a rootless daemon of
 the account `ci` in one slice of at most **2.8 GB** (`MemoryHigh` 2600 MiB, no swap, 180% CPU,
 `io.max` 80/60 MiB/s), leaving about 0.9 GB for the system, behind an egress guard by uid and a
-Caddy lock. The limits are starting values, not measured. **No Gitea runner** (Gitea is not
-upgraded). MongoDB 5+ cannot run there (no AVX). Runbook: [ci-node](runbooks/ci-node.md);
+Caddy lock. The limits are starting values, not measured. A self-hosted **GitHub runner** for the
+owner's organisation has been registered since 2026-12-31 (no job has run yet); **no Gitea runner**
+(Gitea is not upgraded). MongoDB 5+ cannot run there (no AVX). Runbook: [ci-node](runbooks/ci-node.md);
 details: [architecture overview](architecture/overview.md#gitea-and-ci-m10).
 
 **All three servers have static addresses from one role**, `lan_address`, since

@@ -42,7 +42,8 @@ One owner, four machines, and:
 | Runs | **Edge**: Caddy, Vault, SFTP, RabbitMQ, Sentinel, backups | PostgreSQL **primary**, Redis, Sentinel | PostgreSQL standby, Redis, Sentinel, app host, Gitea + CI runner, SFTP mirror, backup copy | **Controller** (Ansible, Claude Code), headless since 2026-11-22, on wg1 since 2026-11-24. LocalStack since 2026-12-06; HomeLab Pulse, the company's site (behind the edge), MongoDB and my community archive since 2026-12-07; Seq, a log server, since 2026-12-15; WBSS Content Studio, my video studio, since 2026-12-22. Next: the rest of WireGuard remote access, then Vaultwarden |
 
 A fifth machine, `node1-ci` (the Lenovo that was the gateway, Pentium G620, 3.7 GB, one HDD), is set
-up since 2026-12-31 to run CI only, in a rootless Docker daemon behind an egress guard
+up since 2026-12-31 to run CI only, in a rootless Docker daemon behind an egress guard, with a
+self-hosted GitHub runner registered and no job run on it yet
 ([runbook](docs/runbooks/ci-node.md)).
 
 The CPUs have two cores and the disks spin. **Disk I/O is the ceiling**, and containers
