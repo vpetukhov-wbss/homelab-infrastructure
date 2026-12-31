@@ -107,6 +107,35 @@ Keep copies off the controller, and never in `/tmp`: on Ubuntu it is tmpfs, whic
 - **No unencrypted copies.** A secret that leaves its machine travels encrypted: an
   ansible-vault file, the gpg bundle or the encrypted backup.
 
+## Planned: the secrets of the Gitea migration (M10, none exists yet)
+
+Nothing in this section has been created; the code is written offline and waits for the
+owner's go-ahead ([roadmap M10](../roadmap.md#m10--repositories-to-gitea-light-ci-in-gitea-heavy-ci-stays-in-github)).
+
+| Secret | Where it will live | Protected by | Comes back from |
+|---|---|---|---|
+| `vault_gitea_provisioner_token` (user `homelab-provisioner`, non-admin owner of the organisation; scopes `write:organization,write:repository`). The strongest secret here: a leak manages the organisation and its repositories, not the site | `inventory/group_vars/homelab/gitea.yml` (git-ignored ansible-vault file), written by `scripts/gitea-new-token.sh` in the owner's own terminal; the token goes through a pipe into `ansible-vault`, never to the screen, argv or a log | ansible-vault | the recovery bundle; or a new one from the script |
+| `vault_gitea_deployer_token` (Bot `homelab-deployer`, restricted, scope `read:repository`) | the same file and script | ansible-vault | as above |
+| Their rotation dates (`gitea_provisioner_token_expires`, `gitea_deployer_token_expires`) | the same file | | the owner's deadline: Gitea 28.4.0 does not expire CLI tokens, so the date is a reminder and the role warns when it has passed |
+| The runner's registration token | **nowhere on disk**: passed through the environment for one registration, never as `--token` in argv, never in a compose file; **reset in the UI afterwards** (organisation, Actions, Runners). The registered runner keeps its own credential in the `ci` account's runner data | the `ci` account's home (0700) | register again with a fresh token. The token is long-lived and registration does not consume it, so the reset matters |
+| A temporary GitHub read token for the migration (Phase 1, fine-grained, Contents and Metadata) | the owner types it into a hidden prompt; it goes by stdin into the migration call and is **never stored**, not even in ansible-vault; revoked in GitHub after each batch, not only deleted locally | | not recoverable by design |
+| A second GitHub read token for the divergence guard (Phase 1, Contents only, standing) | git-ignored ansible-vault file, typed by the owner in a window | ansible-vault | a new one |
+| Deploy keys for the repositories (read-only) | generated **on node4** by `community.crypto.openssh_keypair`; only the public half is registered in Gitea through the API | file mode 0600 on node4 | not backed up: generated again by the role |
+| Gitea's own secrets (`SECRET_KEY`, `INTERNAL_TOKEN`, JWT secrets in `app.ini`) | Gitea's data volume on node3 | file mode; the dump is plaintext | the nightly dump; the planned pre-upgrade tar in `/srv/gitea-pre-upgrade` holds them too (root-only, deleted on acceptance, see the [posture gap](posture.md#known-gaps)) |
+| Gitea's SSH host keys (`gitea-data/ssh`) | node3; **not in `gitea dump`** | root only on the host; the exported copy is not | exported as a separate part (`gitea-ssh.tar`) by the planned `node_exports`, staged owned by `homelab-sync` with mode 0750 because the nightly pull runs as that account (so the sync key can read it), and carried by the backup; without it a restore makes new keys and breaks every pinned host key |
+
+**Why there are no Actions secrets before M7.** Gitea stores Actions secrets encrypted with
+the `SECRET_KEY` that sits in `app.ini` next to them, and both come out of the same plaintext
+dump, so a secret there is only as private as the dump. No workflow has a secret today (checked
+in the two repositories that have workflows). A secret store for CI (Vault by AppRole) is
+Phase 4 and starts only after the M7 drill with the paper key has passed. Ansible never
+reads Vault.
+
+**After any restore of Gitea from a dump:** rotate every token, the runner registration and
+credential, and the deploy keys, because the dump brings back revoked ones, and check
+webhook secrets, Actions secrets, 2FA and sessions by hand
+([gitea-restore](../runbooks/gitea-restore.md)).
+
 ## Planned
 
 - **Vault in use** (roadmap M7): an admin identity and policies, the root token revoked,

@@ -1,0 +1,32 @@
+---
+# Divergence guard: a homelab-check drop-in on node4 that compares the heads and tags of
+# GitHub and Gitea for every migrated repository (planned, not applied; runbook:
+# docs/runbooks/repo-sync-check.md). Inert until the owner has supplied the token and the
+# repository list.
+repo_sync_check_enabled: false
+
+# K5: [{name, github: owner/name, private, lfs, branches: [main]}], from the git-ignored
+# inventory; gitea_org is the Gitea organisation (K2).
+repo_sync_check_repos: "{{ gitea_repos_list | default([]) }}"
+repo_sync_check_org: "{{ gitea_org | default('') }}"
+
+# The sides. Gitea runs on the data_replica host and is reachable only over the overlay.
+# {repo} is replaced by the repository name (Gitea) or owner/name (GitHub).
+repo_sync_check_github_url_fmt: "https://github.com/{repo}.git"
+repo_sync_check_gitea_host: "{{ hostvars[groups['data_replica'][0]].wg_overlay_ip | default('') }}"
+repo_sync_check_gitea_url_fmt: >-
+  http://{{ repo_sync_check_gitea_host }}:{{ gitea_http_port | default(3000) }}/{{ repo_sync_check_org }}/{{ '{repo}' }}.git
+
+repo_sync_check_dir: /etc/homelab-repo-sync
+repo_sync_check_state_dir: /var/lib/homelab-repo-sync
+repo_sync_check_dropin: /etc/homelab-check.d/repo-sync.sh
+repo_sync_check_git_bin: git
+
+# Runtime budget: the loader kills a drop-in at 60 s (alerts_dropin_timeout_s). Calls run
+# in parallel, the per-call timeout shrinks as the list grows, the whole run aims at 45 s.
+repo_sync_check_max_jobs: 6
+repo_sync_check_budget_s: 40
+repo_sync_check_call_timeout_max_s: 15
+repo_sync_check_lock_wait_s: 5
+# The loader keeps 20 lines per drop-in: one per repository plus the probe line.
+repo_sync_check_max_repos: 15

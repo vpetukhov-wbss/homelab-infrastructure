@@ -71,7 +71,6 @@ pulse_nodes:
       redis-2: redis-replica
       sentinel-2: redis-sentinel
       gitea: gitea
-      ci-runner: act_runner
       app-host: app-nginx
     gitea:
       alias: gitea-api

@@ -1,0 +1,83 @@
+---
+# Effective state of the runner, read from the daemon, the cgroup and the disk. Read-only
+# except the throwaway limit probe (--rm).
+- name: Read the runner container
+  ansible.builtin.command:
+    argv: "{{ ci_docker_as_ci + ['docker', 'inspect', '--format', ci_docker_fmt_state, ci_docker_runner_container] }}"
+  register: ci_docker_assert_state
+  changed_when: false
+  check_mode: false
+
+- name: Read the container's image, the pinned image and the runner's log
+  ansible.builtin.shell:
+    cmd: |
+      set -o pipefail
+      D="{{ ci_docker_as_ci | map('quote') | join(' ') }} docker"
+      echo "configimage=$($D inspect --format '{{ '{{.Config.Image}}' }}' {{ ci_docker_runner_container | quote }})"
+      echo "containerimage=$($D inspect --format {{ ci_docker_fmt_image | quote }} {{ ci_docker_runner_container | quote }})"
+      echo "pinnedimage=$($D image inspect --format {{ ci_docker_fmt_id | quote }} {{ ci_runner_image | quote }})"
+      echo "declared=$($D logs {{ ci_docker_runner_container | quote }} 2>&1 | grep -c 'declare successfully' || true)"
+    executable: /bin/bash
+  register: ci_docker_assert_image
+  changed_when: false   # read-only probe
+  check_mode: false
+
+- name: Run a throwaway container with limits and read what the kernel gave it
+  ansible.builtin.command:
+    argv: >-
+      {{ ci_docker_as_ci + ['docker', 'run', '--rm', '--cpus=1', '--memory=64m', ci_docker_base_image_name,
+         'sh', '-c', 'cat /sys/fs/cgroup/cpu.max /sys/fs/cgroup/memory.max'] }}
+  register: ci_docker_assert_limits
+  changed_when: false
+  check_mode: false
+
+- name: Read the daemon's objects
+  ansible.builtin.shell:
+    cmd: |
+      set -o pipefail
+      D="{{ ci_docker_as_ci | map('quote') | join(' ') }} docker"
+      echo "containers=$($D ps -a --format {{ ci_docker_fmt_names | quote }} | sort | tr '\n' ' ')"
+      echo "volumes=$($D volume ls -q | sort | tr '\n' ' ')"
+      echo "networks=$($D network ls --format {{ ci_docker_fmt_name | quote }} | sort | tr '\n' ' ')"
+    executable: /bin/bash
+  register: ci_docker_assert_objects
+  changed_when: false   # read-only probe
+  check_mode: false
+
+# As the account, without following a symlink: root must not traverse the account's tree.
+- name: Read the runner file's owner and mode
+  vars:
+    ci_docker_stat_script: >-
+      f="$1"; { [ -f "$f" ] && [ ! -L "$f" ]; } && stat -c '%a %U' "$f" || echo absent
+  ansible.builtin.command:
+    argv: "{{ ci_docker_as_ci + ['sh', '-c', ci_docker_stat_script, 'sh', ci_docker_runner_mount.stdout | trim ~ '/.runner'] }}"
+  register: ci_docker_assert_runner_file
+  changed_when: false
+  check_mode: false
+
+- name: Assert the runner runs, is registered and is limited as intended
+  vars:
+    ci_docker_state: "{{ ci_docker_assert_state.stdout | trim | split(' ') }}"
+    ci_docker_img: "{{ dict(ci_docker_assert_image.stdout_lines | map('split', '=', 1) | list) }}"
+    ci_docker_obj: "{{ dict(ci_docker_assert_objects.stdout_lines | map('split', '=', 1) | list) }}"
+  ansible.builtin.assert:
+    that:
+      - ci_docker_state[0] == 'true'
+      - ci_docker_state[1] == 'false'
+      - ci_docker_state[2] | int == 0
+      - ci_docker_img.configimage == ci_runner_image
+      - ci_docker_img.containerimage == ci_docker_img.pinnedimage
+      - ci_docker_img.declared | int >= 1
+      - ci_docker_assert_runner_file.stdout | trim == '600 ' ~ ci_docker_user
+      # The proof that cpu and memory delegation works: the container's own cgroup carries the limits.
+      - ci_docker_assert_limits.stdout_lines == ['100000 100000', '67108864']
+      # Nothing but the runner, its two volumes and Docker's three default networks.
+      - ci_docker_obj.containers | trim == ci_docker_runner_container
+      - ci_docker_obj.volumes | trim | split(' ') | sort == [ci_docker_nuget_volume, ci_docker_runner_data_volume] | sort
+      - ci_docker_obj.networks | trim | split(' ') | sort == ['bridge', 'host', 'none']
+    fail_msg: >-
+      The runner is not in the intended state: container {{ ci_docker_assert_state.stdout | trim }};
+      {{ ci_docker_assert_image.stdout_lines | join(' | ') }}; limits {{ ci_docker_assert_limits.stdout_lines }};
+      {{ ci_docker_assert_objects.stdout_lines | join(' | ') }}; runner file
+      {{ ci_docker_assert_runner_file.stdout | trim }}
+    quiet: true

@@ -4,6 +4,11 @@
 backup_dir: "/home/{{ ansible_user }}/backups"
 backup_secrets_dir: /etc/homelab
 # How many encrypted archives to keep. At one run a day this is three weeks.
+# Disk budget, with R = the Gitea zip size (recorded nightly in node3's EXPORT_STATS):
+# this node holds backup_keep x R (the other parts are small); node3 holds the off-node
+# copies, about 31 x R (see node_exports defaults), plus 2 x R plaintext and ~2 x R
+# temporary. R is not measured yet; if R > 2 GB the design must change
+# (docs/runbooks/gitea-restore.md, "When R grows"). Retention numbers are unchanged.
 backup_keep: 21
 backup_on_calendar: "daily"
 # Candidate data nodes; the script probes these to find whichever is primary NOW.
@@ -18,7 +23,10 @@ backup_sync_host: node3-data
 backup_sync_user: homelab-sync
 backup_sync_key: /etc/lsyncd/id_sftp_mirror
 # Older exports mean node3's export timer failed: the run still archives everything
-# else, then exits non-zero so the failure shows in `systemctl --failed`.
+# else, then exits non-zero so the failure shows in `systemctl --failed`. The export is
+# planned for 22:30 UTC (node_exports), so the 00:00 pull sees a set about 1.5 h old and
+# this limit keeps a margin. A FAILED_AT marker in the set also fails the run: after a
+# failed Gitea dump the set holds the last good zip with a fresh timestamp.
 backup_exports_max_age_hours: 6
 
 # Local to this node and otherwise unprotected: the mirror propagates deletes.

@@ -1,0 +1,37 @@
+---
+# Handlers restart only what is already running: a handler must never be the thing that
+# starts the user manager before the guard and the limits are in place.
+- name: Reload systemd
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+
+# Delegate= is read when the manager starts: a changed value needs a restart of user@<uid>,
+# which stops the daemon, the runner and every job. try-restart leaves an inactive one alone.
+- name: Restart the CI user manager
+  ansible.builtin.command: "systemctl try-restart {{ ci_docker_manager_unit }}"  # noqa: command-instead-of-module
+  changed_when: true
+
+# Nothing to restart (and no user bus to ask) until the user manager runs: on a first install
+# the daemon is started by daemon.yml, not from here.
+- name: Restart rootless docker
+  vars:
+    ci_docker_restart_daemon: >-
+      [ -S {{ ci_docker_runtime_dir }}/bus ] || exit 0;
+      systemctl --user daemon-reload && systemctl --user try-restart {{ ci_docker_daemon_unit }}
+  ansible.builtin.command:
+    argv: "{{ ci_docker_as_ci + ['sh', '-c', ci_docker_restart_daemon] }}"
+  changed_when: true
+  when: not ansible_check_mode
+
+# The runner's directory is mounted into it as a directory, so a changed config or health script
+# is read at the next start: restart it from here, never by re-templating state it owns (.runner).
+- name: Restart the CI runner
+  vars:
+    ci_docker_restart_script: >-
+      docker inspect {{ ci_docker_runner_container }} >/dev/null 2>&1
+      && docker restart {{ ci_docker_runner_container }} >/dev/null && echo restarted || true
+  ansible.builtin.command:
+    argv: "{{ ci_docker_as_ci + ['sh', '-c', ci_docker_restart_script] }}"
+  register: ci_docker_runner_restart
+  changed_when: "'restarted' in ci_docker_runner_restart.stdout"
+  when: not ansible_check_mode

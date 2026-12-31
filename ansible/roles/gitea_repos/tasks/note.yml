@@ -1,0 +1,8 @@
+---
+# Remembers one fact about one repository for the final summary. In: gitea_repos_note_name,
+# gitea_repos_note_key, gitea_repos_note_value (plain words, never a secret).
+- name: "Remember one fact for the summary: {{ gitea_repos_note_key }}"
+  ansible.builtin.set_fact:
+    gitea_repos_state: >-
+      {{ gitea_repos_state | default({}) | combine({gitea_repos_note_name:
+         (gitea_repos_state | default({}))[gitea_repos_note_name] | default({}) | combine({gitea_repos_note_key: gitea_repos_note_value})}) }}

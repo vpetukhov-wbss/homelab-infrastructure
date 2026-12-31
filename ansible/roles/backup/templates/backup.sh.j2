@@ -130,6 +130,11 @@ if rsync -a -e "$SYNC_SSH" "$SYNC_DEST:exports/current/" "$TMP/node3-exports/" 2
   if [ "$age_h" -gt {{ backup_exports_max_age_hours }} ]; then
     missing "node3 exports are stale (> {{ backup_exports_max_age_hours }}h): check homelab-exports.service there"
   fi
+  # A failed Gitea dump on node3 does not rotate: the set then holds the LAST GOOD zip with
+  # a fresh EXPORTED_AT, so the age check above stays green. The marker is what says so.
+  if [ -e "$TMP/node3-exports/FAILED_AT" ]; then
+    missing "node3 reports a failed Gitea export (FAILED_AT): the archive carries the last good zip, not tonight's"
+  fi
 else
   missing "could not pull node3 exports: $(tr '\n' ' ' < "$TMP/rsync.log")"
 fi
@@ -205,8 +210,24 @@ rm -f "$TMP/vault.log"
 {% endif %}
 # --- 4e. nothing missing without a word ---------------------------------------
 # The restore drill's list of parts. What is absent here would fail the next drill.
+# The Gitea parts: zip, refs (HEAD/branches before and after the dump), the SSH host keys
+# (not part of `gitea dump`) and EXPORT_STATS (zip size R and dump duration).
+# EXPORT_STATS is written by the new exporter at publish and never by the old one, so it
+# marks the format. Until node3 runs the new exporter (it stays on the old one while the
+# Gitea upgrade guard stops site.yml there) the three new parts are not required: one
+# WARNING, no failure, retention unaffected. A new-format set missing a part still fails.
+gitea_new_parts="node3-exports/gitea-refs.txt node3-exports/gitea-ssh.tar node3-exports/EXPORT_STATS"
+if [ -e "$TMP/node3-exports/EXPORT_STATS" ]; then
+  gitea_required="$gitea_new_parts"
+else
+  gitea_required=""
+  if [ -s "$TMP/node3-exports/EXPORTED_AT" ]; then
+    log "WARNING: node3 still delivers the old export format (no EXPORT_STATS): the Gitea refs, SSH host keys and stats are not in this archive; apply sftp-mirror.yml --limit node3-data together with the Gitea upgrade"
+  fi
+fi
 for part in postgres/databases.txt postgres-globals.sql redis.rdb rabbitmq-definitions.json \
             sftp-tree.tar etc-wireguard.tar node3-exports/EXPORTED_AT node3-exports/gitea-dump.zip \
+            $gitea_required \
             {{ 'mongodb.archive.gz' if backup_mongodb_enabled else '' }} \
             {{ 'vault.snap' if backup_vault_enabled | bool else '' }}; do
   [ -s "$TMP/$part" ] || missing "the archive lacks $part"

@@ -1,19 +1,58 @@
 #!/bin/bash
-# Managed by Ansible (homelab) — local data exports on {{ inventory_hostname }}.
+# Managed by Ansible (homelab) - local data exports on {{ inventory_hostname }}.
 # Produces consistent snapshots of this node's stateful apps into
 # {{ sync_data_dir }}/exports/current, where the edge's backup job pulls them with a
 # read-restricted rsync. Snapshots are taken HERE so no other host needs a shell here.
-# A part that fails is logged, the others are still published, and the run exits
-# non-zero so that systemd shows it.
+#
+# Failure policy (the old rule "a part that fails costs only itself" still holds):
+#  - a failed SQLite part is logged, the others are still published, the run exits non-zero;
+#  - a failed Gitea dump NEVER rotates: `previous` is left alone, `current` is replaced by
+#    a set with fresh SQLite snapshots and HARD LINKS to the last good Gitea files, plus a
+#    FAILED_AT marker. Two bad nights in a row therefore keep the last good zip in
+#    `current`, and the older good one in `previous`. A later success writes a set
+#    without the marker and rotates normally;
+#  - the Gitea files (zip, refs, SSH keys) of one set belong together: refs are never
+#    carried over from another night, the SSH keys are (they change almost never).
+# The zip, the refs and the SSH host keys are secrets-bearing (app.ini, the database,
+# private keys): the stage is a 0700 directory and umask 077 applies, so nothing is
+# readable by others even for a moment. The sync account that pulls the set owns it, as
+# it owned the zip before; it cannot be root-only because the pull runs as that account.
 set -euo pipefail
-umask 027
+umask 077
 
 OUT="{{ sync_data_dir }}/exports"
+# Leftovers of a run that was killed (SIGKILL skips the trap).
+# A run killed between the two renames of a failure-path publish left no `current`:
+# the retired one is the last good set.
+if [ ! -d "$OUT/current" ] && [ -d "$OUT/.retired" ]; then mv "$OUT/.retired" "$OUT/current"; fi
+find "$OUT" -maxdepth 1 -name '.stage.*' -mmin +1440 -exec rm -rf {} + 2>/dev/null || true
 STAGE="$(mktemp -d "$OUT/.stage.XXXXXX")"
-trap 'rm -rf "$STAGE"' EXIT
-FAILED=0
+FAILED=0          # anything went wrong: exit non-zero
+GITEA_ZIP_OK=0    # a verified new zip exists: only then may `current` rotate into `previous`
+GITEA_REASONS=""  # why the Gitea set is not clean: becomes FAILED_AT
+PUBLISHED=0
+RUN_START=$SECONDS
+RUN_STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 log() { echo "[$(date +%H:%M:%S)] $*"; }
 fail_part() { log "ERROR: $*"; FAILED=1; }
+gitea_problem() { fail_part "Gitea: $*"; GITEA_REASONS="${GITEA_REASONS:+$GITEA_REASONS; }$*"; }
+# One line, printable characters only, no secrets (dump log lines carry paths, not values).
+oneline() { printf '%s' "$1" | tr -c '[:print:]' ' ' | cut -c1-240; }
+write_marker() {   # write_marker <directory> <reason>
+  printf '%s\nreason=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(oneline "$2")" > "$1/FAILED_AT.tmp"
+  mv "$1/FAILED_AT.tmp" "$1/FAILED_AT"
+}
+# shellcheck disable=SC2329  # runs as the EXIT trap
+on_exit() {
+  local rc=$?
+  rm -rf "$STAGE"
+  # An unexpected abort before publication must still be visible next to the data.
+  if [ "$rc" -ne 0 ] && [ "$PUBLISHED" -eq 0 ] && [ -d "$OUT/current" ]; then
+    write_marker "$OUT/current" "the export script aborted (exit $rc) before publishing" || true
+    chown {{ sync_user }}:{{ sync_user }} "$OUT/current/FAILED_AT" 2>/dev/null || true
+  fi
+}
+trap on_exit EXIT
 
 # --- SQLite (application data) ------------------------------------------------
 # sqlite3 .backup uses the backup API: consistent even under concurrent writers. Files
@@ -37,33 +76,149 @@ done
 log "SQLite snapshots: $n"
 
 # --- Gitea (repositories, database, app.ini incl. the Actions secret key) ----
-if docker ps --format '{{ "{{" }}.Names{{ "}}" }}' | grep -qx gitea; then
-  # `gitea dump` aborts if the repository root does not exist yet (no repo created so
-  # far); Gitea would create the same empty directory on the first repository.
-  if docker exec -u git gitea sh -c 'mkdir -p /data/git/repositories && rm -f /tmp/gitea-dump.zip && gitea dump --work-path /data --type zip --file /tmp/gitea-dump.zip' \
-       >"$STAGE/gitea-dump.log" 2>&1 \
-     && docker cp gitea:/tmp/gitea-dump.zip "$STAGE/gitea-dump.zip" >/dev/null \
-     && python3 -I -m zipfile -t "$STAGE/gitea-dump.zip" >/dev/null; then
-    log "Gitea dump: $(du -h "$STAGE/gitea-dump.zip" | cut -f1)"
-  else
-    fail_part "Gitea dump failed: $(grep -E '\[F\]|rror' "$STAGE/gitea-dump.log" | tail -2 | tr '\n' ' ')"
-    rm -f "$STAGE/gitea-dump.zip"
+# The refs are listed before and after the dump: Gitea keeps serving pushes meanwhile, so
+# the restored repositories match either list (the restore drill accepts both).
+REFS_SH=$(cat <<'REFS_EOF'
+phase=$1
+root=/data/git/repositories
+[ -d "$root" ] || exit 0
+find "$root" -mindepth 2 -maxdepth 2 -type d -name '*.git' ! -name '*.wiki.git' | sort |
+while IFS= read -r r; do
+  rel=${r#"$root"/}
+  rc=0; head=$(git -C "$r" rev-parse --verify -q HEAD) || rc=$?
+  # 1 = an empty repository (unborn HEAD); anything else is an error, never a silent "-".
+  if [ "$rc" -eq 1 ]; then head=-; elif [ "$rc" -ne 0 ]; then echo "git failed in $rel (exit $rc)" >&2; exit 1; fi
+  rc=0; br=$(git -C "$r" symbolic-ref -q HEAD) || rc=$?
+  if [ "$rc" -ne 0 ]; then br=-; fi
+  echo "$phase repo $rel $head $br"
+  git -C "$r" for-each-ref --format="$phase ref $rel %(objectname) %(refname)" refs/heads refs/tags || exit 1
+done
+REFS_EOF
+)
+gitea_refs() { printf '%s\n' "$REFS_SH" | docker exec -i -u git gitea sh -s -- "$1"; }
+
+# Returns 0 when a verified zip is in the stage. Not under `if`-free -e rules: every step
+# is checked explicitly because `set -e` is off inside a function called from `if`.
+dump_gitea() {
+  local t0=$SECONDS last need avail
+  if ! docker ps --format '{{ "{{" }}.Names{{ "}}" }}' | grep -qx gitea; then
+    gitea_problem "the container is not running, no dump"; return 1
+  fi
+  # 3 x the last zip + 1 GiB: the zip is written in the container, copied to the stage,
+  # and the previous set is still on disk until the new one is published.
+  last="$(sed -n 's/^gitea_zip_bytes=//p' "$OUT/current/EXPORT_STATS" 2>/dev/null | head -1 || true)"
+  case "$last" in ''|*[!0-9]*) last=0 ;; esac
+  need=$(( last * 3 + 1073741824 ))
+  avail="$(df -B1 --output=avail "$OUT" | tail -n 1 | tr -d ' ')"
+  if [ "$avail" -lt "$need" ]; then
+    gitea_problem "not enough free disk for a dump ($avail bytes free, $need needed)"; return 1
+  fi
+  gitea_refs before >"$STAGE/refs.before" 2>"$STAGE/refs.err" \
+    || { gitea_problem "listing the refs before the dump failed: $(tail -n 1 "$STAGE/refs.err")"; : >"$STAGE/refs.before.bad"; }
+  # `gitea dump` aborts if the repository root does not exist yet (no repository created
+  # so far); Gitea would create the same empty directory on the first repository.
+  # --skip-log/--skip-index/--skip-package-data: verified against `gitea dump --help` of
+  # 28.4.0; repositories, attachments, LFS and the database stay in. The in-container
+  # timeout is shorter than the unit's, so a slow dump fails here with a reason instead
+  # of being killed by systemd without one (and without stopping the dump process).
+  if ! docker exec -u git gitea sh -c 'mkdir -p /data/git/repositories && rm -f /tmp/gitea-dump.zip && exec timeout -s KILL {{ exports_gitea_dump_timeout_s }} gitea dump --work-path /data --type zip --file /tmp/gitea-dump.zip --skip-log --skip-index --skip-package-data' \
+       >"$STAGE/gitea-dump.log" 2>&1; then
+    gitea_problem "the dump failed: $(grep -E '\[F\]|rror|Killed' "$STAGE/gitea-dump.log" | tail -n 2 | tr '\n' ' ')"
+    docker exec gitea rm -f /tmp/gitea-dump.zip || true
+    GITEA_SECONDS=$((SECONDS - t0)); return 1
+  fi
+  gitea_refs after >"$STAGE/refs.after" 2>"$STAGE/refs.err" \
+    || { gitea_problem "listing the refs after the dump failed: $(tail -n 1 "$STAGE/refs.err")"; : >"$STAGE/refs.after.bad"; }
+  if ! docker cp gitea:/tmp/gitea-dump.zip "$STAGE/gitea-dump.zip" >/dev/null; then
+    gitea_problem "the dump could not be copied out of the container"
+    docker exec gitea rm -f /tmp/gitea-dump.zip || true
+    GITEA_SECONDS=$((SECONDS - t0)); return 1
   fi
   docker exec gitea rm -f /tmp/gitea-dump.zip || true
-  rm -f "$STAGE/gitea-dump.log"
+  GITEA_SECONDS=$((SECONDS - t0))
+  # A zip that unpacks is not enough: the database and app.ini must be in it.
+  if ! python3 -I - "$STAGE/gitea-dump.zip" <<'PY'
+import sys, zipfile
+z = zipfile.ZipFile(sys.argv[1])
+if z.testzip() is not None:
+    sys.exit("damaged member")
+names = set(z.namelist())
+missing = {"app.ini", "gitea-db.sql"} - names
+if missing:
+    sys.exit("missing " + ", ".join(sorted(missing)))
+PY
+  then
+    gitea_problem "the zip is damaged or incomplete"; rm -f "$STAGE/gitea-dump.zip"; return 1
+  fi
+  GITEA_ZIP_OK=1
+  GITEA_ZIP_BYTES="$(stat -c %s "$STAGE/gitea-dump.zip")"
+  log "Gitea dump: $GITEA_ZIP_BYTES bytes in ${GITEA_SECONDS}s"
+  return 0
+}
+
+# SSH host keys are not in `gitea dump`: without them a restore generates new ones and
+# every pinned key (the deployer's, the devices' known_hosts) breaks.
+tar_ssh_keys() {
+  docker exec -u 0 gitea tar -C /data -cf - ssh >"$STAGE/gitea-ssh.tar" 2>"$STAGE/ssh.err" \
+    && tar -tf "$STAGE/gitea-ssh.tar" | grep -qE '^ssh/ssh_host_[a-z0-9_]+_key$'
+}
+
+GITEA_SECONDS=0
+GITEA_ZIP_BYTES=""
+GITEA_ZIP_CREATED_AT=""
+if dump_gitea; then
+  GITEA_ZIP_CREATED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  # Refs go in only as a complete before/after pair: half a pair would fail the drill's
+  # HEAD check for the wrong reason.
+  if [ ! -e "$STAGE/refs.before.bad" ] && [ ! -e "$STAGE/refs.after.bad" ]; then
+    { echo "# gitea-refs v1: <phase> repo <path> <HEAD sha or -> <HEAD ref or ->; <phase> ref <path> <sha> <ref>"
+      cat "$STAGE/refs.before" "$STAGE/refs.after"; } > "$STAGE/gitea-refs.txt"
+  fi
+  if ! tar_ssh_keys; then
+    rm -f "$STAGE/gitea-ssh.tar"
+    gitea_problem "the SSH host keys could not be archived: $(oneline "$(tail -n 1 "$STAGE/ssh.err" 2>/dev/null)")"
+    # The keys change almost never: the previous copy is better than none.
+    if [ -f "$OUT/current/gitea-ssh.tar" ]; then ln "$OUT/current/gitea-ssh.tar" "$STAGE/gitea-ssh.tar"; fi
+  fi
 else
-  fail_part "the gitea container is not running, no Gitea dump"
+  # No new zip: carry the last good Gitea files forward as hard links (no extra space),
+  # so that `current` still holds a restorable set and `previous` is not disturbed.
+  for f in gitea-dump.zip gitea-refs.txt gitea-ssh.tar; do
+    if [ -f "$OUT/current/$f" ]; then ln "$OUT/current/$f" "$STAGE/$f"; fi
+  done
+  GITEA_ZIP_BYTES="$(sed -n 's/^gitea_zip_bytes=//p' "$OUT/current/EXPORT_STATS" 2>/dev/null | head -1 || true)"
+  GITEA_ZIP_CREATED_AT="$(sed -n 's/^gitea_zip_created_at=//p' "$OUT/current/EXPORT_STATS" 2>/dev/null | head -1 || true)"
 fi
+rm -f "$STAGE"/refs.* "$STAGE/ssh.err" "$STAGE/gitea-dump.log"
 
 date -u +%Y-%m-%dT%H:%M:%SZ > "$STAGE/EXPORTED_AT"
+# What was measured, so that the zip size R behind the backup budget is a number and
+# the duration alert has data. gitea_zip_* describe the zip in THIS set (carried over
+# after a failure), the other keys this run.
+cat > "$STAGE/EXPORT_STATS" <<EOF
+run_started_at=$RUN_STARTED_AT
+run_seconds=$((SECONDS - RUN_START))
+gitea_dump_seconds=$GITEA_SECONDS
+gitea_dump_result=$([ "$GITEA_ZIP_OK" -eq 1 ] && echo ok || echo failed)
+gitea_zip_bytes=$GITEA_ZIP_BYTES
+gitea_zip_created_at=$GITEA_ZIP_CREATED_AT
+EOF
+if [ -n "$GITEA_REASONS" ]; then write_marker "$STAGE" "$GITEA_REASONS"; fi
 
 # --- publish atomically: the puller never sees a half-written set ------------
-rm -rf "$OUT/previous"
-[ -d "$OUT/current" ] && mv "$OUT/current" "$OUT/previous"
+# Rotation only with a new verified zip (see the policy at the top).
+chown -R {{ sync_user }}:{{ sync_user }} "$STAGE"
+chmod 0750 "$STAGE"
+if [ "$GITEA_ZIP_OK" -eq 1 ]; then
+  rm -rf "$OUT/previous"
+  [ -d "$OUT/current" ] && mv "$OUT/current" "$OUT/previous"
+else
+  rm -rf "$OUT/.retired"
+  [ -d "$OUT/current" ] && mv "$OUT/current" "$OUT/.retired"
+fi
 mv "$STAGE" "$OUT/current"
-trap - EXIT
-chown -R {{ sync_user }}:{{ sync_user }} "$OUT/current"
-chmod 0750 "$OUT/current"
+PUBLISHED=1
+rm -rf "$OUT/.retired"
 
 # --- prune off-node archive copies (the edge pushes, only this node deletes) --
 # The newest copies stay whatever their age: with an age rule alone, a month of failed

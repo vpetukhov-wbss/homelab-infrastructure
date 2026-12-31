@@ -1,0 +1,20 @@
+---
+# No secret is in gitea_repos_state: plain words per repository.
+- name: Summary of this run
+  ansible.builtin.debug:
+    msg: >-
+      {{ ['Repositories of this run (planned procedure, see docs/runbooks/gitea-migration.md):']
+         + (gitea_repos_selected | map(attribute='name') | map('regex_replace', '^(.*)$', '  \1') | list) }}
+  when: gitea_repos_state is not defined
+
+- name: Result per repository
+  ansible.builtin.debug:
+    msg: "{{ item }}: {{ gitea_repos_state[item] | default({}) | to_json }}"
+  loop: "{{ gitea_repos_selected | map(attribute='name') | list }}"
+  when: gitea_repos_state is defined
+
+- name: Remind the owner to revoke the GitHub token
+  ansible.builtin.debug:
+    msg: >-
+      Revoke the GitHub token now: GitHub, Settings, Developer settings, Fine-grained tokens, Delete. Deleting it
+      here is not enough. Nothing in this run stored it.

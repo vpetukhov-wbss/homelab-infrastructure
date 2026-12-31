@@ -1,7 +1,7 @@
 ---
 # Gitea lives on the app/replica node, not the laptop and not the edge. The edge holds
 # Vault and terminates public traffic, which makes it a poor host for CI that executes
-# repository code.
+# repository code. The CI runner is a separate, planned role (ci_docker) and is not here.
 gitea_http_port: 3000
 gitea_ssh_port: 2223
 # Reached through Caddy on the edge by a private name, from the overlay only (the servers
@@ -10,15 +10,83 @@ gitea_ssh_port: 2223
 gitea_public_host: "git.{{ homelab_names }}"
 gitea_root_url: "https://{{ gitea_public_host }}/"
 
-# Pinned, not floating: the runner holds the Docker socket on this host.
-gitea_image: gitea/gitea:1.22.6
-gitea_runner_image: gitea/act_runner:0.6.1
+# The pin lives in inventory/group_vars/all/images.yml (gitea_image, tag@sha256).
+# Memory ceiling. memswap_limit is set to the same value in the compose file: without it
+# the container may swap that much again onto the disk the PostgreSQL standby uses.
+gitea_mem_limit_mib: 768
 
-# The runner reaches Gitea over the compose network by service name. Going through
-# this node's own overlay IP fails: from the same bridge Docker does not DNAT, the
-# packet lands in INPUT and ufw drops it (693 crash-loop restarts, 2026-11-21).
-gitea_runner_instance_url: "http://gitea:3000"
-# No `:host` label: host-mode jobs run inside the runner container, next to the socket.
-gitea_runner_labels:
-  - "ubuntu-latest:docker://node:22-bookworm"
-gitea_runner_job_options: "--memory=1g --memory-swap=1g --cpus=1 --pids-limit=512"
+# Hardening, rendered as GITEA__<section>__<KEY> and asserted back from the generated
+# app.ini after every converge (a key removed here stays in app.ini, so removal is not
+# proven by this list). Every key was read in modules/setting at v28.4.0.
+# Not set on purpose: security.TWO_FACTOR_AUTH=enforced would cut off the token-only
+# machine accounts (the deployer and the provisioner).
+gitea_hardening:
+  server:
+    # One canonical address. Pulse talks to http://<overlay>:3000 directly and would
+    # otherwise get a second Host back. (server.DOMAIN is no longer read in 28.x: the
+    # host comes from ROOT_URL.)
+    PUBLIC_URL_DETECTION: "never"
+  service:
+    DISABLE_REGISTRATION: "true"
+    # Nothing is visible without signing in, not even public repositories.
+    REQUIRE_SIGNIN_VIEW: "true"
+    DEFAULT_USER_VISIBILITY: "private"
+    DEFAULT_ORG_VISIBILITY: "private"
+    SHOW_REGISTRATION_BUTTON: "false"
+  security:
+    INSTALL_LOCK: "true"
+    DISABLE_QUERY_AUTH_TOKEN: "true"
+    DISABLE_WEBHOOKS: "true"
+    LOGIN_REMEMBER_DAYS: "7"
+    MIN_PASSWORD_LENGTH: "14"
+  actions:
+    ENABLED: "true"
+    WORKFLOW_DIRS: ".gitea/workflows"
+    SCOPED_WORKFLOW_DIRS: ""
+    LOG_RETENTION_DAYS: "30"
+    ARTIFACT_RETENTION_DAYS: "7"
+    RUN_RETENTION_DAYS: "30"
+  migrations:
+    # The host set is a pilot value (UNVERIFIED until the first real migration).
+    EGRESS_MODE: "strict"
+    ALLOWED_HOST_LIST: "github.com,api.github.com,*.githubusercontent.com"
+  mirror:
+    DISABLE_NEW_PUSH: "true"
+    DISABLE_NEW_PULL: "true"
+  repository:
+    FORCE_PRIVATE: "true"
+    # No repo.pulls (pull requests stay on GitHub) and no repo.actions.
+    DEFAULT_REPO_UNITS: "repo.code,repo.releases,repo.wiki"
+    DISABLED_REPO_UNITS: "repo.packages,repo.projects"
+  packages:
+    ENABLED: "false"
+
+# Upgrade guard (see tasks/upgrade_guard.yml and docs/runbooks/gitea-upgrade.md).
+# Never set this in inventory: pass it on the command line for one run.
+gitea_upgrade_confirmed: false
+gitea_upgrade_backup_dir: /srv/gitea-pre-upgrade
+# Free space required on top of the data to be tarred.
+gitea_upgrade_margin_bytes: 1073741824
+# Marker of the pin last applied and verified here. Lets the guard see an upgrade that
+# would start on old data when the container was removed by hand.
+gitea_applied_marker: "{{ stack_dir }}/.gitea-image-applied"
+
+# Alerts for Gitea and its CI (tasks/monitoring.yml; a drop-in of the alerts role's
+# homelab-check, contract in docs/runbooks/alerts.md). PLANNED, NOT YET APPLIED: off until
+# the owner has upgraded Gitea (docs/runbooks/gitea-upgrade.md), because the checks read the
+# 28.x database schema. Never turn the runner check on before the new runner is registered:
+# the two rows of the old act_runner would alert for as long as they stay in the database.
+gitea_monitor_enabled: false
+gitea_monitor_runner_offline: false
+# A runner counts as online when its last contact is younger than this many seconds.
+gitea_monitor_runner_online_s: 120
+# The oldest waiting job may wait this many minutes before an alert.
+gitea_monitor_queue_max_min: 15
+# This many failed jobs among the newest `sample` finished ones within the window alert.
+gitea_monitor_failures_min: 5
+gitea_monitor_failures_sample: 10
+gitea_monitor_failures_window_s: 3600
+# Read-only SQLite file (not the API: the API needs an organisation owner's token and is
+# capped at 50 entries) and the health endpoint, both on the overlay address.
+gitea_monitor_db: "{{ stack_dir }}/gitea-data/gitea/gitea.db"
+gitea_monitor_health_url: "http://{{ wg_overlay_ip }}:{{ gitea_http_port }}/api/healthz"

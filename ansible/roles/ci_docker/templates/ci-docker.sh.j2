@@ -1,0 +1,168 @@
+#!/bin/bash
+# Managed by Ansible (homelab), role ci_docker. PLANNED, NOT YET APPLIED.
+# A homelab-check drop-in (contract K3): run by homelab-check as a subprocess with an empty
+# environment, stdin /dev/null, 60 s, stderr discarded; one KEY|MESSAGE line per problem.
+#   ci:disk              the CI data root is over {{ ci_docker_monitor_disk_max_gb }} GB (measured by homelab-ci-disk.timer every {{ ci_docker_monitor_disk_interval_h }} h; this check reads the cache)
+#   ci:psi-io, ci:psi-mem  host-wide pressure (avg300): the CI jobs and the system share one disk
+#   ci:oom               an OOM kill in the CI slice within the last {{ ci_docker_monitor_oom_window_s }} s
+#   ci:foreign           a listener of the CI uid in the host namespace, or a host process of the uid
+#                        outside a container that is not part of the daemon stack. The role's own
+#                        client calls (build, pull, registration) run in a root-made system scope,
+#                        run-*.scope directly under system.slice, and are not counted.
+#   ci:limits            io.max of the CI slice does not name the disk the configuration names
+#                        (a device enumerated differently after a boot would lose the throttle silently)
+{% if ci_docker_stage == 'runner' %}
+#   ci:runner-container  the runner container is not running (the runner-offline check of the
+#                        Gitea database is the gitea role's ci:runner-offline)
+{% endif %}
+{% if ci_docker_github_runners | length > 0 %}
+#   ci:gh-runner-<name>  a GitHub runner container exists and is not running
+{% endif %}
+#   ci:probe             a reading was impossible: a missing answer must never look healthy
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+PROC=/proc   # a variable only so that tests/test-ci-docker-dropin.sh can point it at a fake tree
+UID_CI={{ ci_docker_uid }}
+CG={{ ci_docker_cgroup }}
+STATE={{ ci_docker_state_dir }}
+DATA={{ ci_docker_data_root }}
+now=$(date +%s)
+probe=""
+note_probe() { probe="${probe:+$probe; }$1"; }
+out() { printf '%s|%s\n' "$1" "$(printf '%s' "$2" | tr -c '[:print:]' ' ' | cut -c1-290)"; }
+over() { awk -v a="$1" -v b="$2" 'BEGIN { exit !(a + 0 > b + 0) }'; }
+psi() { awk -v k="$2" '$1 == k { for (i = 2; i <= NF; i++) if ($i ~ /^avg300=/) { sub("avg300=", "", $i); print $i } }' "$1" 2>/dev/null; }
+
+# --- Pressure (system-wide: PSI is not per uid) ---------------------------------------
+for res in io mem; do
+  f=$PROC/pressure/$([ "$res" = mem ] && echo memory || echo io)
+  some=$(psi "$f" some); full=$(psi "$f" full)
+  if [ -z "$some" ] || [ -z "$full" ]; then
+    note_probe "cannot read $f"
+    continue
+  fi
+  if [ "$res" = io ]; then
+    over "$full" {{ ci_docker_monitor_psi_io_full }} || over "$some" {{ ci_docker_monitor_psi_io_some }} \
+      && out ci:psi-io "host-wide io pressure avg300 some=$some full=$full (also the nightly dump and backups; limits: some > {{ ci_docker_monitor_psi_io_some }}, full > {{ ci_docker_monitor_psi_io_full }})"
+  else
+    over "$some" {{ ci_docker_monitor_psi_mem_some }} || over "$full" {{ ci_docker_monitor_psi_mem_full }} \
+      && out ci:psi-mem "host-wide memory pressure avg300 some=$some full=$full (limits: some > {{ ci_docker_monitor_psi_mem_some }}, full > {{ ci_docker_monitor_psi_mem_full }})"
+  fi
+done
+
+# --- OOM kills in the slice: the counter grew within the window -----------------------
+if [ -r "$CG/memory.events" ]; then
+  n=$(awk '$1 == "oom_kill" { print $2 }' "$CG/memory.events")
+  prev=""; last=0
+  [ -r "$STATE/ci-oom" ] && read -r prev last < "$STATE/ci-oom"
+  case "$n$prev$last" in *[!0-9]*) note_probe "bad oom state"; n=""; ;; esac
+  [ -z "$n" ] && note_probe "no oom_kill counter in $CG/memory.events"
+  if [ -n "$n" ]; then
+    if [ -z "$prev" ]; then echo "$n 0" > "$STATE/ci-oom"; last=0
+    elif [ "$n" -gt "$prev" ]; then echo "$n $now" > "$STATE/ci-oom"; last=$now
+    elif [ "$n" -lt "$prev" ]; then   # the slice was recreated: whatever the new counter holds happened since
+      if [ "$n" -gt 0 ]; then echo "$n $now" > "$STATE/ci-oom"; last=$now; else echo "$n $last" > "$STATE/ci-oom"; fi
+    fi
+    if [ "$last" -gt 0 ] && [ $((now - last)) -lt {{ ci_docker_monitor_oom_window_s }} ]; then
+      out ci:oom "the CI slice had an OOM kill $(( (now - last) / 60 )) min ago (oom_kill=$n)"
+    fi
+  fi
+else
+  note_probe "no cgroup at $CG (user manager not running?)"
+fi
+
+# --- Disk: the size is measured by homelab-ci-disk.timer (a walk of the data root is slow on the
+# spinning disk and cannot live inside this check's cgroup); this run only reads the cache. A
+# missing or stale reading is a probe, never silence. ----------------------------------------
+if [ -d "$DATA" ]; then
+  ts=0; bytes=""
+  [ -r "$STATE/ci-disk" ] && read -r ts bytes < "$STATE/ci-disk"
+  case "$ts$bytes" in *[!0-9]*) ts=0; bytes="" ;; esac
+  if [ -n "$bytes" ]; then
+    if [ "$bytes" -gt $(( {{ ci_docker_monitor_disk_max_gb }} * 1073741824 )) ]; then
+      out ci:disk "CI data root is $(( bytes / 1073741824 )) GB (limit {{ ci_docker_monitor_disk_max_gb }} GB); clean up: docs/runbooks/ci-docker.md"
+    fi
+    [ $((now - ts)) -gt {{ ci_docker_monitor_disk_stale_s }} ] && note_probe "CI data root size is older than $(( {{ ci_docker_monitor_disk_stale_s }} / 3600 )) h (homelab-ci-disk.timer)"
+  else
+    inst=$(stat -c %Y "$STATE/ci-disk.installed" 2>/dev/null || true)
+    case "$inst" in
+      ""|*[!0-9]*) note_probe "no disk-monitoring marker $STATE/ci-disk.installed" ;;
+      *) [ $((now - inst)) -gt {{ ci_docker_monitor_disk_stale_s }} ] && note_probe "CI data root size never measured (homelab-ci-disk.timer)" ;;
+    esac
+  fi
+fi
+
+# --- io.max: the kernel's file must still name the disk the drop-in configures --------
+# The configured path (a stable /dev/disk/by-id name when one exists) is read from the unit
+# drop-in, resolved to major:minor now, and looked up in the slice's io.max. A stick that took the
+# old kernel name after a boot would leave this line pointing at another device.
+SLICE_CONF={{ ci_docker_slice_dropin_dir }}/50-ci.conf
+if [ -r "$CG/io.max" ]; then
+  dev=$(awk -F'[= ]' '$1 == "IOReadBandwidthMax" { print $2; exit }' "$SLICE_CONF" 2>/dev/null)
+  if [ -z "$dev" ]; then
+    note_probe "no IOReadBandwidthMax in $SLICE_CONF"
+  elif ! hex=$(stat -L -c '%t %T' "$dev" 2>/dev/null); then
+    out ci:limits "the throttled device $dev does not exist"
+  else
+    read -r maj min <<< "$hex"
+    want="$((16#$maj)):$((16#$min))"
+    if ! grep -Eq "^$want .*rbps={{ ci_docker_io_read_mib | int * 1048576 }}( |\$)" "$CG/io.max" \
+       || ! grep -Eq "^$want .*wbps={{ ci_docker_io_write_mib | int * 1048576 }}( |\$)" "$CG/io.max"; then
+      out ci:limits "io.max of the CI slice does not throttle $dev ($want) at the configured rates: $(tr '\n' ';' < "$CG/io.max")"
+    fi
+  fi
+fi
+
+# --- Foreign listeners and processes of the CI uid ------------------------------------
+foreign=""
+if listen=$(ss -ltnHe 2>/dev/null); then
+  l=$(printf '%s\n' "$listen" | grep -E "uid:$UID_CI( |\$)" | awk '{ print $4 }' | tr '\n' ' ')
+  [ -n "$l" ] && foreign="TCP listener(s) in the host namespace: $l"
+else
+  note_probe "ss failed"
+fi
+allowed=" {{ ci_docker_monitor_allowed_comm | join(' ') }} "
+bad=""
+while read -r pid ruid euid comm; do
+  [ "$ruid" = "$UID_CI" ] || [ "$euid" = "$UID_CI" ] || continue
+  case "$allowed" in *" $comm "*) continue ;; esac
+  [ -r "$PROC/$pid/cgroup" ] || continue   # gone already
+  # A job's processes are container root = host uid CI, inside a docker scope (systemd cgroup
+  # driver) or docker/<id> (cgroupfs driver). The cleanup service is the account's own timer.
+  # The role's client calls sit in a scope made by root under system.slice; the pattern is
+  # anchored on the whole path, so a unit of the same name in the account's manager does not match.
+  grep -Eq '^0::/system\.slice/run-[^/]*\.scope$' "$PROC/$pid/cgroup" 2>/dev/null && continue
+  grep -Eq 'docker-[0-9a-f]{64}\.scope|/docker/[0-9a-f]{64}|ci-docker-cleanup\.' "$PROC/$pid/cgroup" 2>/dev/null && continue
+  [ -r "$PROC/$pid/cgroup" ] || continue
+  bad="$bad $comm($pid)"
+done < <(ps -eo pid=,ruid=,euid=,comm= 2>/dev/null)
+[ -n "$bad" ] && foreign="${foreign:+$foreign; }host processes outside a container:$bad"
+[ -n "$foreign" ] && out ci:foreign "uid $UID_CI: $foreign"
+{% if ci_docker_stage == 'runner' %}
+
+# --- The runner container --------------------------------------------------------------
+st=$(DOCKER_HOST=unix://{{ ci_docker_socket }} timeout 20 docker inspect -f '{% raw %}{{.State.Running}} {{.State.Restarting}}{% endraw %}' {{ ci_docker_runner_container }} 2>&1)
+case "$st" in
+  "true false") ;;
+  "true true") out ci:runner-container "the runner container {{ ci_docker_runner_container }} is restarting in a loop" ;;
+  "false "*) out ci:runner-container "the runner container {{ ci_docker_runner_container }} is not running" ;;
+  *"No such"*) out ci:runner-container "the runner container {{ ci_docker_runner_container }} does not exist" ;;
+  *) out ci:runner-container "the rootless daemon did not answer: $st" ;;
+esac
+{% endif %}
+
+{% if ci_docker_github_runners | length > 0 %}
+
+# --- The GitHub runner containers ---------------------------------------------------------
+# Only containers that exist are judged: an entry that was never registered has none.
+if gh=$(DOCKER_HOST=unix://{{ ci_docker_socket }} timeout 20 docker ps -a --filter 'name=^gh-runner-' --format '{% raw %}{{.Names}} {{.State}}{% endraw %}' 2>/dev/null); then
+  while read -r name state; do
+    case "$name" in gh-runner-*) ;; *) continue ;; esac
+    [ "$state" = running ] || out "ci:$name" "the GitHub runner container $name is $state"
+  done <<< "$gh"
+else
+  note_probe "cannot list the GitHub runner containers"
+fi
+{% endif %}
+
+[ -n "$probe" ] && out ci:probe "$probe"
+exit 0

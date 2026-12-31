@@ -1,0 +1,183 @@
+---
+# The API half. The provisioner's token comes from scripts/gitea-new-token.sh, so this half
+# fails early with the instruction when there is none.
+- name: Assert the provisioner token is present
+  ansible.builtin.assert:
+    that:
+      - vault_gitea_provisioner_token is defined
+      - vault_gitea_provisioner_token is regex('^[0-9a-f]{40}$')
+    fail_msg: >-
+      vault_gitea_provisioner_token is missing or malformed. Create the accounts first (this
+      role, tag gitea_repos_accounts), then run
+      scripts/gitea-new-token.sh homelab-provisioner vault_gitea_provisioner_token write:organization,write:repository
+      in your own terminal (docs/runbooks/gitea-repos.md).
+    quiet: true
+  no_log: true
+
+# Gitea does not enforce expiry on CLI tokens (no flag in 28.4.0): the date is the owner's
+# rotation deadline, so say so when it has passed.
+- name: Warn when the provisioner token is past its rotation date
+  ansible.builtin.debug:
+    msg: "gitea_provisioner_token_expires ({{ gitea_provisioner_token_expires }}) has passed: rotate it (docs/runbooks/gitea-repos.md)."
+  when:
+    - gitea_provisioner_token_expires is defined
+    - gitea_provisioner_token_expires is regex('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+    - gitea_provisioner_token_expires < now(utc=true).strftime('%Y-%m-%d')
+
+- name: Look for the organisation
+  ansible.builtin.include_tasks: api.yml
+  vars:
+    gitea_repos_call_method: GET
+    gitea_repos_call_path: "/orgs/{{ gitea_org }}"
+    gitea_repos_call_ok: [200, 404]
+
+- name: Create the organisation if absent
+  ansible.builtin.include_tasks: api.yml
+  vars:
+    gitea_repos_call_method: POST
+    gitea_repos_call_path: /orgs
+    gitea_repos_call_ok: [201, 422]
+    gitea_repos_call_body:
+      username: "{{ gitea_org }}"
+      visibility: private
+  when: gitea_repos_last.status == 404
+
+# 422 on create means the name is taken by a user (the org lookup said 404 because the
+# token cannot see it) or by Gitea's reserved names. Never adopt it silently.
+- name: Fail if the organisation name is taken by something else
+  ansible.builtin.fail:
+    msg: "Gitea refused to create '{{ gitea_org }}': {{ gitea_repos_last.json.message | default('no message') }}."
+  when: gitea_repos_last.status | default(0) == 422
+
+- name: Read the organisation
+  ansible.builtin.include_tasks: api.yml
+  vars:
+    gitea_repos_call_method: GET
+    gitea_repos_call_path: "/orgs/{{ gitea_org }}"
+    gitea_repos_call_ok: [200, 404]
+
+- name: Assert the organisation is private
+  ansible.builtin.assert:
+    that:
+      - gitea_repos_last.status == 200
+      - gitea_repos_last.json.visibility == 'private'
+      - gitea_repos_last.json.username == gitea_org
+    fail_msg: The organisation does not exist or is not private (visibility is never changed by this role).
+    quiet: true
+  when: not ansible_check_mode
+
+- name: Read the teams
+  ansible.builtin.include_tasks: api.yml
+  vars:
+    gitea_repos_call_method: GET
+    gitea_repos_call_path: "/orgs/{{ gitea_org }}/teams?limit=50"
+    gitea_repos_call_ok: [200, 404]
+
+- name: Find the read-only team
+  ansible.builtin.set_fact:
+    gitea_repos_team_found: "{{ (gitea_repos_last.json | default([])) | selectattr('name', 'eq', gitea_repos_team) | list }}"
+
+# permission "none" is what Gitea reports for a team that has per-unit access only.
+- name: Create the read-only team if absent
+  ansible.builtin.include_tasks: api.yml
+  vars:
+    gitea_repos_call_method: POST
+    gitea_repos_call_path: "/orgs/{{ gitea_org }}/teams"
+    gitea_repos_call_ok: [201]
+    gitea_repos_call_body:
+      name: "{{ gitea_repos_team }}"
+      description: Read-only access for the deploy bot
+      includes_all_repositories: true
+      permission: read
+      units_map: "{{ gitea_repos_team_units }}"
+      can_create_org_repo: false
+  when:
+    - gitea_repos_team_found | length == 0
+    - gitea_repos_last.status == 200
+
+- name: Read the teams again
+  ansible.builtin.include_tasks: api.yml
+  vars:
+    gitea_repos_call_method: GET
+    gitea_repos_call_path: "/orgs/{{ gitea_org }}/teams?limit=50"
+    gitea_repos_call_ok: [200, 404]
+
+- name: Assert the team grants exactly the read units
+  ansible.builtin.assert:
+    that:
+      - gitea_repos_team_now | length == 1
+      - gitea_repos_team_now[0].units_map == gitea_repos_team_units
+      - gitea_repos_team_now[0].includes_all_repositories
+      - not gitea_repos_team_now[0].can_create_org_repo
+    fail_msg: >-
+      Team '{{ gitea_repos_team }}' differs from the intended read-only grant (units
+      {{ gitea_repos_team_units }}, all repositories, cannot create repositories). Fix it in the
+      Gitea UI or delete the team and rerun; this role does not edit an existing team.
+    quiet: true
+  vars:
+    gitea_repos_team_now: "{{ (gitea_repos_last.json | default([])) | selectattr('name', 'eq', gitea_repos_team) | list }}"
+  when: not ansible_check_mode
+
+- name: Remember the team id
+  ansible.builtin.set_fact:
+    gitea_repos_team_id: "{{ (gitea_repos_last.json | selectattr('name', 'eq', gitea_repos_team) | first).id }}"
+  when: not ansible_check_mode
+
+- name: Look for the deployer in the team
+  ansible.builtin.include_tasks: api.yml
+  vars:
+    gitea_repos_call_method: GET
+    gitea_repos_call_path: "/teams/{{ gitea_repos_team_id }}/members/{{ gitea_repos_deployer }}"
+    gitea_repos_call_ok: [200, 204, 404]
+  when: not ansible_check_mode
+
+- name: Add the deployer to the team
+  ansible.builtin.include_tasks: api.yml
+  vars:
+    gitea_repos_call_method: PUT
+    gitea_repos_call_path: "/teams/{{ gitea_repos_team_id }}/members/{{ gitea_repos_deployer }}"
+    gitea_repos_call_ok: [204]
+  when:
+    - not ansible_check_mode
+    - gitea_repos_last.status == 404
+
+# (A member answers 200 with the user, as verified on 28.4.0; a non-member 404.)
+# The member list shows restricted and type to the org owner. It does NOT show is_admin
+# reliably (Gitea fills it in only for a site admin or the user themself, so for the deployer
+# it reads false whatever the account is); the admin check is the `gitea admin user list`
+# assertion in accounts.yml. GET /users/<name> would need read:user, which the provisioner
+# token deliberately lacks.
+- name: Read the team members
+  ansible.builtin.include_tasks: api.yml
+  vars:
+    gitea_repos_call_method: GET
+    gitea_repos_call_path: "/teams/{{ gitea_repos_team_id }}/members"
+    gitea_repos_call_ok: [200]
+  when: not ansible_check_mode
+
+- name: Assert the deployer is the only member, restricted, and a Bot
+  ansible.builtin.assert:
+    that:
+      - gitea_repos_last.json | map(attribute='login') | list == [gitea_repos_deployer]
+      - gitea_repos_last.json[0].restricted
+      - gitea_repos_last.json[0].type == 'Bot'
+    fail_msg: The deploy team must contain only the restricted Bot homelab-deployer (admin status is asserted in accounts.yml).
+    quiet: true
+  when: not ansible_check_mode
+
+- name: Read the organisation members
+  ansible.builtin.include_tasks: api.yml
+  vars:
+    gitea_repos_call_method: GET
+    gitea_repos_call_path: "/orgs/{{ gitea_org }}/members?limit=50"
+    gitea_repos_call_ok: [200]
+  when: not ansible_check_mode
+
+- name: Assert the provisioner is a member and not a site admin
+  ansible.builtin.assert:
+    that:
+      - gitea_repos_last.json | selectattr('login', 'eq', gitea_repos_provisioner) | list | length == 1
+      - not (gitea_repos_last.json | selectattr('login', 'eq', gitea_repos_provisioner) | first).is_admin
+    fail_msg: homelab-provisioner is not in the organisation or is a site admin.
+    quiet: true
+  when: not ansible_check_mode

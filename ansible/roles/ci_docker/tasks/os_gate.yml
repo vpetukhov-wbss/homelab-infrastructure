@@ -1,0 +1,34 @@
+---
+# Verified on Ubuntu 22.04 only (kernel 5.15). Ubuntu 24.04 and later restrict unprivileged user
+# namespaces through AppArmor (kernel.apparmor_restrict_unprivileged_userns=1): rootlesskit then
+# fails to start with an obscure error AFTER the guard and linger are in place. Refuse early and
+# say what is needed instead. Read-only, so it also runs in check mode.
+- name: Read the distribution and the AppArmor user-namespace restriction
+  ansible.builtin.shell:
+    cmd: |
+      set -o pipefail
+      . /etc/os-release
+      v=absent
+      if [ -r /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then v=$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns); fi
+      echo "$ID|$VERSION_ID|$v"
+    executable: /bin/bash
+  register: ci_docker_os_raw
+  changed_when: false   # read-only probe
+  check_mode: false
+
+- name: Assert a distribution the role has been written for
+  vars:
+    ci_docker_os: "{{ ci_docker_os_raw.stdout | trim | split('|') }}"
+  ansible.builtin.assert:
+    that:
+      - ci_docker_os | length == 3
+      - ci_docker_os[0] == 'ubuntu'
+      - ci_docker_os[1] is version('22.04', '>=')
+      - ci_docker_os[1] is version('22.04', '==') or ci_docker_os[2] in ['0', 'absent']
+    fail_msg: >-
+      ci_docker is verified on Ubuntu 22.04 only. This host is {{ ci_docker_os[0] | default('?') }}
+      {{ ci_docker_os[1] | default('?') }} with kernel.apparmor_restrict_unprivileged_userns={{ ci_docker_os[2] | default('?') }}.
+      A value of 1 blocks the unprivileged user namespaces rootlesskit needs: set
+      kernel.apparmor_restrict_unprivileged_userns=0 (sysctl.d) or give rootlesskit an AppArmor
+      profile with the `userns,` permission, prove it by hand, then extend this gate. Nothing was changed.
+    quiet: true

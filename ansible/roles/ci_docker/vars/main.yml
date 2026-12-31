@@ -1,0 +1,62 @@
+---
+# Fixed names (contracts K2/K4): not meant to be overridden. ci_egress and the homelab-check
+# drop-ins use the same ones.
+ci_docker_runtime_dir: "/run/user/{{ ci_docker_uid }}"
+ci_docker_socket: "{{ ci_docker_runtime_dir }}/docker.sock"
+ci_docker_slice: "user-{{ ci_docker_uid }}.slice"
+ci_docker_slice_dropin_dir: "/etc/systemd/system/{{ ci_docker_slice }}.d"
+ci_docker_cgroup: "/sys/fs/cgroup/user.slice/{{ ci_docker_slice }}"
+ci_docker_manager_unit: "user@{{ ci_docker_uid }}.service"
+ci_docker_guard_unit: homelab-ci-egress.service
+ci_docker_guard_script: /usr/local/sbin/homelab-ci-egress
+# Distinct from docker.service on purpose: the unit lives in the root-owned /etc/systemd/user, so
+# a plain `docker.service` would collide with LocalStack's user unit and read like the root daemon's.
+ci_docker_daemon_unit: ci-docker.service
+ci_docker_register_container: ci-runner-register
+ci_docker_github_register_container: ci-gh-register
+# The GitHub runner: ONE, for the repositories of the organisation ci_docker_github_org. A list of
+# none or one entry, which the tasks and templates loop over. Its container has a volume for the
+# registration (-state) and one for the jobs' work (-work). A second runner would collide with it on
+# the daemon's network namespace.
+ci_docker_github_runners: >-
+  {{ [{'name': 'org', 'url': 'https://github.com/' ~ ci_docker_github_org}] if ci_docker_github_org else [] }}
+ci_docker_github_containers: "{{ ci_docker_github_runners | map(attribute='name') | map('regex_replace', '^', 'gh-runner-') | list }}"
+ci_docker_github_volumes: >-
+  {{ (ci_docker_github_containers | map('regex_replace', '$', '-state') | list)
+     + (ci_docker_github_containers | map('regex_replace', '$', '-work') | list) }}
+# The organisation's public repositories that forbid the runner: all but `.github`, which holds only the
+# organisation page's README.
+ci_docker_github_public_repos: >-
+  {{ ci_docker_github_visibility.json | map(attribute='name') | reject('equalto', '.github') | list }}
+# Where the daemon keeps volumes. A runner sees its work volume at the SAME path, so that a job's
+# `docker compose` and `docker run -v` mounts of its files reach them.
+ci_docker_github_volumes_dir: "{{ ci_docker_data_root }}/volumes"
+# The node's plugin (base.yml installs it): the runner image has the Docker CLI without Compose.
+ci_docker_compose_plugin: /usr/libexec/docker/cli-plugins/docker-compose
+# Run a command as the CI account, talking to ITS daemon. HOME is set because runuser keeps the
+# caller's, and /root is not readable for the account. The call runs inside a transient system
+# scope (a unit only root can create): the ci:foreign drop-in knows processes of the CI uid by
+# their cgroup, and recognises exactly these scopes as the role's own client calls, so a long
+# build or pull does not raise a false alert while a process of the account anywhere else still
+# does. A job cannot enter system.slice (its manager only creates units under user@<uid>).
+ci_docker_as_ci:
+  - systemd-run
+  - --scope
+  - --quiet
+  - --description=homelab-ci-client
+  - runuser
+  - -u
+  - "{{ ci_docker_user }}"
+  - --
+  - env
+  - "HOME={{ ci_docker_home }}"
+  - "XDG_RUNTIME_DIR={{ ci_docker_runtime_dir }}"
+  - "DOCKER_HOST=unix://{{ ci_docker_socket }}"
+# Go-template strings for `docker ... --format`. !unsafe keeps Ansible from templating the braces.
+ci_docker_fmt_label_hash: !unsafe '{{ index .Config.Labels "homelab.ci-base.hash" }}'
+ci_docker_fmt_id: !unsafe '{{ .Id }}'
+ci_docker_fmt_image: !unsafe '{{ .Image }}'
+ci_docker_fmt_state: !unsafe '{{ .State.Running }} {{ .State.Restarting }} {{ .RestartCount }}'
+ci_docker_fmt_mountpoint: !unsafe '{{ .Mountpoint }}'
+ci_docker_fmt_names: !unsafe '{{ .Names }}'
+ci_docker_fmt_name: !unsafe '{{ .Name }}'

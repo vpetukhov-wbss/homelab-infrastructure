@@ -1,0 +1,51 @@
+---
+# What must hold before anything runs job code on this node, whichever forge the job comes from: the
+# Caddy lock (on the edge, job code reaches the git name only) and the proof that the egress guard came
+# up before the CI user manager after a reboot (K4). Used by the Gitea runner's preconditions and by the
+# GitHub runners.
+- name: Try every locked name through the edge's overlay address
+  ansible.builtin.command:
+    argv:
+      - curl
+      - --silent
+      - --show-error
+      - --max-time
+      - "10"
+      - --output
+      - /dev/null
+      - --write-out
+      - "%{http_code}"
+      - --resolve
+      - "{{ item }}.{{ homelab_names }}:443:{{ hostvars[groups['edge'][0]].wg_overlay_ip }}"
+      - "https://{{ item }}.{{ homelab_names }}/"
+  loop: "{{ ci_docker_locked_names + ['ci-lock-probe'] }}"
+  register: ci_docker_lock_probe
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+# `abort` in Caddy closes the connection: curl fails (rc 52 or 56) and prints 000. Any HTTP
+# status means the name is served to this host.
+- name: Assert the Caddy lock is effective (every name but git is closed for this host)
+  ansible.builtin.assert:
+    that:
+      - item.rc != 0
+      - item.stdout | trim in ['', '000']
+    fail_msg: >-
+      {{ item.item }}.{{ homelab_names }} answered this host through the edge Caddy (HTTP {{ item.stdout }}).
+      The Caddy lock is not in effect: apply it first (edge.yml with edge_git_only_hosts, docs/runbooks/ci-egress-guard.md).
+      Job code of this node must reach the git name only.
+    quiet: true
+  loop: "{{ ci_docker_lock_probe.results }}"
+  loop_control:
+    label: "{{ item.item }}"
+
+# K4: the guard became active before the CI user manager in a boot that happened after it was
+# installed. Fails on a node that has not rebooted since stage base.
+- name: Assert the boot-order proof
+  ansible.builtin.include_role:
+    name: ci_egress
+    tasks_from: assert_boot_proof
+  vars:
+    ci_egress_user: "{{ ci_docker_user }}"
+    ci_egress_uid: "{{ ci_docker_uid }}"

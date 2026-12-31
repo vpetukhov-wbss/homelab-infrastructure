@@ -1,0 +1,39 @@
+---
+# The kernel's and systemd's view of the guard, asserted before anything that can start the CI
+# user manager or run its processes. Read-only, so it is skipped only in check mode (where a
+# first run has no guard yet and cannot be asked).
+- name: Read the user manager's and the guard's state
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+  loop:
+    - "{{ ci_docker_manager_unit }}"
+    - "{{ ci_docker_guard_unit }}"
+  register: ci_docker_gate
+  check_mode: false
+  when: not ansible_check_mode
+
+- name: Assert the guard unit is active and the user manager needs it and starts after it
+  vars:
+    ci_docker_gate_manager: "{{ ci_docker_gate.results[0].status }}"
+    ci_docker_gate_guard: "{{ ci_docker_gate.results[1].status }}"
+  ansible.builtin.assert:
+    that:
+      - ci_docker_gate_guard.ActiveState == 'active'
+      - ci_docker_guard_unit in ci_docker_gate_manager.Requires.split()
+      - ci_docker_guard_unit in ci_docker_gate_manager.After.split()
+    fail_msg: >-
+      Refusing to go on: {{ ci_docker_guard_unit }} is '{{ ci_docker_gate_guard.ActiveState | default('?') }}' and
+      {{ ci_docker_manager_unit }} has Requires={{ ci_docker_gate_manager.Requires | default('?') }}
+      After={{ ci_docker_gate_manager.After | default('?') }}. The guard and its Requires/After drop-in
+      must exist before the CI user manager can start (run with --tags ci_guard first).
+    quiet: true
+  when: not ansible_check_mode
+
+- name: Assert the chain and the jump exist now (kernel view, v4 and v6)
+  ansible.builtin.include_role:
+    name: ci_egress
+    tasks_from: assert_rules
+  vars:
+    ci_egress_user: "{{ ci_docker_user }}"
+    ci_egress_uid: "{{ ci_docker_uid }}"
+  when: not ansible_check_mode

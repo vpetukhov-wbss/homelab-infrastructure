@@ -3,7 +3,7 @@
 # Single play (linear strategy) so every peer's pubkey is known before templating;
 # it cannot be limited to one host.
 - name: WireGuard overlay (wg1 / 10.44.0.0/24)
-  hosts: edge:data_primary:data_replica:controller
+  hosts: edge:data_primary:data_replica:controller:ci
   gather_facts: true
   roles:
     - wireguard

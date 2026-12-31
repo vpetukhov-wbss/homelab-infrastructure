@@ -1,0 +1,57 @@
+---
+# Planned, not yet applied. See docs/runbooks/gitea-repos.md and docs/runbooks/gitea-migration.md.
+- name: Say that the stage is off
+  ansible.builtin.debug:
+    msg: >-
+      gitea_repos_stage is '{{ gitea_repos_stage }}': nothing is done (stage 'org' creates the accounts and
+      the organisation, stage 'migrate' moves repositories and needs playbooks/gitea-migrate.yml).
+  when: gitea_repos_stage == 'none'
+  tags: [always]
+
+- name: End the role while the stage is off
+  ansible.builtin.meta: end_role
+  when: gitea_repos_stage == 'none'
+  tags: [always]
+
+- name: Check the stage and the inputs
+  ansible.builtin.import_tasks: inputs.yml
+  tags: [always]
+
+# Two halves because Gitea issues the first token: the accounts (CLI) come first, then the
+# owner runs scripts/gitea-new-token.sh, then the organisation (API) can be created.
+- name: Machine accounts through the Gitea CLI
+  ansible.builtin.import_tasks: accounts.yml
+  when: gitea_repos_stage == 'org'
+  tags: [gitea_repos_accounts]
+
+- name: Organisation and the read-only team through the API
+  ansible.builtin.import_tasks: org.yml
+  when: gitea_repos_stage == 'org'
+  tags: [gitea_repos_org]
+
+# Stage migrate: three halves, each with its own tag so that a failed run can resume at the
+# half that failed. Each half reads the repository's state itself, so none depends on another.
+- name: Check the migration inputs and the selection
+  ansible.builtin.import_tasks: inputs_migrate.yml
+  when: gitea_repos_stage == 'migrate'
+  tags: [always]
+
+- name: Migrate the selected repositories from GitHub
+  ansible.builtin.import_tasks: migrate.yml
+  when: gitea_repos_stage == 'migrate'
+  tags: [gitea_repos_migrate]
+
+- name: Protect the branches of the selected repositories
+  ansible.builtin.import_tasks: protect.yml
+  when: gitea_repos_stage == 'migrate'
+  tags: [gitea_repos_protect]
+
+- name: Verify the selected repositories against GitHub
+  ansible.builtin.import_tasks: verify.yml
+  when: gitea_repos_stage == 'migrate'
+  tags: [gitea_repos_verify]
+
+- name: Summary and the token reminder
+  ansible.builtin.import_tasks: summary.yml
+  when: gitea_repos_stage == 'migrate'
+  tags: [always]

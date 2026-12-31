@@ -1,0 +1,16 @@
+# Managed by Ansible (homelab), role ci_docker. PLANNED, NOT YET APPLIED.
+[Unit]
+Description=Clean the CI rootless Docker daemon (dangling images, build cache, idle leftovers)
+
+[Service]
+Type=oneshot
+Environment=DOCKER_HOST=unix://%t/docker.sock
+Environment=CI_RUNNER_NAME={{ ci_docker_runner_container }}
+Environment="CI_EXTRA_RUNNERS={{ ci_docker_github_containers | join(' ') }}"
+Environment="CI_PROTECTED_VOLUMES={{ ([ci_docker_nuget_volume, ci_docker_runner_data_volume] + ci_docker_github_volumes) | join(' ') }}"
+Environment=CI_BUILD_CACHE_KEEP={{ ci_docker_cleanup_build_cache_keep }}
+# Low priority for the client; what really limits the disk use is io.max of the slice, since the
+# daemon does the work.
+Nice=19
+IOSchedulingClass=idle
+ExecStart={{ ci_docker_cleanup_script }}

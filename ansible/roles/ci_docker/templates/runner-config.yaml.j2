@@ -1,0 +1,54 @@
+# Managed by Ansible (homelab), role ci_docker. PLANNED, NOT YET APPLIED.
+# Runner config for gitea/runner {{ ci_runner_image | regex_replace('^[^:]*:([^@]*).*$', '\\1') }}. Every key was checked against that
+# release's internal/pkg/config/config.example.yaml; only the differences from its defaults
+# are set. A literal dollar sign in a value must be written $$ (the runner expands ${NAME}).
+log:
+  level: info
+
+runner:
+  # The registration result; in the named volume mounted at /data (never templated by Ansible).
+  file: /data/.runner
+  capacity: {{ ci_docker_runner_capacity }}
+  # The Gitea instance has its own timeout (3 h by default); the shorter one wins.
+  timeout: {{ ci_docker_runner_timeout }}
+  # Jobs run in ci-base, which carries Node: no download of a second one.
+  node_download: false
+  envs:
+{% for key, value in ci_docker_runner_envs.items() %}
+    {{ key }}: {{ value | to_json }}
+{% endfor %}
+  labels:
+{% for label in ci_docker_runner_labels %}
+    - {{ label | to_json }}
+{% endfor %}
+
+# The 6.x default is true; there is no cache server in this design.
+cache:
+  enabled: false
+
+container:
+  # Empty: each job gets a network of its own.
+  network: ""
+  privileged: false
+  # Caps what a workflow can request for its job container: 850 MB with swap, one CPU.
+  options: {{ ci_docker_job_options | to_json }}
+  valid_volumes: []
+  # Added to every job container; the source is on the rootless daemon's host.
+  volumes:
+    - "{{ ci_docker_nuget_volume }}:/nuget"
+  # Empty: use the daemon found at /var/run/docker.sock (the account's rootless socket, mounted
+  # into the runner) and mount it into the jobs. NOT "-": that gives jobs no socket at all, and
+  # the Testcontainers pilot needs one. Accepted deviation (plan decision 3): a job is root in a
+  # user namespace, i.e. the uid {{ ci_docker_uid }} of the host, with this one daemon.
+  docker_host: ""
+  force_pull: false
+  # Remove what a job created through the socket (containers, networks, volumes) when it ends.
+  sweep: true
+
+# The runner stops taking jobs while this fails (existing jobs continue).
+health_check:
+  enabled: true
+  min_free_disk_space_mb: {{ ci_docker_runner_min_free_disk_mb }}
+  script: /config/health.sh
+  interval: 30s
+  timeout: 10s

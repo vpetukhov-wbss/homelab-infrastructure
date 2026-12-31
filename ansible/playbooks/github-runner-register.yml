@@ -1,0 +1,19 @@
+---
+# Register (or register again) the GitHub runner of the organisation ci_docker_github_org on the group
+# `ci`. The token is on GitHub, in the organisation: Settings > Actions > Runners > New runner (valid
+# for one hour). It is asked for without echo; never pass it with -e, which puts it in argv.
+# Procedure: docs/runbooks/ci-node.md.
+#   ansible-playbook playbooks/github-runner-register.yml
+- name: Register the GitHub runner
+  hosts: ci
+  become: true
+  gather_facts: true
+  vars_prompt:
+    - name: github_runner_token
+      prompt: "Registration token from GitHub (hidden)"
+      private: true
+  tasks:
+    - name: Register and start the runner
+      ansible.builtin.include_role:
+        name: ci_docker
+        tasks_from: github_register

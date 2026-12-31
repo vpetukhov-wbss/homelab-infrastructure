@@ -85,6 +85,19 @@
     wg_endpoint_ip: "{{ controller_lan_ip if ansible_connection | default('ssh') == 'local' else ansible_host }}"
   no_log: true
 
+# A machine that carried another node's role still holds that node's key until it is cleaned. The same
+# key twice would put one peer twice into every config and break the overlay for both machines.
+- name: Assert that every node of the mesh has its own key
+  ansible.builtin.assert:
+    that: >-
+      wg_mesh_hosts | map('extract', hostvars, 'wg_public_key') | list | unique | length
+      == wg_mesh_hosts | length
+    fail_msg: >-
+      Two nodes of the mesh have the same WireGuard key. Nothing was changed on any node's config. A
+      machine that carried another node's role keeps its key until it is cleaned (docs/runbooks/ci-node.md).
+    quiet: true
+  run_once: true
+
 # diff: false — `--diff` would otherwise print the private key into the run output.
 - name: Template wg1.conf (full mesh)
   ansible.builtin.template:

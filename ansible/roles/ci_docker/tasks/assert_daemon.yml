@@ -1,0 +1,117 @@
+---
+# Effective state of the rootless daemon, read as the account and from /proc. Read-only.
+- name: Read the daemon's state and what Docker reports
+  ansible.builtin.command:
+    argv: "{{ ci_docker_as_ci + ['sh', '-c', 'systemctl --user is-active ' ~ ci_docker_daemon_unit ~ '; docker info --format json'] }}"
+  register: ci_docker_info_raw
+  changed_when: false
+  check_mode: false
+
+- name: Read the daemon stack's command lines
+  ansible.builtin.shell:
+    cmd: |
+      set -o pipefail
+      for name in rootlesskit slirp4netns; do
+        for pid in $(pgrep -u {{ ci_docker_uid }} -x "$name"); do
+          printf '%s %s: ' "$name" "$pid"; tr '\0' ' ' < /proc/$pid/cmdline; echo
+        done
+      done
+    executable: /bin/bash
+  register: ci_docker_cmdlines
+  changed_when: false   # read-only probe
+  check_mode: false
+
+- name: Read the dockerd command line
+  ansible.builtin.shell:
+    cmd: |
+      set -o pipefail
+      for pid in $(pgrep -u {{ ci_docker_uid }} -x dockerd); do tr '\0' ' ' < /proc/$pid/cmdline; echo; done
+    executable: /bin/bash
+  register: ci_docker_dockerd_cmd
+  changed_when: false   # read-only probe
+  check_mode: false
+
+- name: Read the TCP listeners owned by the account (host namespace)
+  ansible.builtin.shell:
+    cmd: |
+      set -o pipefail
+      ss -ltnHe | grep -E 'uid:{{ ci_docker_uid }}( |$)' || true
+    executable: /bin/bash
+  register: ci_docker_listeners
+  changed_when: false   # read-only probe
+  check_mode: false
+
+# The account may shadow the unit from ~/.config/systemd/user or add drop-ins: the loaded unit
+# must be the root-owned file, with nothing added.
+- name: Read which unit file systemd loaded for the daemon
+  ansible.builtin.command:
+    argv: "{{ ci_docker_as_ci + ['systemctl', '--user', 'show', ci_docker_daemon_unit, '-p', 'FragmentPath', '-p', 'DropInPaths'] }}"
+  register: ci_docker_unit_show
+  changed_when: false
+  check_mode: false
+
+# On Ubuntu 22.04 /etc/xdg/systemd/user is a link to /etc/systemd/user, and the user manager (systemd
+# 249) reports the unit through the link.
+- name: Resolve the two names of the user units' directory
+  ansible.builtin.command: readlink -f {{ ci_docker_user_unit_dir }} /etc/xdg/systemd/user
+  register: ci_docker_unit_dirs
+  changed_when: false
+  check_mode: false
+
+- name: Read the root daemon's containers again
+  ansible.builtin.command: docker ps -aq --no-trunc
+  register: ci_docker_root_after
+  changed_when: false
+  check_mode: false
+
+- name: Read the user manager's dependencies
+  ansible.builtin.systemd_service:
+    name: "{{ ci_docker_manager_unit }}"
+  register: ci_docker_manager_show
+  check_mode: false
+
+- name: Assert the daemon is rootless, on cgroup v2, with limit support, and unreachable from outside
+  vars:
+    ci_docker_info: "{{ ci_docker_info_raw.stdout_lines[-1] | from_json }}"
+    ci_docker_cmd_text: "{{ ci_docker_cmdlines.stdout }}"
+    ci_docker_cmd_dockerd: "{{ ci_docker_dockerd_cmd.stdout }}"
+  ansible.builtin.assert:
+    that:
+      - ci_docker_info_raw.stdout_lines[0] == 'active'
+      - ci_docker_info.SecurityOptions | select('search', 'name=rootless') | list | length == 1
+      - ci_docker_info.CgroupVersion | string == '2'
+      - ci_docker_info.Driver in ci_docker_allowed_storage_drivers
+      - ci_docker_info.DockerRootDir == ci_docker_data_root
+      # "No cpu limit support" means cpu was not delegated: --cpus would be ignored silently.
+      - ci_docker_info.Warnings | default([], true) | select('search', 'No (cpu|memory|pids) limit support') | list | length == 0
+      - ci_docker_info_raw.stdout is not search('No cpu limit support')
+      # rootlesskit and slirp4netns run with the pinned flags (the script reads the DOCKERD_ROOTLESS_* variables).
+      - ci_docker_cmd_text is search('rootlesskit [^\n]*--net=' ~ ci_docker_net_driver)
+      - ci_docker_cmd_text is search('rootlesskit [^\n]*--port-driver=' ~ ci_docker_port_driver)
+      - ci_docker_cmd_text is search('rootlesskit [^\n]*--slirp4netns-sandbox=' ~ ci_docker_slirp_sandbox)
+      - ci_docker_cmd_text is search('rootlesskit [^\n]*--slirp4netns-seccomp=' ~ ci_docker_slirp_seccomp)
+      - (ci_docker_disable_host_loopback == 'true') == (ci_docker_cmd_text is search('rootlesskit [^\n]*--disable-host-loopback'))
+      - ci_docker_cmd_text is search('slirp4netns [^\n]*--disable-host-loopback') or ci_docker_disable_host_loopback != 'true'
+      - ci_docker_cmd_text is search('slirp4netns [^\n]*--enable-sandbox') or ci_docker_slirp_sandbox != 'true'
+      - ci_docker_cmd_text is search('slirp4netns [^\n]*--enable-seccomp') or ci_docker_slirp_seccomp != 'true'
+      - ci_docker_cmd_dockerd is search('--config-file=' ~ ci_docker_conf_dir ~ '/daemon.json')
+      - ci_docker_unit_show.stdout_lines | length == 2
+      - "'DropInPaths=' in ci_docker_unit_show.stdout_lines"
+      - >-
+        (ci_docker_unit_show.stdout_lines | reject('equalto', 'DropInPaths=') | first) in
+        ([ci_docker_user_unit_dir]
+         + (['/etc/xdg/systemd/user'] if ci_docker_unit_dirs.stdout_lines | unique | length == 1 else []))
+        | map('regex_replace', '^(.*)$', 'FragmentPath=\\1/' ~ ci_docker_daemon_unit) | list
+      # Nothing of the account listens in the host namespace (port driver none).
+      - ci_docker_listeners.stdout | trim | length == 0 or ci_docker_port_driver != 'none'
+      # The stage touched nothing in the root daemon.
+      - ci_docker_root_before.stdout_lines | sort == ci_docker_root_after.stdout_lines | sort
+      # The user manager cannot start without the guard.
+      - ci_docker_guard_unit in ci_docker_manager_show.status.Requires.split()
+      - ci_docker_guard_unit in ci_docker_manager_show.status.After.split()
+    fail_msg: >-
+      The rootless daemon is not in the intended state. docker info warnings:
+      {{ (ci_docker_info_raw.stdout_lines[-1] | from_json).Warnings | default([], true) }};
+      command lines: {{ ci_docker_cmdlines.stdout_lines | join(' | ') }};
+      listeners of uid {{ ci_docker_uid }}: {{ ci_docker_listeners.stdout_lines | join(' | ') }}
+    success_msg: Rootless daemon verified (info, command lines, listeners, root daemon untouched)

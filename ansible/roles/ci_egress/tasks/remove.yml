@@ -1,0 +1,113 @@
+---
+# Rollback of the guard. Disruptive: the CI account's traffic is unfiltered afterwards. The
+# script refuses while user@<uid> or any process of the account runs, so the order is:
+# stop the runner and user@<uid> first (ci_docker's stop), then this.
+# Reached through playbooks/ci-egress-remove.yml (import_role ... tasks_from: remove); no other
+# play includes this file. It needs -e ci_egress_remove_confirmed=true, so that a plain run of
+# that playbook cannot do it, and it FAILS (never exits green having done nothing) without it.
+- name: Refuse unless confirmed
+  ansible.builtin.assert:
+    that: ci_egress_remove_confirmed | default(false) | bool
+    fail_msg: >-
+      Removing the CI egress guard leaves the CI account's traffic unfiltered. Stop the runner and the
+      user manager first (sudo systemctl stop user@{{ ci_egress_uid }}.service on the node), then run
+      this playbook again with -e ci_egress_remove_confirmed=true
+    quiet: true
+  tags: [ci_egress_remove, disruptive]
+
+# The script has the uid baked in at install time; removing the guard of another uid than the
+# one this play was told about would report success for the wrong account.
+- name: Assert the installed script guards the expected uid
+  ansible.builtin.command:
+    argv: [grep, -qx, "readonly CI_UID=\"{{ ci_egress_uid }}\"", "{{ ci_egress_script }}"]
+  changed_when: false
+  failed_when: ci_egress_uid_check.rc != 0
+  register: ci_egress_uid_check
+  check_mode: false
+  become: true
+  tags: [ci_egress_remove, disruptive]
+
+# The timer is only STOPPED while the removal runs, and disabled after it succeeded: `remove`
+# refuses while user@<uid> or a process of the account runs (the documented normal refusal),
+# and a refusal must leave the self-repair timer as it was, enabled across a reboot.
+- name: Remove the guard (timer stopped meanwhile, restored if the removal refuses)
+  when: not ansible_check_mode
+  tags: [ci_egress_remove, disruptive]
+  block:
+    - name: Stop the recheck first (it would put the rules back)
+      ansible.builtin.systemd:
+        name: "{{ ci_egress_check_unit }}.timer"
+        state: stopped
+      become: true
+
+    - name: Remove the rules (the script refuses while the daemon runs)
+      ansible.builtin.command: "{{ ci_egress_script }} remove"  # the script owns the safety checks
+      become: true
+      changed_when: true
+
+    # Only after the rules are gone and user@ is not running: stopping the guard unit stops
+    # user@ (Requires=). The unit files and the user@ drop-in stay on purpose: whatever starts the
+    # CI user manager again starts the guard first.
+    - name: Stop the guard unit
+      ansible.builtin.systemd:
+        name: "{{ ci_egress_unit }}"
+        state: stopped
+      become: true
+
+    # Without this the next boot applies the rules again and the recheck timer returns: a
+    # rollback that does not survive a reboot is not a rollback. (Whatever starts user@<uid>
+    # still pulls the guard in through the drop-in's Requires=.)
+    - name: Disable the recheck timer and the guard unit (the guard is removed)
+      ansible.builtin.systemd:
+        name: "{{ item }}"
+        enabled: false
+      loop:
+        - "{{ ci_egress_check_unit }}.timer"
+        - "{{ ci_egress_unit }}"
+      become: true
+  rescue:
+    - name: Put the recheck timer back (the guard is still installed)
+      ansible.builtin.systemd:
+        name: "{{ ci_egress_check_unit }}.timer"
+        state: started
+      become: true
+
+    - name: Report the refusal
+      ansible.builtin.fail:
+        msg: >-
+          The guard was not removed (see the failed task above; the usual cause is user@{{ ci_egress_uid }}
+          or a process of the account still running). The recheck timer was started again.
+
+# A re-install after a rollback must be proven by a new reboot (contract K4): the old record
+# would satisfy "rebooted since the install" for a guard that is installed again.
+- name: Delete the first-install boot record
+  ansible.builtin.file:
+    path: "{{ ci_egress_boot_id_file }}"
+    state: absent
+  become: true
+  tags: [ci_egress_remove, disruptive]
+
+- name: Remove the homelab-check drop-in (otherwise it alerts on the removed guard)
+  ansible.builtin.file:
+    path: "{{ ci_egress_checkd_dir }}/ci-egress.sh"
+    state: absent
+  become: true
+  tags: [ci_egress_remove, disruptive]
+
+- name: Assert the chain and the jumps are gone
+  ansible.builtin.command: "iptables -w -t raw -S"
+  register: ci_egress_after_remove
+  changed_when: false
+  failed_when: ci_egress_chain in ci_egress_after_remove.stdout
+  check_mode: false
+  become: true
+  tags: [ci_egress_remove, disruptive]
+
+- name: Assert the v6 DROP for the account is gone
+  ansible.builtin.command: "ip6tables -w -t raw -S OUTPUT"
+  register: ci_egress_after_remove6
+  changed_when: false
+  failed_when: "('--uid-owner ' ~ ci_egress_uid ~ ' ') in ci_egress_after_remove6.stdout"
+  check_mode: false
+  become: true
+  tags: [ci_egress_remove, disruptive]

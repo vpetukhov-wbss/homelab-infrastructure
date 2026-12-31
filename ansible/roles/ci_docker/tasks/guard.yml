@@ -1,0 +1,11 @@
+---
+# The egress guard belongs to role ci_egress (writes the rules, the units and the user@<uid>
+# Requires/After drop-in, records the install boot id for the K4 proof). It is installed BEFORE
+# linger starts user@<uid>. The role fails by itself without the Caddy lock for this host (see
+# docs/runbooks/ci-egress-guard.md).
+- name: Install the CI egress guard
+  ansible.builtin.include_role:
+    name: ci_egress
+  vars:
+    ci_egress_user: "{{ ci_docker_user }}"
+    ci_egress_uid: "{{ ci_docker_uid }}"

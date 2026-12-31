@@ -1,154 +1,35 @@
 ---
-# Gitea + Actions runner on the app/replica node. Both listeners bind the overlay.
-- name: Create stack + data directories
-  ansible.builtin.file:
-    path: "{{ item }}"
-    state: directory
-    mode: "0755"
-  loop:
-    - "{{ stack_dir }}"
-    - "{{ stack_dir }}/gitea-data"
-    - "{{ stack_dir }}/runner-data"
+# Gitea on the app/replica node. Listeners bind the overlay (see the compose template).
+# Order matters: the guard runs first and can stop everything; the upgrade sequence (tar
+# first) runs only when the guard found a pending upgrade AND it was confirmed; the core
+# tasks never change a running Gitea past a pending upgrade without that tar; the
+# assertions read the effective state at the end.
 
-- name: Template Gitea + runner compose
-  ansible.builtin.template:
-    src: docker-compose.yml.j2
-    dest: "{{ stack_dir }}/docker-compose.yml"
-    mode: "0644"
+# tags: always on the guard and the assertions; import_tasks (static) so the tag reaches
+# every task inside. --skip-tags always can still skip them, so every later change is
+# also conditional on the guard's result (undefined counts as "upgrade pending").
+- name: Upgrade guard
+  ansible.builtin.import_tasks: upgrade_guard.yml
+  tags: [always]
 
-- name: Template the runner configuration
-  ansible.builtin.template:
-    src: runner-config.yaml.j2
-    dest: "{{ stack_dir }}/runner-data/config.yaml"
-    mode: "0644"
-  register: runner_config
+# upgrade.yml and core.yml carry the SAME tag list on purpose: any --tags / --skip-tags
+# selection picks both or neither, so a tag-limited run cannot stop Gitea (upgrade.yml) and
+# skip the start (core.yml). assert.yml checks the pairing at run time as a second line.
+- name: Pre-upgrade backup and orphan removal
+  ansible.builtin.import_tasks: upgrade.yml
+  # Undefined (guard skipped) must not start the sequence: it stops Gitea.
+  when: gitea_upgrade_pending | default(false) | bool and gitea_upgrade_confirmed | default(false) | bool
+  tags: [gitea, gitea_upgrade, disruptive]
 
-- name: Start Gitea (first, so a runner token can be generated)
-  ansible.builtin.command:
-    cmd: docker compose up -d gitea
-    chdir: "{{ stack_dir }}"
-  register: gitea_up
-  changed_when: "'Started' in gitea_up.stderr or 'Created' in gitea_up.stderr"
+- name: Stack, compose and start
+  ansible.builtin.import_tasks: core.yml
+  tags: [gitea, gitea_upgrade, disruptive]
 
-- name: Wait for Gitea HTTP to come up
-  ansible.builtin.uri:
-    url: "http://{{ wg_overlay_ip }}:{{ gitea_http_port }}/api/healthz"
-    status_code: 200
-  register: gitea_health
-  until: gitea_health.status == 200
-  retries: 30
-  delay: 5
+- name: Assert the effective state
+  ansible.builtin.import_tasks: assert.yml
+  tags: [always]
 
-- name: Check whether the runner is already registered
-  ansible.builtin.stat:
-    path: "{{ stack_dir }}/runner-data/.runner"
-  register: runner_registered
-
-- name: Generate a runner registration token (Gitea CLI)
-  ansible.builtin.command:
-    # -u git: docker exec lands as root, and Gitea refuses to run as root
-    # ("Gitea is not supposed to be run as root"), so the CLI must drop to its own user.
-    cmd: docker exec -u git gitea gitea --work-path /data actions generate-runner-token
-  register: runner_token
-  changed_when: false
-  when: not runner_registered.stat.exists
-  no_log: true   # the token registers a runner; -v would print it
-
-- name: Register the act_runner (one-time)
-  ansible.builtin.command:
-    # Two non-obvious requirements here.
-    # -w /data: `register` writes its .runner credential file into the CURRENT
-    # directory, not into /data. Without this the command reports success, writes
-    # nothing the daemon can find, and act_runner then loops on "token is empty".
-    # --entrypoint act_runner is required: the image's default entrypoint is
-    # `/sbin/tini -- run.sh`, a wrapper that configures itself from environment
-    # variables and ignores CLI flags entirely. Passing --instance to it produces
-    # "instance address is empty" and an endless retry loop.
-    # --network: register over the compose network, the same path the daemon uses.
-    cmd: >
-      docker run --rm
-      --network {{ stack_dir | basename }}_default
-      --entrypoint act_runner
-      -w /data
-      -v {{ stack_dir }}/runner-data:/data
-      {{ gitea_runner_image }}
-      register --no-interactive
-      --instance {{ gitea_runner_instance_url }}
-      --token {{ runner_token.stdout | trim }}
-      --name {{ inventory_hostname }}-runner
-      --labels {{ gitea_runner_labels | join(',') }}
-  when: not runner_registered.stat.exists
-  changed_when: true   # it runs only when there is no registration, and then it makes one
-  no_log: true
-
-# An existing registration stores the instance address in .runner; repoint it rather
-# than burning a new registration token.
-- name: Point an existing registration at the compose-network address
-  ansible.builtin.replace:
-    path: "{{ stack_dir }}/runner-data/.runner"
-    regexp: '"address":\s*"[^"]*"'
-    replace: '"address": "{{ gitea_runner_instance_url }}"'
-  become: true
-  diff: false
-  register: runner_address
-
-# .runner holds the runner's credential token.
-- name: Restrict the runner credential file
-  ansible.builtin.file:
-    path: "{{ stack_dir }}/runner-data/.runner"
-    owner: root
-    group: root
-    mode: "0600"
-  become: true
-
-- name: Start the act_runner
-  ansible.builtin.command:
-    cmd: docker compose up -d act_runner
-    chdir: "{{ stack_dir }}"
-  register: runner_up
-  changed_when: "'Started' in runner_up.stderr or 'Created' in runner_up.stderr"
-
-# compose only recreates on a definition change; config/.runner edits need a restart.
-- name: Restart the runner when its config or address changed
-  ansible.builtin.command:
-    cmd: docker restart act_runner
-  when: runner_config.changed or runner_address.changed
-  changed_when: true
-
-# Verify the effective state: a crash-looping runner looks "Up" for a few seconds.
-# Look at the logs since the container's CURRENT start: on an unchanged re-run the
-# runner was not restarted, so there is no recent declare line to find.
-# The checks below only read, so they also run in check mode, where a skipped command
-# would otherwise leave nothing to test and fail after every retry.
-- name: Wait until the runner has declared itself to Gitea
-  ansible.builtin.shell:
-    cmd: >
-      set -o pipefail;
-      docker logs --since "$(docker inspect -f '{{ "{{" }}.State.StartedAt{{ "}}" }}' act_runner)" act_runner 2>&1
-      | grep -c 'declare successfully' || true
-    executable: /bin/bash
-  register: runner_declared
-  until: runner_declared.stdout | int > 0
-  retries: 20
-  delay: 3
-  changed_when: false
-  check_mode: false
-
-- name: Read the runner restart count
-  ansible.builtin.command:
-    cmd: docker inspect -f '{{ "{{" }}.RestartCount{{ "}}" }}' act_runner
-  register: runner_restarts_before
-  changed_when: false
-  check_mode: false
-
-- name: Give a crash loop time to show itself
-  ansible.builtin.pause:
-    seconds: 30
-
-- name: Assert the runner is stable
-  ansible.builtin.command:
-    cmd: docker inspect -f '{{ "{{" }}.RestartCount{{ "}}" }} {{ "{{" }}.State.Status{{ "}}" }}' act_runner
-  register: runner_restarts_after
-  changed_when: false
-  check_mode: false
-  failed_when: runner_restarts_after.stdout != (runner_restarts_before.stdout ~ ' running')
+- name: Homelab-check drop-in
+  ansible.builtin.include_tasks: monitoring.yml
+  when: gitea_monitor_enabled | default(false) | bool
+  tags: [gitea_monitoring]

@@ -1,0 +1,110 @@
+---
+# homelab-check drop-in (contract K3) plus the timer that feeds its disk reading. The role makes
+# the directory itself: it must not depend on the alerts role having run first. The DB-based
+# ci:runner-offline belongs to the gitea role.
+- name: Make sure the drop-in and state directories exist
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: "{{ ci_docker_checkd_dir }}", mode: "0700"}
+    - {path: "{{ ci_docker_state_dir }}", mode: "0755"}
+    - {path: "{{ ci_docker_disk_script | dirname }}", mode: "0755"}   # not there on 22.04
+
+- name: Install the data-root measurement script
+  ansible.builtin.copy:
+    src: ci-docker-disk-measure.sh
+    dest: "{{ ci_docker_disk_script }}"
+    owner: root
+    group: root
+    mode: "0755"
+    validate: "bash -n %s"
+  when: ci_docker_monitor_enabled | bool
+
+# The marker says when monitoring was installed: the drop-in raises ci:probe when no reading
+# exists and the marker is older than the staleness limit. Created once (force: false), so a
+# measurement that never succeeds cannot hide behind a fresh marker.
+- name: Mark when the disk monitoring was installed
+  ansible.builtin.copy:
+    content: ""
+    dest: "{{ ci_docker_state_dir }}/ci-disk.installed"
+    owner: root
+    group: root
+    mode: "0644"
+    force: false
+  register: ci_docker_disk_marker
+  when: ci_docker_monitor_enabled | bool
+
+- name: Template the measurement service and timer
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item | replace('ci-docker-disk', 'homelab-ci-disk') }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [ci-docker-disk.service, ci-docker-disk.timer]
+  register: ci_docker_disk_units
+  notify: Reload systemd
+  when: ci_docker_monitor_enabled | bool
+
+- name: Pick the units up
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable the measurement timer
+  ansible.builtin.systemd_service:
+    name: homelab-ci-disk.timer
+    enabled: true
+    state: started
+  when: ci_docker_monitor_enabled | bool
+
+# First reading now instead of at the next slot; --no-block so that the play does not wait for a
+# walk of the disk.
+- name: Take the first measurement in the background
+  ansible.builtin.command: systemctl start --no-block homelab-ci-disk.service  # noqa: command-instead-of-module
+  changed_when: true
+  when:
+    - ci_docker_monitor_enabled | bool
+    - ci_docker_disk_marker is changed or ci_docker_disk_units is changed
+    - not ansible_check_mode
+
+- name: Install the CI drop-in
+  ansible.builtin.template:
+    src: ci-docker.sh.j2
+    dest: "{{ ci_docker_checkd_dir }}/ci-docker.sh"
+    owner: root
+    group: root
+    mode: "0700"
+    validate: "bash -n %s"
+  when: ci_docker_monitor_enabled | bool
+
+- name: Look for the measurement timer when monitoring is switched off
+  ansible.builtin.stat:
+    path: /etc/systemd/system/homelab-ci-disk.timer
+  register: ci_docker_disk_timer_unit
+  when: not (ci_docker_monitor_enabled | bool)
+
+- name: Stop the measurement timer when monitoring is switched off
+  ansible.builtin.systemd_service:
+    name: homelab-ci-disk.timer
+    enabled: false
+    state: stopped
+  when:
+    - not (ci_docker_monitor_enabled | bool)
+    - ci_docker_disk_timer_unit.stat.exists
+
+- name: Remove the CI monitoring files when it is switched off
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - "{{ ci_docker_checkd_dir }}/ci-docker.sh"
+    - /etc/systemd/system/homelab-ci-disk.timer
+    - /etc/systemd/system/homelab-ci-disk.service
+    - "{{ ci_docker_disk_script }}"
+    - "{{ ci_docker_state_dir }}/ci-disk"
+    - "{{ ci_docker_state_dir }}/ci-disk.installed"
+  when: not (ci_docker_monitor_enabled | bool)
+  notify: Reload systemd

@@ -1,0 +1,36 @@
+#!/bin/bash
+# Managed by Ansible (homelab), role ci_egress. A homelab-check drop-in (contract K3): run
+# by homelab-check as a subprocess, one KEY|MESSAGE line per problem.
+#   ci:guard        the CI egress guard is missing, changed or its unit is not active
+#   ci:dns          the host's first nameserver is not the one address the guard allows (jobs
+#                   would lose DNS; the fix is to change the guard on purpose, never to widen it)
+#   ci:guard-probe  this drop-in could not find out (a missing answer must never look healthy)
+S={{ ci_egress_script }}
+UNIT={{ ci_egress_unit }}
+if [ ! -x "$S" ]; then
+  echo "ci:guard-probe|$S is missing or not executable: the guard cannot be checked"
+  exit 0
+fi
+reason=$(timeout 45 "$S" check 2>&1)
+rc=$?
+msg=""
+if [ "$rc" = 124 ]; then
+  echo "ci:guard-probe|homelab-ci-egress check timed out"
+  exit 0
+elif [ "$rc" -ne 0 ]; then
+  msg="rules: $reason"
+fi
+if ! systemctl is-active --quiet "$UNIT"; then
+  msg="${msg:+$msg; }$UNIT is not active"
+fi
+# slirp4netns forwards job DNS to the first nameserver of resolv.conf: it must be the stub.
+ns=$(awk '$1 == "nameserver" {print $2; exit}' /etc/resolv.conf 2>/dev/null | tr -cd '0-9A-Fa-f:.') || ns=""
+if [ "$ns" != "{{ ci_egress_dns_stub }}" ]; then
+  echo "ci:dns|CI egress guard allows only {{ ci_egress_dns_stub }} as resolver, but the first nameserver is '${ns:-none}': job DNS is dropped"
+fi
+if [ -n "$msg" ]; then
+  # One line, at most 300 characters (the loader rejects anything else).
+  msg=$(printf '%s' "CI egress guard: $msg" | tr '\r\n' '  ' | cut -c1-290)
+  echo "ci:guard|$msg"
+fi
+exit 0

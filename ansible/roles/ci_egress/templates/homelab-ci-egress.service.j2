@@ -1,0 +1,27 @@
+# Managed by Ansible (homelab), role ci_egress. PLANNED, NOT YET APPLIED.
+[Unit]
+Description=Homelab CI egress guard (deny private destinations to uid {{ ci_egress_uid }})
+Documentation=file:///usr/local/sbin/homelab-ci-egress
+# Ordering, not just presence. The only way a process of the CI account can exist at boot is
+# its lingering user manager, user@{{ ci_egress_uid }}.service (systemd-logind starts it; nobody
+# logs in as this account). That unit is ordered after this one AND requires it (drop-in
+# user@{{ ci_egress_uid }}.service.d/10-egress.conf): no guard, no user manager, no daemon, no job.
+# The default dependencies put this unit after sysinit.target, which is where
+# systemd-modules-load has already loaded xt_owner (the script also modprobes it); no network
+# is needed to install an OUTPUT filter, so network-pre.target is not waited for.
+Before=user@{{ ci_egress_uid }}.service user-runtime-dir@{{ ci_egress_uid }}.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart={{ ci_egress_script }} apply
+# `systemctl reload` re-applies without touching user@: a RESTART of this unit restarts
+# every unit that requires it, that is the CI user manager and the daemon under it.
+ExecReload={{ ci_egress_script }} apply
+TimeoutStartSec=60
+# No ExecStop that removes rules, on purpose: stopping this unit stops user@{{ ci_egress_uid }}
+# (Requires=), and the rules must outlive the daemon. Removal is a deliberate act:
+# `homelab-ci-egress remove`.
+
+[Install]
+WantedBy=multi-user.target

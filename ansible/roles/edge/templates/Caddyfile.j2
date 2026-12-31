@@ -110,9 +110,34 @@
 
 # --- Private: the overlay only ----------------------------------------------------------
 *.{{ homelab_names }}:8443 {
+{# NOTE: the rendered comment below overstates what the bare abort does. A bare `abort` runs
+   after every handle block, so it does NOT stop a name that has a handler (measured on the
+   pinned Caddy build: a request from outside the ranges with a vault Host was served). The
+   real barrier is the listener bind address plus the raw overlay guard. The fix is
+   `handle @outside_overlay { abort }` as the first handler, as a separate change with its own
+   live test; the rendered text is left alone here only so that a normal edge run does not
+   restart Caddy for a comment. #}
 	# The listener is on the overlay address already; this is the second lock.
 	@outside_overlay not remote_ip {{ wg_overlay_cidr }} {{ wg_remote_cidr }}
 	abort @outside_overlay
+{% if edge_git_only_hosts | length > 0 %}
+
+	# Hosts that run code of third parties (the CI runner's node) reach this listener as their
+	# overlay address and may open the git name only: every other name is closed for them.
+	# Decided on the Host header, the same value the site handlers below match on. It is a
+	# handle block, written before them, and NOT a bare abort: Caddy sorts directives, and a
+	# bare abort runs after every handle block, so for a name that has a handler it would
+	# never run (measured on Caddy 2.11.9). Handle blocks keep their written order and the
+	# first match wins.
+	@git_only_client {
+		remote_ip{% for h in edge_git_only_hosts %} {{ hostvars[h].wg_overlay_ip }}{% endfor %}
+
+		not host git.{{ homelab_names }}
+	}
+	handle @git_only_client {
+		abort
+	}
+{% endif %}
 
 {% for site in edge_private_sites %}
 	@{{ site.name }} host {{ site.name }}.{{ homelab_names }}

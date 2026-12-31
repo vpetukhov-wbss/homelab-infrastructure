@@ -1,0 +1,30 @@
+---
+# PLANNED, NOT YET APPLIED. Rollback of the CI egress guard (Gitea-migration plan, step 0.4).
+# The guard's removal task file is reached only from here; before this playbook existed the
+# documented `--tags ci_egress_remove` selected zero tasks and ended green with the guard in place.
+#
+#   ansible-playbook playbooks/ci-egress-remove.yml --limit <ci host> -e ci_egress_remove_confirmed=true
+#
+# Disruptive: afterwards the CI account's traffic is unfiltered. Stop the runner and the CI user
+# manager first (docs/runbooks/ci-egress-guard.md, "Rollback of the guard"): the script refuses
+# while user@<uid> or any process of the account runs. Without the -e flag the play FAILS with the
+# instruction; it never exits green having done nothing.
+#
+# Not in site.yml, on purpose: a full run must never be able to remove a guard.
+- name: Remove the CI egress guard
+  hosts: ci
+  become: true
+  gather_facts: false
+  # The role's required inputs. The account and uid are ci_docker's (contract K2); ci_docker's
+  # role defaults are not visible to a playbook, so the uid default is repeated here and an
+  # inventory override of ci_docker_uid is honoured, as it is by the role that installed the guard.
+  vars:
+    ci_egress_user: "{{ ci_docker_user | default('ci') }}"
+    ci_egress_uid: "{{ ci_docker_uid | default(1200) }}"
+  tasks:
+    # import_role (static): `--list-tasks` shows the real tasks. include_role would show one line
+    # and hide an unreachable or empty file again.
+    - name: Remove the guard (tasks_from remove)
+      ansible.builtin.import_role:
+        name: ci_egress
+        tasks_from: remove

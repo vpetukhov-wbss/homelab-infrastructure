@@ -1,0 +1,12 @@
+# Managed by Ansible (homelab), role ci_egress. PLANNED, NOT YET APPLIED.
+[Unit]
+Description=Homelab CI egress guard recheck, every minute
+
+[Timer]
+# The guard unit installs the rules at boot; the first recheck comes after the boot settles.
+OnBootSec=3min
+OnUnitActiveSec=1min
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

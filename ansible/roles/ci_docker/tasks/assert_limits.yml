@@ -1,0 +1,33 @@
+---
+# The cgroup files are what the kernel enforces: systemctl show only says what was asked for.
+- name: Read the slice's cgroup files
+  ansible.builtin.shell:
+    cmd: |
+      set -o pipefail
+      cd {{ ci_docker_cgroup | quote }}
+      for f in memory.max memory.high memory.swap.max cpu.max pids.max; do echo "$f=$(tr '\n' ' ' < $f)"; done
+      echo "io.max=$(tr '\n' ' ' < io.max)"
+      echo "controllers=$(tr '\n' ' ' < {{ ci_docker_manager_unit | quote }}/cgroup.controllers)"
+    executable: /bin/bash
+  register: ci_docker_cg_raw
+  changed_when: false   # read-only probe
+  check_mode: false
+
+- name: Assert the limits the kernel enforces
+  vars:
+    ci_docker_cg: "{{ dict(ci_docker_cg_raw.stdout_lines | map('split', '=', 1) | list) }}"
+    ci_docker_cg_io: "{{ ci_docker_cg['io.max'].split() }}"
+  ansible.builtin.assert:
+    that:
+      - ci_docker_cg['memory.max'] | trim | int == ci_docker_slice_memory_max_mib | int * 1048576
+      - ci_docker_cg['memory.high'] | trim | int == ci_docker_slice_memory_high_mib | int * 1048576
+      - ci_docker_cg['memory.swap.max'] | trim | int == ci_docker_slice_swap_max | int
+      - ci_docker_cg['pids.max'] | trim | int == ci_docker_slice_tasks_max | int
+      - ci_docker_cg['cpu.max'].split()[0] | int == ci_docker_slice_cpu_quota_pct | int * 1000
+      - ci_docker_cg_io | select('match', '^' ~ ci_docker_io_majmin ~ '$') | list | length == 1
+      - ci_docker_cg_io | select('match', '^rbps=' ~ (ci_docker_io_read_mib | int * 1048576) ~ '$') | list | length == 1
+      - ci_docker_cg_io | select('match', '^wbps=' ~ (ci_docker_io_write_mib | int * 1048576) ~ '$') | list | length == 1
+      # Delegated to the user manager: without cpu and io, --cpus and --memory of a job are ignored.
+      - (['cpu', 'io', 'memory', 'pids'] | difference(ci_docker_cg['controllers'].split())) | length == 0
+    fail_msg: "The kernel enforces something else than intended: {{ ci_docker_cg_raw.stdout_lines | join(' | ') }}"
+    success_msg: memory, swap, cpu, pids and io limits and the delegated controllers verified in the cgroup

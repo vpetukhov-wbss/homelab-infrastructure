@@ -1,0 +1,69 @@
+---
+# Planned, not yet applied. Stage gate (contract K1): nothing happens until staged.
+#   none: print one line and end
+#   org:  the machine accounts (CLI) and the organisation + deployers team (API)
+#   migrate: Phase 1 (docs/runbooks/gitea-migration.md): migrate, protect and verify the
+#         repositories of gitea_repos_list, one run per repository (-e gitea_repos_only=<name>).
+#         Run it only through playbooks/gitea-migrate.yml, which asks for the GitHub token.
+gitea_repos_stage: none
+
+# Where the CLI and the API are reached. Variables, so a rehearsal can point the same
+# tasks at a throwaway container.
+gitea_repos_container: gitea
+gitea_repos_api: "http://{{ wg_overlay_ip }}:{{ gitea_http_port | default(3000) }}/api/v1"
+gitea_repos_config: /data/gitea/conf/app.ini
+
+# The two machine accounts (K2). The deployer is a restricted, non-admin Bot that can only
+# read what its team grants; the provisioner is a regular non-admin user that owns the org.
+gitea_repos_deployer: homelab-deployer
+gitea_repos_provisioner: homelab-provisioner
+# Non-routable placeholder domain: never the owner's.
+gitea_repos_email_domain: gitea.invalid
+
+# repo.actions (read) is required next to repo.code: without it /actions/runs answers
+# with an error for the deployer. Everything else stays off.
+gitea_repos_team: deployers
+gitea_repos_team_units:
+  repo.code: read
+  repo.actions: read
+
+# --- stage migrate (planned, not yet applied) --------------------------------------------------
+# One entry per repository (contract K5; the real list is in the git-ignored inventory, the
+# shape is documented in inventory/hosts.example.yml):
+#   - {name: <repository name in Gitea>, github: <owner/name on GitHub>, private: <bool>,
+#      lfs: <bool, default false>, branches: [<protected branches>, default [main]]}
+gitea_repos_list: []
+# The owner's Gitea user: the only user allowed to push to a protected branch.
+gitea_repos_owner_user: ""
+# Which repository this run handles: a name from the list, a comma-separated short batch, or
+# "all" (refused unless gitea_repos_confirm_all is true). The token lives as long as the run.
+gitea_repos_only: ""
+gitea_repos_confirm_all: false
+# New repositories start with Actions, issues and pull requests off (decision 1). An existing
+# repository is never switched off silently, because the CI stage turns Actions on on purpose and
+# a later run must not undo that. An existing repository with units on FAILS the run unless one
+# of these is set. After a run that migrated but failed before the switch-off, re-run with
+# enforce_units=true (only while the CI is not enabled). Once the CI stage enabled Actions on
+# purpose, re-runs of this stage need keep_units=true (the CI stage sets it).
+gitea_repos_enforce_units: false
+gitea_repos_keep_units: false
+# The migration is one synchronous request. A shorter client timeout leaves a half repository
+# and a 409 on retry, so the existence check is a GET, never a repeated POST.
+gitea_repos_migrate_timeout: 3600
+# Where the token is sent. Fixed on purpose: the token goes to Gitea in the request body and to
+# these hosts only. A rehearsal may point them at a stub with gitea_repos_allow_test_endpoints.
+gitea_repos_github_clone_base: https://github.com
+gitea_repos_github_api: https://api.github.com
+gitea_repos_github_ls_base: "{{ gitea_repos_github_clone_base }}"
+gitea_repos_allow_test_endpoints: false
+# Git over HTTP on the overlay address, for the controller's ls-remote with the deployer token.
+gitea_repos_git_base: "{{ gitea_repos_api | regex_replace('/api/v1$', '') }}"
+# Paths inside the Gitea container (the official image keeps repositories under /data/git).
+gitea_repos_repo_root: /data/git/repositories
+gitea_repos_db_files: [/data/gitea/gitea.db, /data/gitea/gitea.db-wal]
+# git fsck reads the whole repository: on the spinning disk of node3 that is minutes for a
+# large one. connectivity-only is the default; drop the argument for the full check.
+gitea_repos_fsck_timeout: 900
+gitea_repos_fsck_args: [--connectivity-only]
+gitea_repos_lsremote_timeout: 180
+gitea_repos_release_pages_max: 20

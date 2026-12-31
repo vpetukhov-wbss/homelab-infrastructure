@@ -1,0 +1,12 @@
+# Managed by Ansible (homelab), role ci_docker. PLANNED, NOT YET APPLIED.
+[Unit]
+Description=Weekly cleanup of the CI rootless Docker daemon
+
+[Timer]
+OnCalendar={{ ci_docker_cleanup_calendar }}
+RandomizedDelaySec=30min
+# No catch-up at boot: a run right after a reboot would hit the disk together with the standby.
+Persistent=false
+
+[Install]
+WantedBy=timers.target

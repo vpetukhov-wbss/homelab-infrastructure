@@ -1,0 +1,36 @@
+---
+# One authenticated call to the Gitea API, shared by this stage and the planned Phase 1
+# ones. In: gitea_repos_call_method, gitea_repos_call_path, gitea_repos_call_ok (status
+# codes that are not failures), optional gitea_repos_call_body. Out: gitea_repos_last
+# (.status, .json). The token is in a header (never the URL or argv) and every task that
+# holds it has no_log. Reads run in check mode, writes do not.
+- name: "Gitea API call {{ gitea_repos_call_method ~ ' ' ~ gitea_repos_call_path }}"
+  ansible.builtin.uri:
+    url: "{{ gitea_repos_api }}{{ gitea_repos_call_path }}"
+    method: "{{ gitea_repos_call_method }}"
+    headers:
+      Authorization: "token {{ vault_gitea_provisioner_token }}"
+    body_format: json
+    body: "{{ gitea_repos_call_body | default(omit) }}"
+    status_code: "{{ gitea_repos_call_ok }}"
+    return_content: true
+    timeout: 20
+  register: gitea_repos_last
+  check_mode: "{{ ansible_check_mode if gitea_repos_call_method != 'GET' else false }}"
+  # The status is judged by the task below. A failure of this task would hide even the status
+  # code (no_log: "output has been hidden"), and the first live run would fail blind.
+  failed_when: false
+  changed_when: gitea_repos_call_method != 'GET' and gitea_repos_last.status in [200, 201, 204]
+  no_log: true
+
+# Shows the status and the module's own one-line message, never Gitea's reply (it can carry
+# account data) and never the request (it carries the token in a header).
+- name: "Check the answer to {{ gitea_repos_call_method ~ ' ' ~ gitea_repos_call_path }}"
+  ansible.builtin.assert:
+    that: gitea_repos_last.skipped | default(false) or (gitea_repos_last.status | default(-1) | int) in gitea_repos_call_ok
+    fail_msg: >-
+      {{ gitea_repos_call_method }} {{ gitea_repos_call_path }} answered HTTP
+      {{ gitea_repos_last.status | default('nothing') }}, expected one of {{ gitea_repos_call_ok }}.
+      401 is a wrong or revoked token, 403 a missing scope, 422 a refused name, -1 no connection.
+      {{ gitea_repos_last.msg | default('') | truncate(160) }}
+    quiet: true

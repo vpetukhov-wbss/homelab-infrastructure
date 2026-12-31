@@ -1,0 +1,340 @@
+---
+# Turns the former gateway machine into a clean CI node without a reinstall (the owner's decision,
+# 2026-12-29). DISRUPTIVE AND ONE WAY: it deletes what the gateway move left on the machine for a
+# rollback (Vault, the certificates, SFTP, the backups, wg1's key), so there is no way back to it.
+# It refuses unless the new gateway has made a nightly backup since the move and that backup is on
+# its USB stick, and on a machine that already has its own overlay key or the CI role's files.
+# Runbook: docs/runbooks/ci-node.md.
+#
+#   ansible-playbook playbooks/ci-node-clean.yml -e ci_node_clean_confirmed=true
+#   ... -e ci_node_clean_old_data=true   also removes what the move did not take: the old data under
+#                                        ci_node_old_data_dir, ci_node_old_files and every volume of
+#                                        the root Docker that is not of the gateway's stacks. Decide
+#                                        BEFORE the run: the play refuses a second one.
+#
+# Run it BEFORE overlay.yml: the machine still holds the gateway's WireGuard key, and the mesh would
+# break with the same key twice. Not in site.yml, on purpose.
+
+- name: Prove that the old gateway may be cleaned
+  hosts: ci
+  become: true
+  gather_facts: true
+  any_errors_fatal: true
+  vars:
+    gateway: node1-gateway
+    gateway_address: "{{ hostvars[gateway].lan_address.split('/')[0] }}"
+    backup_dir_here: "/home/{{ ansible_user }}/backups"
+    stick_archives: /srv/usb-backup/archives
+  tasks:
+    - name: Require the go-ahead
+      ansible.builtin.assert:
+        that: ci_node_clean_confirmed | default(false) | bool
+        fail_msg: >-
+          This deletes the old gateway's data: after it there is no rollback of the gateway move.
+          Run with -e ci_node_clean_confirmed=true (docs/runbooks/ci-node.md).
+        quiet: true
+
+    - name: Read the gateway's identity
+      ansible.builtin.setup:
+        gather_subset: [min, network]
+      delegate_to: "{{ gateway }}"
+      delegate_facts: true
+
+    - name: Require that this machine is not the gateway
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.machine_id != hostvars[gateway].ansible_facts.machine_id
+          - gateway_address not in ansible_facts.all_ipv4_addresses
+          - hostvars[gateway].wg_overlay_ip not in ansible_facts.all_ipv4_addresses
+        fail_msg: "{{ inventory_hostname }} is, or answers as, the gateway: {{ ansible_facts.all_ipv4_addresses }}"
+        quiet: true
+
+    # A second run on a node that already works for CI would delete its new overlay key and agent.
+    - name: Look for the CI role's files
+      ansible.builtin.stat:
+        path: /etc/ci-docker
+      register: ci_node_ci_files
+
+    - name: Derive the public key of the overlay key here, if there is one
+      ansible.builtin.shell:
+        cmd: |
+          set -o errexit -o pipefail
+          if [ -f /etc/wireguard/wg1.private ]; then wg pubkey < /etc/wireguard/wg1.private; fi
+        executable: /bin/bash
+      register: ci_node_key_here
+      changed_when: false
+      check_mode: false
+
+    - name: Derive the public key of the gateway's overlay key
+      ansible.builtin.shell:
+        cmd: |
+          set -o errexit -o pipefail
+          wg pubkey < /etc/wireguard/wg1.private
+        executable: /bin/bash
+      delegate_to: "{{ gateway }}"
+      register: ci_node_key_gateway
+      changed_when: false
+      check_mode: false
+
+    - name: Require that this machine has not been set up for CI yet
+      ansible.builtin.assert:
+        that:
+          - not ci_node_ci_files.stat.exists
+          - ci_node_key_here.stdout in ['', ci_node_key_gateway.stdout]
+        fail_msg: >-
+          {{ inventory_hostname }} already has its own overlay key or the CI role's files: this play only
+          cleans what the gateway move left, and would delete the new identity. Nothing to do here.
+        quiet: true
+
+    - name: Require that nothing runs here (the move stopped the containers)
+      ansible.builtin.command: docker ps --quiet
+      register: ci_node_running
+      changed_when: false
+      check_mode: false
+      failed_when: ci_node_running.rc != 0 or ci_node_running.stdout | length > 0
+
+    # A stick may stay plugged in (the play only drops its fstab line and empty mount point, and writes
+    # nothing to it), but not mounted: the mount point is about to be removed.
+    - name: Require that the backup stick is not mounted here
+      ansible.builtin.command: findmnt --source LABEL=HLBACKUP
+      register: ci_node_stick_mounted
+      changed_when: false
+      check_mode: false
+      failed_when: ci_node_stick_mounted.rc == 0
+    - name: List the backups here
+      ansible.builtin.find:
+        paths: "{{ backup_dir_here }}"
+        patterns: homelab-*.tar.gz.enc
+      register: ci_node_backups_here
+
+    # files/ci-node-gateway-backup.sh says what counts: the unit's own last run made the archive,
+    # it is newer than this machine's newest (the move made that one) and the stick holds it.
+    - name: Require a whole nightly backup from the gateway since the move, on its stick
+      vars:
+        newest_here: "{{ ci_node_backups_here.files | map(attribute='path') | map('basename') | sort | last | default('-') }}"
+      ansible.builtin.command:
+        argv: [bash, -s, --, "{{ backup_dir_here }}", "{{ stick_archives }}", "{{ newest_here }}"]
+        stdin: "{{ lookup('ansible.builtin.file', 'ci-node-gateway-backup.sh') }}"
+      delegate_to: "{{ gateway }}"
+      changed_when: false
+      check_mode: false
+
+- name: Remove what the gateway left behind
+  hosts: ci
+  become: true
+  gather_facts: false
+  any_errors_fatal: true
+  vars:
+    ci_node_home: "/home/{{ ansible_user }}"
+    ci_node_old_data_dir: /srv/node1-data       # data from before the repository managed this machine
+    ci_node_old_files: ["{{ ci_node_home }}/sftp"]   # old files the gateway move did not take either
+    ci_node_units: [homelab-backup, homelab-ddns, homelab-usb-backup, homelab-usb-company, homelab-usb-mount]
+    ci_node_stacks: [edge, rabbitmq, sentinel]  # compose projects of the gateway: what they held has moved
+    ci_node_paths:
+      - "{{ ci_node_home }}/stacks"             # Vault, SFTP host keys, the Cloudflare token
+      - "{{ ci_node_home }}/backups"
+      - "{{ ci_node_home }}/client1_private.key"  # keys of the laptop tunnel removed on 2026-12-04
+      - "{{ ci_node_home }}/client1_public.key"
+      - "{{ ci_node_home }}/server_private.key"
+      - "{{ ci_node_home }}/server_public.key"
+      - "{{ ci_node_home }}/.ansible_async"
+      - /etc/homelab                           # the backup passphrase
+      - /etc/lsyncd                            # the key that writes into node3's mirror
+      - /etc/pulse-agent                       # the gateway's ingest token and service passwords
+      - /opt/pulse-agent
+      - /var/lib/pulse-agent
+      - /var/lib/pulse-visits
+      - /var/lib/homelab-check
+      - /etc/homelab-check.d/usb.sh
+      - /etc/tmpfiles.d/pulse-visits.conf
+      - /usr/local/sbin/homelab-ddns
+      - /usr/local/sbin/pulse-visit-places
+      - /etc/wireguard/wg1.conf
+      - /etc/wireguard/wg1.private             # the gateway's identity: overlay.yml makes a new one
+  tasks:
+    - name: Find the gateway's units that are still installed  # noqa: command-instead-of-module
+      ansible.builtin.command: >-
+        systemctl list-unit-files --no-legend --plain
+        {% for u in ci_node_units %} {{ u }}.* {% endfor %} pulse-* lsyncd.service
+      register: ci_node_unit_files
+      changed_when: false
+      check_mode: false
+      failed_when: ci_node_unit_files.rc not in [0, 1]
+
+    # systemctl itself: lsyncd is a SysV unit, which the systemd module does not disable.
+    - name: Stop and disable them  # noqa: command-instead-of-module
+      ansible.builtin.command: systemctl disable --now {{ item.split() | first }}
+      loop: "{{ ci_node_unit_files.stdout_lines }}"
+      loop_control:
+        label: "{{ item.split() | first }}"
+      register: ci_node_disable
+      changed_when: ci_node_disable.rc == 0
+      failed_when: false
+
+    - name: Remove lsyncd (the gateway mirrored its SFTP tree with it)
+      ansible.builtin.apt:
+        name: lsyncd
+        state: absent
+        purge: true
+
+    - name: Find the unit files the homelab installed for them
+      ansible.builtin.find:
+        paths: /etc/systemd/system
+        patterns: "{{ ci_node_units | map('regex_replace', '$', '.*') | list + ['pulse-*.service', 'pulse-*.timer'] }}"
+      register: ci_node_unit_paths
+
+    - name: Remove the unit files
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: absent
+      loop: "{{ ci_node_unit_paths.files }}"
+      loop_control:
+        label: "{{ item.path }}"
+
+    - name: Reload systemd
+      ansible.builtin.systemd_service:
+        daemon_reload: true
+
+    # The stacks' named volumes hold Caddy's certificates and keys and RabbitMQ's data. Volumes of
+    # anything else may have no other copy: they go only with ci_node_clean_old_data.
+    - name: Remove every container, image and build cache of the root Docker, and the gateway's volumes
+      ansible.builtin.shell:
+        cmd: |
+          set -o errexit -o pipefail
+          docker ps --all --quiet | xargs --no-run-if-empty docker rm --force
+          docker system prune --all --force
+          for p in {{ ci_node_stacks | join(' ') }}; do
+            docker volume ls --quiet --filter "label=com.docker.compose.project=$p" | xargs --no-run-if-empty docker volume rm
+          done
+        executable: /bin/bash
+      changed_when: true
+
+    # The usb_backup role keeps the empty mount point immutable, so that no copy lands on this disk.
+    - name: Let the stick's mount point be removed
+      ansible.builtin.command:
+        cmd: chattr -i /srv/usb-backup
+        removes: /srv/usb-backup
+      changed_when: true
+
+    - name: Forget the stick in fstab and remove its mount point
+      ansible.posix.mount:
+        path: /srv/usb-backup
+        state: absent
+
+    - name: Remove the files and directories that held the gateway's data and secrets
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop: "{{ ci_node_paths }}"
+
+    - name: Read where the root Docker keeps its data
+      ansible.builtin.command: docker info --format {% raw %}'{{.DockerRootDir}}'{% endraw %}
+      register: ci_node_docker_root
+      changed_when: false
+      check_mode: false
+
+    # NOT part of what the gateway move took, so there is no other copy: removed only with its own flag.
+    - name: Remove the old data from before the repository (only when asked)
+      when: ci_node_clean_old_data | default(false) | bool
+      block:
+        - name: List what is there
+          ansible.builtin.find:
+            paths: "{{ ci_node_old_data_dir }}"
+            file_type: any
+            hidden: true
+          register: ci_node_old_entries
+
+        - name: Remove all of it except Docker's own data
+          ansible.builtin.file:
+            path: "{{ item.path }}"
+            state: absent
+          loop: "{{ ci_node_old_entries.files }}"
+          loop_control:
+            label: "{{ item.path }}"
+          # With the slash: /srv/x/docker is not a part of /srv/x/docker-engine.
+          when: not ((ci_node_docker_root.stdout | trim) ~ '/').startswith(item.path ~ '/')
+
+        - name: Remove the old files of the owner's home
+          ansible.builtin.file:
+            path: "{{ item }}"
+            state: absent
+          loop: "{{ ci_node_old_files }}"
+
+        - name: Remove every other volume of the root Docker
+          ansible.builtin.command: docker volume prune --all --force
+          changed_when: true
+
+    - name: Close the public web ports the gateway had
+      community.general.ufw:
+        rule: allow
+        port: "{{ item }}"
+        proto: tcp
+        delete: true
+      loop: ["80", "443"]
+
+    - name: Give the machine its new name
+      ansible.builtin.hostname:
+        name: "{{ inventory_hostname }}"
+
+    - name: Keep the name resolvable
+      ansible.builtin.lineinfile:
+        path: /etc/hosts
+        regexp: '^127\.0\.1\.1\s'
+        line: "127.0.1.1 {{ inventory_hostname }}"
+
+    # --- Effective state ------------------------------------------------------------------
+    - name: Look for what should be gone
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop: "{{ ci_node_paths }}"
+      register: ci_node_left
+      when: not ansible_check_mode
+
+    - name: List containers, volumes, listeners and input rules
+      ansible.builtin.shell:
+        cmd: |
+          set -o errexit -o pipefail
+          echo "containers=$(docker ps --all --quiet | wc -l)"
+          n=0
+          for p in {{ ci_node_stacks | join(' ') }}; do
+            n=$((n + $(docker volume ls --quiet --filter "label=com.docker.compose.project=$p" | wc -l)))
+          done
+          echo "gateway-volumes=$n"
+          echo "volumes=$(docker volume ls --quiet | wc -l)"
+          echo "web-rules=$(iptables -w -S ufw-user-input | grep -cE -- '--dport (80|443) ' || true)"
+        executable: /bin/bash
+      register: ci_node_state
+      changed_when: false
+      when: not ansible_check_mode
+
+    - name: Assert that the gateway's data and doors are gone
+      ansible.builtin.assert:
+        that:
+          - ci_node_left.results | selectattr('stat.exists') | list | length == 0
+          - "'containers=0' in ci_node_state.stdout_lines"
+          - "'gateway-volumes=0' in ci_node_state.stdout_lines"
+          - "not (ci_node_clean_old_data | default(false) | bool) or 'volumes=0' in ci_node_state.stdout_lines"
+          - "'web-rules=0' in ci_node_state.stdout_lines"
+        fail_msg: >-
+          Still there: {{ ci_node_left.results | selectattr('stat.exists') | map(attribute='item') | list }};
+          {{ ci_node_state.stdout_lines }}
+        quiet: true
+      when: not ansible_check_mode
+
+    # Names only: a key left somewhere unexpected is for the owner to look at, not for a role to delete.
+    - name: Look for private keys still on the machine
+      ansible.builtin.shell:
+        cmd: |
+          set -o pipefail
+          grep -rIl --exclude-dir=ssh -e 'PRIVATE KEY' /etc /root /home /srv /opt 2>/dev/null | head -20 || true
+        executable: /bin/bash
+      register: ci_node_keys
+      changed_when: false
+      when: not ansible_check_mode
+
+    - name: Report them and what was kept
+      ansible.builtin.debug:
+        msg:
+          - "Files that mention a private key: {{ ci_node_keys.stdout_lines | default([]) }}"
+          - "Volumes of the root Docker that were kept: {{ ci_node_state.stdout_lines | select('match', '^volumes=') | first }}"
+      when: not ansible_check_mode

@@ -1,0 +1,48 @@
+---
+# The comparison runs on the controller (node4), which reaches GitHub and the overlay. Both
+# tokens go into a git config file in a 0700 directory made for this run and removed in the
+# always section. They are never in argv, and never in `environment:` either: Ansible writes a
+# task's environment into the command line of its `sh -c` wrapper (visible in ps and in -vvv).
+- name: Compare GitHub and Gitea
+  block:
+    - name: Make a private directory on the controller
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: gitea-verify.
+      register: gitea_repos_tmp
+      delegate_to: localhost
+      become: false
+      check_mode: false
+      changed_when: false
+
+    - name: Write the git configuration with both credentials
+      ansible.builtin.copy:
+        dest: "{{ gitea_repos_tmp.path }}/gitconfig"
+        mode: "0600"
+        content: |
+          [http "{{ gitea_repos_github_ls_base }}/"]
+              extraHeader = Authorization: Basic {{ ('x-access-token:' ~ github_migration_token) | b64encode }}
+          [http "{{ gitea_repos_git_base }}/"]
+              extraHeader = Authorization: Basic {{ (gitea_repos_deployer ~ ':' ~ vault_gitea_deployer_token) | b64encode }}
+      delegate_to: localhost
+      become: false
+      check_mode: false
+      changed_when: false
+      no_log: true
+
+    - name: Verify one repository after another
+      ansible.builtin.include_tasks: verify_one.yml
+      loop: "{{ gitea_repos_selected }}"
+      loop_control:
+        loop_var: gitea_repos_item
+        label: "{{ gitea_repos_item.name }}"
+  always:
+    - name: Remove the private directory
+      ansible.builtin.file:
+        path: "{{ gitea_repos_tmp.path }}"
+        state: absent
+      delegate_to: localhost
+      become: false
+      check_mode: false
+      changed_when: false
+      when: gitea_repos_tmp.path is defined

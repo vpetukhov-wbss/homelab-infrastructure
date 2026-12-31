@@ -1,0 +1,191 @@
+---
+# Effective state, read from the live container and the files it generated. All read-only
+# (check_mode: false, changed_when: false) so they run in check mode too, except while a
+# pending upgrade has not been applied: then the running Gitea is still the old one and
+# these would fail for the right reason, which the guard already reported.
+# Second line behind the identical tags of upgrade.yml and core.yml (main.yml): if the
+# upgrade stopped Gitea (tar verified) but core.yml never ran, fail loudly, do not end green.
+- name: Fail if the upgrade ran but the start did not
+  ansible.builtin.fail:
+    msg: >-
+      The pre-upgrade sequence ran (Gitea was stopped, the tar was taken) but the start
+      (core.yml) did not. Gitea is DOWN. Rerun without --tags/--skip-tags, or run
+      'docker compose up -d gitea' in {{ stack_dir }} on the host.
+  when:
+    - gitea_pre_upgrade_tar_verified | default(false) | bool
+    - gitea_may_change is not defined
+
+- name: Decide whether there is a new state to assert
+  ansible.builtin.set_fact:
+    gitea_assert_now: >-
+      {{ (gitea_may_change | default(false) | bool) and not (ansible_check_mode and not (gitea_container_present | default(false) | bool)) }}
+    gitea_expected_version: "{{ gitea_image | regex_search(':([0-9][0-9.]*)', '\\1') | first }}"
+
+- name: Say why nothing is asserted
+  ansible.builtin.debug:
+    msg: Effective-state assertions skipped, nothing was applied in this run (pending upgrade, or check mode on a fresh node).
+  when: not gitea_assert_now | bool
+
+- name: Assert the effective state of Gitea
+  when: gitea_assert_now | bool
+  block:
+    - name: Inspect the Gitea container
+      ansible.builtin.command:
+        cmd: docker container inspect gitea
+      register: gitea_after
+      changed_when: false
+      check_mode: false
+
+    - name: Parse the inspect output
+      ansible.builtin.set_fact:
+        gitea_c: "{{ (gitea_after.stdout | from_json)[0] }}"
+
+    - name: Assert the running image is the pin and the container is running
+      ansible.builtin.assert:
+        that:
+          - gitea_c.Config.Image == gitea_image
+          - gitea_c.State.Running
+        fail_msg: "Gitea runs {{ gitea_c.Config.Image }} (running={{ gitea_c.State.Running }}), the pin is {{ gitea_image }}."
+
+    - name: Assert there is no Docker socket in the container and the limits are set
+      ansible.builtin.assert:
+        that:
+          - gitea_c.Mounts | selectattr('Source', 'search', 'docker\.sock') | list | length == 0
+          - gitea_c.Mounts | selectattr('Destination', 'search', 'docker\.sock') | list | length == 0
+          - gitea_c.HostConfig.Binds | default([], true) | select('search', 'docker\.sock') | list | length == 0
+          - gitea_c.HostConfig.Memory == gitea_mem_limit_mib * 1048576
+          - gitea_c.HostConfig.MemorySwap == gitea_mem_limit_mib * 1048576
+        fail_msg: >-
+          Gitea must have no docker.sock mount and memory = memory+swap = {{ gitea_mem_limit_mib }} MiB
+          (got memory {{ gitea_c.HostConfig.Memory }}, memory+swap {{ gitea_c.HostConfig.MemorySwap }}).
+
+    - name: Read the Gitea version from the binary
+      ansible.builtin.command:
+        # -u git: Gitea refuses to run as root.
+        cmd: docker exec -u git gitea gitea --version
+      register: gitea_version
+      changed_when: false
+      check_mode: false
+      # The binary prints "gitea version 28.4.0 built with ..." (lower case, checked on 28.4.0).
+      failed_when: ('gitea version ' ~ gitea_expected_version ~ ' ') not in (gitea_version.stdout | lower)
+
+    - name: Read the health endpoint
+      ansible.builtin.uri:
+        url: "http://{{ wg_overlay_ip }}:{{ gitea_http_port }}/api/healthz"
+        status_code: 200
+        return_content: true
+      register: gitea_healthz
+      retries: 6
+      delay: 5
+      until: gitea_healthz.status == 200
+      changed_when: false
+      check_mode: false
+
+    # The Pulse collector wants exactly one entry for each ping, or it reports "unavailable".
+    - name: Assert the health JSON has the shape Pulse expects
+      ansible.builtin.assert:
+        that:
+          - gitea_healthz.json.status == 'pass'
+          - gitea_healthz.json.checks['database:ping'] | length == 1
+          - gitea_healthz.json.checks['cache:ping'] | length == 1
+          - gitea_healthz.json.checks['database:ping'][0].status == 'pass'
+          - gitea_healthz.json.checks['cache:ping'][0].status == 'pass'
+        fail_msg: "/api/healthz changed shape or is failing; the Pulse collector (WP-F) must be told."
+
+    - name: Assert Gitea listens on the overlay address only, on the HTTP and SSH ports
+      ansible.builtin.shell:
+        cmd: |
+          set -o pipefail
+          for p in {{ gitea_http_port }} {{ gitea_ssh_port }}; do
+            listeners=$(ss -ltnH | awk '{print $4}' | grep -E ":$p\$" || true)
+            [ "$listeners" = "{{ wg_overlay_ip }}:$p" ] || { echo "port $p listens on: ${listeners:-nothing}"; exit 1; }
+          done
+        executable: /bin/bash
+      register: gitea_bind
+      changed_when: false
+      check_mode: false
+
+    - name: Assert the old act_runner container is gone
+      ansible.builtin.command:
+        cmd: docker ps -aq --filter name=^act_runner$
+      register: gitea_runner_left
+      changed_when: false
+      check_mode: false
+      failed_when: gitea_runner_left.stdout | length > 0
+
+    # Keys with an empty value are set in the compose file but not asserted: whether Gitea
+    # writes `KEY =` for an empty value is unproven (rehearsal item).
+    # Values of the hardening keys only: app.ini also holds secrets, which this never prints.
+    # Present and equal: a key dropped from the compose file stays in app.ini, so this proves
+    # what must be there, not what is gone.
+    - name: Assert every hardening key in app.ini
+      ansible.builtin.shell:
+        cmd: |
+          set -o pipefail
+          bad=0
+          while IFS='|' read -r sec key want; do
+            [ -n "$sec" ] || continue
+            got=$(awk -v s="[$sec]" -v k="$key" '
+              /^[ \t]*\[/ { cur = $0; gsub(/[ \t\r]/, "", cur); next }
+              cur == s {
+                i = index($0, "="); if (i == 0) next
+                n = substr($0, 1, i - 1); gsub(/[ \t]/, "", n)
+                if (n == k) { v = substr($0, i + 1); sub(/^[ \t]+/, "", v); sub(/[ \t\r]+$/, "", v); print "=" v; exit }
+              }' {{ stack_dir }}/gitea-data/gitea/conf/app.ini)
+            if [ "$got" != "=$want" ]; then echo "[$sec] $key: expected '$want', got '${got:-absent}'"; bad=1; fi
+          done
+          exit "$bad"
+        executable: /bin/bash
+        stdin: |
+          {% for section, keys in gitea_hardening.items() %}
+          {% for key, value in keys.items() if value != '' %}
+          {{ section }}|{{ key }}|{{ value }}
+          {% endfor %}
+          {% endfor %}
+      register: gitea_appini
+      changed_when: false
+      check_mode: false
+      become: true
+
+    - name: Assert the SSH host keys did not change across the upgrade
+      when: gitea_pre_upgrade_tar_verified | default(false) | bool
+      block:
+        - name: Read the fingerprints now
+          ansible.builtin.shell:
+            cmd: |
+              set -o pipefail
+              shopt -s nullglob
+              for f in {{ stack_dir }}/gitea-data/ssh/*.pub; do ssh-keygen -lf "$f" | cut -d' ' -f1-2; done
+            executable: /bin/bash
+          register: gitea_fp_after_files
+          changed_when: false
+          check_mode: false
+          become: true
+
+        - name: Read what the server presents now
+          ansible.builtin.shell:
+            cmd: |
+              set -o pipefail
+              ssh-keyscan -T 5 -p {{ gitea_ssh_port }} {{ wg_overlay_ip }} 2>/dev/null | ssh-keygen -lf - | cut -d' ' -f2 | sort
+            executable: /bin/bash
+          register: gitea_fp_after_served
+          changed_when: false
+          failed_when: false  # an empty answer is judged in the comparison below
+          check_mode: false
+
+        - name: Compare
+          ansible.builtin.assert:
+            that:
+              - gitea_fp_after_files.stdout == gitea_fp_before_files.stdout
+              # Best effort before: compared only when the old server answered.
+              - gitea_fp_before_served.stdout == '' or gitea_fp_after_served.stdout == gitea_fp_before_served.stdout
+            fail_msg: >-
+              The SSH host keys of Gitea changed. Every client that pinned them will refuse to connect.
+              The old ones are in {{ gitea_upgrade_backup_dir }}/*.ssh-fingerprints.txt and in the tar.
+
+    - name: Remember the pin that was applied and verified
+      ansible.builtin.copy:
+        content: "{{ gitea_image }}\n"
+        dest: "{{ gitea_applied_marker }}"
+        mode: "0644"
+      when: not ansible_check_mode

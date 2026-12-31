@@ -6,6 +6,10 @@ set -eu
 # shellcheck source=/dev/null
 . /etc/homelab-alerts/ntfy.env
 oneline() { printf '%s' "$1" | tr '\r\n' '  '; }
+body=$(oneline "$2")
+# A body that starts with @ would make curl send the contents of that file; a drop-in's
+# text is not trusted, so such a body gets a leading space.
+case $body in @*) body=" $body" ;; esac
 exec curl -fsS -m 20 --retry 2 -o /dev/null \
   -H "Title: $(oneline "$1")" -H "Priority: ${3:-default}" -H "Tags: ${4:-}" \
-  --data-binary "$(oneline "$2")" "$NTFY_URL"
+  --data-binary "$body" "$NTFY_URL"

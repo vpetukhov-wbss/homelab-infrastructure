@@ -1,0 +1,8 @@
+---
+# Fixed names (contract K2). Not meant to be overridden: ci_docker and the alerts drop-in
+# use the same ones.
+ci_egress_chain: HOMELAB-CI-EGRESS
+ci_egress_script: /usr/local/sbin/homelab-ci-egress
+ci_egress_unit: homelab-ci-egress.service
+ci_egress_check_unit: homelab-ci-egress-check
+ci_egress_boot_id_file: "{{ ci_egress_state_dir }}/egress-installed-boot-id"

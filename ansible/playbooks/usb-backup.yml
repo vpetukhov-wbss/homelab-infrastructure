@@ -12,7 +12,7 @@
     - usb_backup
 
 - name: USB backup copies, the other nodes
-  hosts: homelab:!data_replica
+  hosts: homelab:!data_replica:!ci
   gather_facts: true
   roles:
     - usb_backup

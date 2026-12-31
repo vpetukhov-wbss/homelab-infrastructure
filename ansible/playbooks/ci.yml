@@ -1,0 +1,15 @@
+---
+# PLANNED, NOT YET APPLIED (Gitea-migration plan, step 0.4). Rootless Docker CI on the group `ci`
+# (node1-ci: the former gateway machine, cleaned in place).
+# Inert by default: ci_docker_stage is none, which prints one line and changes nothing. It is in
+# site.yml with the stage left at none, so a normal full run changes nothing here.
+#   base   : ansible-playbook playbooks/ci.yml -e ci_docker_stage=base
+#   runner : ansible-playbook playbooks/ci.yml -e ci_docker_stage=runner
+# Procedure, order and rollback: docs/runbooks/ci-docker.md.
+- name: Rootless Docker for CI jobs
+  hosts: ci
+  become: true
+  gather_facts: true
+  roles:
+    - role: ci_docker
+      tags: [ci]

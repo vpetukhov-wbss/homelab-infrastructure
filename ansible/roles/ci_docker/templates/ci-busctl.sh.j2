@@ -1,0 +1,16 @@
+#!/bin/sh
+# Managed by Ansible (homelab), role ci_docker.
+# The busctl that the rootless daemon's runc finds first in its PATH. hidepid on /proc hides PID 1
+# from the CI account, so the real busctl cannot derive the OwnerUID of the user bus; runc then takes
+# itself for the real root and asks the system's systemd for every container's scope, which refuses:
+# "Interactive authentication required", and no container starts. For the one call runc makes, this
+# adds the missing line. The number is fixed: inside the daemon's user namespace `id -u` says 0.
+set -eu
+real=/usr/bin/busctl
+[ "$*" = "--user --no-pager status" ] || exec "$real" "$@"
+out=$("$real" "$@")
+printf '%s\n' "$out"
+case "$out" in
+  *OwnerUID=*) ;;
+  *) echo "OwnerUID={{ ci_docker_uid }}" ;;
+esac

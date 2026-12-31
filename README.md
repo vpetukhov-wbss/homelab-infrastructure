@@ -41,6 +41,11 @@ One owner, four machines, and:
 | Network | wired | wired | wired | Wi-Fi |
 | Runs | **Edge**: Caddy, Vault, SFTP, RabbitMQ, Sentinel, backups | PostgreSQL **primary**, Redis, Sentinel | PostgreSQL standby, Redis, Sentinel, app host, Gitea + CI runner, SFTP mirror, backup copy | **Controller** (Ansible, Claude Code), headless since 2026-11-22, on wg1 since 2026-11-24. LocalStack since 2026-12-06; HomeLab Pulse, the company's site (behind the edge), MongoDB and my community archive since 2026-12-07; Seq, a log server, since 2026-12-15; WBSS Content Studio, my video studio, since 2026-12-22. Next: the rest of WireGuard remote access, then Vaultwarden |
 
+A fifth machine, `node1-ci` (the Lenovo that was the gateway, Pentium G620, 3.7 GB, one HDD), is set
+up since 2026-12-31 to run CI only, in a rootless Docker daemon behind an egress guard, with a
+self-hosted GitHub runner registered and no job run on it yet
+([runbook](docs/runbooks/ci-node.md)).
+
 The CPUs have two cores and the disks spin. **Disk I/O is the ceiling**, and containers
 do not change that. Memory is not the limit yet. Measured on the live machines on
 2026-11-22, node4 on 2026-11-23 after its reinstall (grey: installed, blue: in use):
@@ -244,7 +249,7 @@ flowcharts: [apps/homelab-pulse/README.md](apps/homelab-pulse/README.md).
 - Vault (initialised, with the owner's login and the root token revoked; on the overlay
   only; no secrets in it yet; unsealed by hand after every restart until the owner enrols
   its key for automatic unsealing with Clevis and Tang);
-- Gitea with its Actions runner (registered, no pipelines yet);
+- Gitea 1.22.6 with its Actions runner (act_runner, registered, no pipelines yet);
 - nightly encrypted backups with an off-node copy and a monthly restore drill;
 - key-only SSH, Fail2Ban, SMART monitoring and watchdogs on every server;
 - health checks every five minutes on every machine, which send alerts through ntfy
@@ -298,7 +303,12 @@ cd ansible && ~/homelab/.venv/bin/ansible-playbook playbooks/site.yml
 [docs/runbooks/](docs/runbooks/) holds the runbooks: Vault initialisation, Redis
 failover and rolling reboots, PostgreSQL promotion, restoring a backup, recovering
 the controller, operating HomeLab Pulse, carrying the company's site behind the edge,
-running TheBulgariaWeLost, the test copy of The Cunning Bears and WBSS Content Studio.
+running TheBulgariaWeLost, the test copy of The Cunning Bears and WBSS Content Studio. For the planned (written and tested offline, **not applied**) move of
+the owner's repositories into Gitea 28.4.0 with light CI in a rootless-Docker runner
+([roadmap M10](docs/roadmap.md#m10--repositories-to-gitea-light-ci-in-gitea-heavy-ci-stays-in-github)):
+[Gitea upgrade](docs/runbooks/gitea-upgrade.md), [organisation and accounts](docs/runbooks/gitea-repos.md),
+[CI egress guard](docs/runbooks/ci-egress-guard.md), [Gitea restore](docs/runbooks/gitea-restore.md)
+and [the rootless CI daemon](docs/runbooks/ci-docker.md).
 
 ## Repository layout
 
@@ -332,7 +342,7 @@ docs/         handover context, architecture, security, roadmap, runbooks
 
 Early revisions of this repository planned Jenkins, Microsoft SQL Server, Terraform and
 seven machines. Jenkins and SQL Server were dropped to fit the hardware. Terraform was
-dropped because nothing provider-managed exists yet. Four machines serve, and the old gateway is parked. Kubernetes
+dropped because nothing provider-managed exists yet. Four machines serve, and the old gateway runs CI only. Kubernetes
 is not used: four 2-core machines are served well enough by Docker Compose. See
 [PROJECT-CONTEXT §6](docs/PROJECT-CONTEXT.md#6-what-was-cut-and-why).
 

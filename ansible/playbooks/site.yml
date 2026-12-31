@@ -24,6 +24,9 @@
 #   intake); the stick copies and the restore drill of Studio's backup need it to have run once;
 #   controller is independent of the rest;
 #   pulse last (its agents need wg1 and the overlay guard; it watches the services above).
+#
+# Not imported on purpose: gitea-migrate.yml (asks for a GitHub token and is run by the owner per
+# repository) and ci-egress-remove.yml (a rollback, disruptive).
 - name: Base packages, host hardening, Docker
   ansible.builtin.import_playbook: base.yml
 - name: Fixed LAN addresses
@@ -62,8 +65,14 @@
   ansible.builtin.import_playbook: app-host.yml
 - name: RabbitMQ
   ansible.builtin.import_playbook: rabbitmq.yml
-- name: Gitea and the Actions runner
+- name: Gitea
   ansible.builtin.import_playbook: gitea.yml
+- name: Gitea organisation and machine accounts (inert until gitea_repos_stage is set)
+  ansible.builtin.import_playbook: gitea-repos.yml
+- name: Rootless Docker for CI jobs (inert until ci_docker_stage is set)
+  ansible.builtin.import_playbook: ci.yml
+- name: GitHub to Gitea divergence guard on node4 (inert until repo_sync_check_enabled is set)
+  ansible.builtin.import_playbook: repo-sync-check.yml
 - name: SFTP mirror and node3 exports
   ansible.builtin.import_playbook: sftp-mirror.yml
 - name: MongoDB on node4

@@ -1,0 +1,28 @@
+---
+# The GitHub Actions runner of the organisation ci_docker_github_org, for private repositories only: a
+# container in the CI account's daemon, behind the same egress guard and slice as everything else
+# there. Registration is its own play (github-runner-register.yml), because it needs a token from
+# GitHub. Procedure and limits: docs/runbooks/ci-node.md.
+- name: List the GitHub runner containers that exist
+  ansible.builtin.command:
+    argv: "{{ ci_docker_as_ci + ['docker', 'ps', '-a', '--filter', 'name=^gh-runner-', '--format', ci_docker_fmt_names] }}"
+  register: ci_docker_github_existing
+  changed_when: false
+  when: not ansible_check_mode
+
+# A runner that is no longer configured must not keep taking jobs.
+- name: Remove the containers of GitHub runners that are no longer configured
+  ansible.builtin.command:
+    argv: "{{ ci_docker_as_ci + ['docker', 'rm', '-f', item] }}"
+  loop: "{{ ci_docker_github_existing.stdout_lines | default([]) | difference(ci_docker_github_containers) }}"
+  changed_when: true
+  tags: [disruptive]
+
+- name: Prepare and start the configured GitHub runners
+  when: ci_docker_github_runners | length > 0
+  block:
+    - name: Prepare
+      ansible.builtin.import_tasks: github_prepare.yml
+
+    - name: Start what is registered
+      ansible.builtin.import_tasks: github_start.yml

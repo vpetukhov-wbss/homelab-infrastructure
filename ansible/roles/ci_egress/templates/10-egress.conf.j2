@@ -1,0 +1,6 @@
+# Managed by Ansible (homelab), role ci_egress. PLANNED, NOT YET APPLIED.
+# No guard, no user manager: a failed or stopped guard takes the CI user manager (and the
+# rootless daemon, runner and jobs under it) down with it, and keeps it from starting.
+[Unit]
+Requires={{ ci_egress_unit }}
+After={{ ci_egress_unit }}

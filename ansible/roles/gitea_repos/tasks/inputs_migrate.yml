@@ -1,0 +1,116 @@
+---
+# Everything the migrate stage needs, checked before the first request. No secret is printed:
+# the assertions that touch a token have no_log and say only which variable is wrong.
+- name: Assert the repository list
+  ansible.builtin.assert:
+    that:
+      - gitea_repos_list is sequence
+      - gitea_repos_list is not string
+      - gitea_repos_list | length > 0
+      - gitea_repos_list | map(attribute='name') | list | unique | length == gitea_repos_list | length
+      - gitea_repos_list | map(attribute='github') | list | unique | length == gitea_repos_list | length
+      - gitea_repos_list | map(attribute='name') | map('regex_search', '^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$') | select('none') | list | length == 0
+      - gitea_repos_list | map(attribute='github') | map('regex_search', '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$') | select('none') | list | length == 0
+      - gitea_repos_list | map(attribute='private') | map('type_debug') | unique | list == ['bool']
+      - (gitea_repos_list | map(attribute='name') | select('match', '^.*(\.git|\.wiki)$') | list | length) == 0
+    fail_msg: >-
+      gitea_repos_list (git-ignored inventory, shape in inventory/hosts.example.yml) must be a non-empty list of
+      {name, github: owner/name, private: true|false, lfs: optional bool, branches: optional list}, names and
+      GitHub names unique, names made of letters, digits . - _ and not ending in .git or .wiki.
+    quiet: true
+
+- name: Assert the optional fields of the repositories
+  ansible.builtin.assert:
+    that:
+      - gitea_repos_entry.lfs | default(false) is boolean
+      - gitea_repos_entry.branches | default(['main']) is sequence
+      - gitea_repos_entry.branches | default(['main']) | length > 0
+      - gitea_repos_entry.branches | default(['main']) | map('regex_search', '^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$') | select('none') | list | length == 0
+    fail_msg: "Repository '{{ gitea_repos_entry.name }}': lfs must be a boolean and branches a non-empty list of plain branch names."
+    quiet: true
+  loop: "{{ gitea_repos_list }}"
+  loop_control:
+    loop_var: gitea_repos_entry
+    label: "{{ gitea_repos_entry.name }}"
+
+- name: Assert the owner's Gitea user
+  ansible.builtin.assert:
+    that:
+      - gitea_repos_owner_user | length > 0
+      - gitea_repos_owner_user is regex('^[A-Za-z0-9][A-Za-z0-9_.-]*$')
+      - gitea_repos_owner_user not in [gitea_repos_deployer, gitea_repos_provisioner]
+    fail_msg: >-
+      Set gitea_repos_owner_user in the inventory: the owner's own Gitea login, the only user who may push to
+      a protected branch. It must not be one of the two machine accounts.
+    quiet: true
+
+# One repository per run keeps the token's life to minutes. 'all' is a deliberate extra step.
+- name: Assert the selection
+  ansible.builtin.assert:
+    that:
+      - gitea_repos_only | default('', true) | length > 0
+      - gitea_repos_only == 'all' or (gitea_repos_wanted | difference(gitea_repos_known) | length == 0)
+      - gitea_repos_only != 'all' or (gitea_repos_confirm_all | bool)
+      - gitea_repos_only == 'all' or (gitea_repos_wanted | length <= 3)
+    fail_msg: >-
+      Name the repository with -e gitea_repos_only=<name> (names in gitea_repos_list: {{ gitea_repos_known | join(', ') }}).
+      A comma-separated batch of at most three is allowed; 'all' also needs -e gitea_repos_confirm_all=true.
+    quiet: true
+  vars:
+    gitea_repos_known: "{{ gitea_repos_list | map(attribute='name') | list }}"
+    gitea_repos_wanted: "{{ (gitea_repos_only | default('', true)).split(',') | map('trim') | list }}"
+
+- name: Choose the repositories of this run
+  ansible.builtin.set_fact:
+    gitea_repos_selected: >-
+      {{ gitea_repos_list if gitea_repos_only == 'all'
+         else gitea_repos_list | selectattr('name', 'in', gitea_repos_only.split(',') | map('trim') | list) | list }}
+
+- name: Assert the tokens are present and well-formed
+  ansible.builtin.assert:
+    that:
+      - github_migration_token is defined
+      - github_migration_token is regex('^[A-Za-z0-9_-]{10,255}$')
+      - vault_gitea_provisioner_token is defined
+      - vault_gitea_provisioner_token is regex('^[0-9a-f]{40}$')
+      - vault_gitea_deployer_token is defined
+      - vault_gitea_deployer_token is regex('^[0-9a-f]{40}$')
+    fail_msg: >-
+      A token is missing or malformed: github_migration_token (asked by playbooks/gitea-migrate.yml), or
+      vault_gitea_provisioner_token / vault_gitea_deployer_token (scripts/gitea-new-token.sh,
+      docs/runbooks/gitea-repos.md).
+    quiet: true
+  no_log: true
+
+# The GitHub token is sent to Gitea (in the migrate request) and to GitHub (the controller's
+# comparison). A variable that points those somewhere else would send it there.
+- name: Assert the token goes only to GitHub and to the overlay
+  ansible.builtin.assert:
+    that:
+      - gitea_repos_allow_test_endpoints | bool or gitea_repos_github_clone_base == 'https://github.com'
+      - gitea_repos_allow_test_endpoints | bool or gitea_repos_github_ls_base == 'https://github.com'
+      - gitea_repos_allow_test_endpoints | bool or gitea_repos_github_api == 'https://api.github.com'
+      - gitea_repos_allow_test_endpoints | bool or gitea_repos_migrate_timeout | int >= 60
+      - gitea_repos_fsck_timeout | int >= 10
+      - gitea_repos_lsremote_timeout | int >= 10
+      - gitea_repos_repo_root is regex('^/[A-Za-z0-9_./-]+$')
+      - gitea_repos_fsck_args is sequence
+    fail_msg: >-
+      The GitHub endpoints are fixed to https://github.com and https://api.github.com (the token travels there),
+      and the timeouts must be sane. Only a rehearsal sets gitea_repos_allow_test_endpoints.
+    quiet: true
+
+- name: Look for the organisation
+  ansible.builtin.include_tasks: api.yml
+  vars:
+    gitea_repos_call_method: GET
+    gitea_repos_call_path: "/orgs/{{ gitea_org }}"
+    gitea_repos_call_ok: [200, 404]
+
+- name: Assert the organisation exists and is private
+  ansible.builtin.assert:
+    that:
+      - gitea_repos_last.status == 200
+      - gitea_repos_last.json.visibility == 'private'
+    fail_msg: "The organisation does not exist or is not private: run stage 'org' first (docs/runbooks/gitea-repos.md)."
+    quiet: true

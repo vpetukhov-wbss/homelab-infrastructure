@@ -1,6 +1,8 @@
 ---
-# Gitea + Actions on the app/replica node (moved off the laptop).
-- name: Gitea and CI
+# Gitea on the app/replica node (moved off the laptop). The CI runner is not part of this
+# play: it is the planned ci_docker role (not applied).
+# An image change needs -e gitea_upgrade_confirmed=true (docs/runbooks/gitea-upgrade.md).
+- name: Gitea
   hosts: data_replica
   gather_facts: true
   vars:

@@ -1,0 +1,239 @@
+---
+# Plan 1.3: refs/heads/* and refs/tags/* equal in both systems (same SHAs, compared ref by ref,
+# not counted), the releases equal, the repository intact, no remote, no trace of the token.
+- name: Remember the paths of this repository
+  ansible.builtin.set_fact:
+    gitea_repos_rpath: "/repos/{{ gitea_org }}/{{ gitea_repos_item.name }}"
+    gitea_repos_bare: "{{ gitea_repos_repo_root }}/{{ gitea_org | lower }}/{{ gitea_repos_item.name | lower }}.git"
+    gitea_repos_bare_wiki: "{{ gitea_repos_repo_root }}/{{ gitea_org | lower }}/{{ gitea_repos_item.name | lower }}.wiki.git"
+    gitea_repos_git_env:
+      GIT_CONFIG_GLOBAL: "{{ gitea_repos_tmp.path }}/gitconfig"
+      GIT_CONFIG_NOSYSTEM: "1"
+      GIT_TERMINAL_PROMPT: "0"
+
+- name: "Look for {{ gitea_repos_item.name }}"
+  ansible.builtin.include_tasks: api.yml
+  vars:
+    gitea_repos_call_method: GET
+    gitea_repos_call_path: "{{ gitea_repos_rpath }}"
+    gitea_repos_call_ok: [200, 404]
+
+- name: Skip what check mode has not created
+  ansible.builtin.debug:
+    msg: "check mode: '{{ gitea_repos_item.name }}' does not exist yet, nothing to verify."
+  when:
+    - gitea_repos_last.status == 404
+    - ansible_check_mode
+
+- name: Verify a repository that exists
+  when: gitea_repos_last.status == 200 or not ansible_check_mode
+  block:
+    - name: Assert the repository exists and is not empty
+      ansible.builtin.assert:
+        that:
+          - gitea_repos_last.status == 200
+          - not (gitea_repos_last.json.empty | default(true))
+          - (gitea_repos_last.json.default_branch | default('')) | length > 0
+        fail_msg: "'{{ gitea_repos_item.name }}' is missing or empty in Gitea."
+        quiet: true
+
+    # --- refs ----------------------------------------------------------------------------
+    - name: Read the heads and tags of GitHub
+      ansible.builtin.command:
+        argv:
+          - timeout
+          - "{{ gitea_repos_lsremote_timeout }}"
+          - git
+          - ls-remote
+          - --heads
+          - --tags
+          - "{{ gitea_repos_github_ls_base }}/{{ gitea_repos_item.github }}.git"
+      environment: "{{ gitea_repos_git_env }}"
+      register: gitea_repos_refs_github
+      delegate_to: localhost
+      become: false
+      check_mode: false
+      changed_when: false
+      failed_when: false
+      no_log: true
+
+    - name: Read the heads and tags of Gitea
+      ansible.builtin.command:
+        argv:
+          - timeout
+          - "{{ gitea_repos_lsremote_timeout }}"
+          - git
+          - ls-remote
+          - --heads
+          - --tags
+          - "{{ gitea_repos_git_base }}/{{ gitea_org }}/{{ gitea_repos_item.name }}.git"
+      environment: "{{ gitea_repos_git_env }}"
+      register: gitea_repos_refs_gitea
+      delegate_to: localhost
+      become: false
+      check_mode: false
+      changed_when: false
+      failed_when: false
+      no_log: true
+
+    - name: Assert that both sides could be read
+      ansible.builtin.assert:
+        that:
+          - gitea_repos_refs_github.rc == 0
+          - gitea_repos_refs_gitea.rc == 0
+          - gitea_repos_refs_github.stdout_lines | length > 0
+        fail_msg: >-
+          git ls-remote failed for '{{ gitea_repos_item.name }}': GitHub rc {{ gitea_repos_refs_github.rc }}
+          ({{ gitea_repos_refs_github.stderr | default('') | truncate(160) }}), Gitea rc {{ gitea_repos_refs_gitea.rc }}
+          ({{ gitea_repos_refs_gitea.stderr | default('') | truncate(160) }}). A wrong or expired token, the overlay down,
+          or a GitHub repository with no branch.
+        quiet: true
+
+    - name: Compare the refs one by one
+      ansible.builtin.assert:
+        that: gitea_repos_ref_diff | length == 0
+        fail_msg: >-
+          '{{ gitea_repos_item.name }}': GitHub and Gitea differ at {{ gitea_repos_ref_diff | length }} ref(s). First:
+          {{ gitea_repos_first }} -> GitHub {{ (gitea_repos_gh[gitea_repos_first] | default('absent'))[:10] }},
+          Gitea {{ (gitea_repos_gt[gitea_repos_first] | default('absent'))[:10] }}.
+          Do not push to Gitea until this is understood (delete the Gitea repository in its UI and migrate again if it is
+          a bad migration).
+        quiet: true
+      vars:
+        gitea_repos_gh: "{{ dict(gitea_repos_refs_github.stdout_lines | map('split', '\t') | map('reverse')) }}"
+        gitea_repos_gt: "{{ dict(gitea_repos_refs_gitea.stdout_lines | map('split', '\t') | map('reverse')) }}"
+        gitea_repos_ref_diff: >-
+          {{ (gitea_repos_gh | dict2items | difference(gitea_repos_gt | dict2items)
+              + gitea_repos_gt | dict2items | difference(gitea_repos_gh | dict2items)) | map(attribute='key') | unique | sort | list }}
+        gitea_repos_first: "{{ gitea_repos_ref_diff[0] | default('') }}"
+
+    # --- releases ------------------------------------------------------------------------
+    - name: Read the published releases of GitHub
+      ansible.builtin.include_tasks: releases_page.yml
+      vars:
+        gitea_repos_rel_side: github
+        gitea_repos_rel_page: 1
+    - name: Keep the GitHub release tags
+      ansible.builtin.set_fact:
+        gitea_repos_rel_github: "{{ gitea_repos_rel_tags }}"
+
+    - name: Read the published releases of Gitea
+      ansible.builtin.include_tasks: releases_page.yml
+      vars:
+        gitea_repos_rel_side: gitea
+        gitea_repos_rel_page: 1
+
+    - name: Compare the releases
+      ansible.builtin.assert:
+        that: gitea_repos_rel_github | sort == gitea_repos_rel_tags | sort
+        fail_msg: >-
+          '{{ gitea_repos_item.name }}': GitHub has {{ gitea_repos_rel_github | length }} published releases, Gitea
+          {{ gitea_repos_rel_tags | length }}, or their tags differ. A release asset host missing from
+          [migrations] ALLOWED_HOST_LIST can cause this: see docs/runbooks/gitea-migration.md.
+        quiet: true
+
+    # --- the repository itself -----------------------------------------------------------
+    - name: Check the repository for corruption (reads the whole repository)
+      ansible.builtin.command:
+        argv: "{{ ['docker', 'exec', '-u', 'git', gitea_repos_container, 'timeout', gitea_repos_fsck_timeout | string,
+                  'git', '-C', gitea_repos_bare, 'fsck'] + gitea_repos_fsck_args }}"
+      register: gitea_repos_fsck
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Assert that git fsck is clean
+      ansible.builtin.assert:
+        that: gitea_repos_fsck.rc == 0
+        fail_msg: >-
+          git fsck of '{{ gitea_repos_item.name }}' returned {{ gitea_repos_fsck.rc }} (124 means the
+          {{ gitea_repos_fsck_timeout }} s timeout): {{ gitea_repos_fsck.stderr | default('') | truncate(200) }}
+        quiet: true
+
+    # Both bare repositories: the code and, because the migration takes the wiki, <name>.wiki.git
+    # when it exists. A migration with mirror false must leave neither the GitHub address nor
+    # anything that could carry a credential in a config. The script prints directory names only
+    # (never a value, a URL can hold a credential): rc 0 and no output means no remote anywhere,
+    # rc 1 a remote, 3 the code repository missing, anything else a failed read.
+    - name: Look for a remote in the bare repositories' config
+      ansible.builtin.command:
+        argv: >-
+          {{ ['docker', 'exec', '-u', 'git', gitea_repos_container, 'sh', '-c', gitea_repos_remote_script, 'sh', gitea_repos_bare, gitea_repos_bare_wiki] }}
+      vars:
+        gitea_repos_remote_script: |
+          [ -d "$1" ] || exit 3
+          rc=0
+          for d in "$1" "$2"; do
+            [ -d "$d" ] || continue
+            git config --file "$d/config" --get-regexp '^remote\.' >/dev/null
+            case $? in 1) ;; 0) echo "$d"; rc=1 ;; *) exit 2 ;; esac
+          done
+          exit $rc
+      register: gitea_repos_remote
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Assert that the repository has no remote
+      ansible.builtin.assert:
+        that:
+          - gitea_repos_remote.rc == 0
+          - gitea_repos_remote.stdout | trim | length == 0
+        fail_msg: >-
+          '{{ gitea_repos_item.name }}': the bare repository (or its wiki) has a remote.* entry in its config
+          [{{ gitea_repos_remote.stdout_lines | default([]) | join(' ') }}] or could not be read (rc {{ gitea_repos_remote.rc }}:
+          3 = repository directory missing). Remove it only after reading how it got there; it may point at GitHub.
+        quiet: true
+
+    # The first 8 characters of the token after its fixed type prefix (the prefix itself would
+    # match any text) go in by stdin, so they are in no argv. Both the code and the wiki directory
+    # are searched. The compressed object store is not scanned: the token cannot be in history that came from GitHub. The Gitea database is: its
+    # migration task row. (The task keeps the secret encrypted, so a hit means a plaintext leak;
+    # no hit does not prove the encryption, only that the plaintext is gone.)
+    - name: Search the repository directory and the Gitea database for the token's prefix
+      ansible.builtin.command:
+        argv: >-
+          {{ ['docker', 'exec', '-i', gitea_repos_container, 'sh', '-c', gitea_repos_trace_script, 'sh', gitea_repos_bare, gitea_repos_bare_wiki]
+              + gitea_repos_db_files }}
+        stdin: "{{ (github_migration_token | regex_replace('^(github_pat_|gh[pousr]_)', ''))[:8] }}"
+      vars:
+        gitea_repos_trace_script: |
+          IFS= read -r p || exit 4
+          [ -n "$p" ] || exit 4
+          [ -d "$1" ] || exit 3
+          code=$1
+          wiki=$2
+          shift 2
+          hit() { printf '%s\n' "$p" | grep -qF -f - "$1"; }
+          for dir in "$code" "$wiki"; do
+            [ -d "$dir" ] || continue
+            find "$dir" -type f ! -path '*/objects/*' | while IFS= read -r f; do hit "$f" && echo "$f"; done
+          done
+          for f in "$@"; do if [ -f "$f" ] && hit "$f"; then echo "$f"; fi; done
+          exit 0
+      register: gitea_repos_trace
+      changed_when: false
+      failed_when: false
+      check_mode: false
+      no_log: true
+
+    - name: Assert that the token's prefix is nowhere
+      ansible.builtin.assert:
+        that:
+          - gitea_repos_trace.rc == 0
+          - gitea_repos_trace.stdout | trim | length == 0
+        fail_msg: >-
+          '{{ gitea_repos_item.name }}': the token's prefix was found in {{ gitea_repos_trace.stdout_lines | default([]) | length }}
+          file(s) of the repository directory or the Gitea database, or the search failed (rc {{ gitea_repos_trace.rc }}:
+          3 = repository directory missing, 4 = no prefix given). Revoke the GitHub token now. The files are named by
+          'docker exec gitea ...' with the same search, not here, so that nothing about the token is printed.
+        quiet: true
+
+    - name: Remember the outcome
+      ansible.builtin.include_tasks: note.yml
+      vars:
+        gitea_repos_note_name: "{{ gitea_repos_item.name }}"
+        gitea_repos_note_key: verify
+        gitea_repos_note_value: >-
+          refs equal ({{ gitea_repos_refs_github.stdout_lines | length }}), releases {{ gitea_repos_rel_tags | length }},
+          fsck ok, no remote, no token trace

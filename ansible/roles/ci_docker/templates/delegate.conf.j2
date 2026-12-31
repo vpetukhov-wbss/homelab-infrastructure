@@ -1,0 +1,7 @@
+# Managed by Ansible (homelab), role ci_docker. PLANNED, NOT YET APPLIED.
+# Without cpu and io (and cpuset) delegated to the user manager, rootless Docker cannot apply
+# --cpus or --memory to a container: the options are accepted and silently ignored. Today's
+# default delegates memory and pids only. The guard's own drop-in is 10-egress.conf (role
+# ci_egress); this file has another name on purpose.
+[Service]
+Delegate=cpu cpuset io memory pids

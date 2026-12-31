@@ -1,0 +1,37 @@
+---
+# Everything the runner stage needs before the first image or registration, each with a
+# message that says what to do. All reads: root's view from the CI node (the Caddy lock is keyed on
+# this node's overlay address, the same source address the CI account's traffic has).
+- name: Assert the organisation name is defined
+  ansible.builtin.assert:
+    that:
+      - gitea_org is defined
+      - gitea_org | string | length > 0
+      - gitea_org is match('^[A-Za-z0-9_.-]+$')
+    fail_msg: >-
+      gitea_org is not defined. It is the Gitea organisation that owns the repositories and the
+      scope of the runner registration token; define it in the real inventory (see
+      inventory/hosts.example.yml) and create the organisation first (gitea-repos.yml, stage org).
+    quiet: true
+
+- name: Assert Gitea answers through Caddy
+  ansible.builtin.uri:
+    url: "{{ ci_docker_gitea_url }}/api/healthz"
+    status_code: 200
+    timeout: 15
+  check_mode: false
+  register: ci_docker_gitea_health
+  until: ci_docker_gitea_health.status == 200
+  retries: 3
+  delay: 5
+
+- name: The isolation every runner needs (Caddy lock, boot-order proof)
+  ansible.builtin.import_tasks: isolation_gate.yml
+
+- name: Assert the CI account itself reaches Gitea through the guard
+  ansible.builtin.command:
+    argv: >-
+      {{ ci_docker_as_ci + ['curl', '--silent', '--show-error', '--max-time', '15', '--fail',
+         '--output', '/dev/null', ci_docker_gitea_url ~ '/api/healthz'] }}
+  changed_when: false
+  check_mode: false

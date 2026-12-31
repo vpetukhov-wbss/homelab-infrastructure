@@ -1,9 +1,12 @@
-# Managed by Ansible (homelab) — Gitea + Actions runner on {{ inventory_hostname }}.
+# Managed by Ansible (homelab) - Gitea on {{ inventory_hostname }}.
 # Moved off the laptop: a laptop is Wi-Fi, suspends and is memory-pressured, which are
 # all poor properties for a service. This node has the largest disk for repositories.
 #
+# This stack holds Gitea only: no Actions runner and no Docker socket. The CI runner is
+# planned as a separate role (ci_docker, rootless daemon under its own user; not applied).
+#
 # Both listeners bind the overlay address. Docker's port rules are evaluated before
-# ufw's INPUT chain, so on its own that binding does NOT keep Gitea off the LAN — the
+# ufw's INPUT chain, so on its own that binding does NOT keep Gitea off the LAN - the
 # overlay guard (firewall role) does. The web UI is reached through Caddy on the edge.
 services:
   gitea:
@@ -14,18 +17,18 @@ services:
       USER_UID: "1000"
       USER_GID: "1000"
       GITEA__database__DB_TYPE: sqlite3
-      GITEA__server__DOMAIN: "{{ gitea_public_host }}"
       GITEA__server__ROOT_URL: "{{ gitea_root_url }}"
       GITEA__server__SSH_DOMAIN: "{{ wg_overlay_ip }}"
       GITEA__server__SSH_PORT: "{{ gitea_ssh_port }}"
       GITEA__server__SSH_LISTEN_PORT: "22"
-      GITEA__actions__ENABLED: "true"
-      GITEA__service__DISABLE_REGISTRATION: "true"
-      # Nothing is visible without signing in, not even public repositories.
-      GITEA__service__REQUIRE_SIGNIN_VIEW: "true"
-      GITEA__security__INSTALL_LOCK: "true"
       # Only Caddy on the edge may set the client address in X-Forwarded-For.
       GITEA__security__REVERSE_PROXY_TRUSTED_PROXIES: "{{ hostvars['node1-gateway'].wg_overlay_ip }}/32"
+      # Hardening block: gitea_hardening in the role defaults, asserted back from app.ini.
+{% for section, keys in gitea_hardening.items() %}
+{% for key, value in keys.items() %}
+      GITEA__{{ section }}__{{ key }}: "{{ value }}"
+{% endfor %}
+{% endfor %}
     volumes:
       - {{ stack_dir }}/gitea-data:/data
       - /etc/timezone:/etc/timezone:ro
@@ -33,21 +36,5 @@ services:
     ports:
       - "{{ wg_overlay_ip }}:{{ gitea_http_port }}:3000"
       - "{{ wg_overlay_ip }}:{{ gitea_ssh_port }}:22"
-    mem_limit: 768m
-
-  act_runner:
-    image: {{ gitea_runner_image }}
-    container_name: act_runner
-    restart: unless-stopped
-    depends_on:
-      - gitea
-    environment:
-      GITEA_INSTANCE_URL: "{{ gitea_runner_instance_url }}"
-      CONFIG_FILE: /data/config.yaml
-    volumes:
-      - {{ stack_dir }}/runner-data:/data
-      # The runner DAEMON needs the socket to start job containers. Jobs themselves do
-      # not get it (container.docker_host "-" in config.yaml) and are resource-capped.
-      # The daemon is first-party code; a job would need a container escape to reach it.
-      - /var/run/docker.sock:/var/run/docker.sock
-    mem_limit: 256m
+    mem_limit: {{ gitea_mem_limit_mib }}m
+    memswap_limit: {{ gitea_mem_limit_mib }}m

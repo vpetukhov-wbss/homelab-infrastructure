@@ -1,0 +1,246 @@
+---
+# PLANNED, NOT YET APPLIED (Gitea-migration plan, step 0.4). Rootless Docker for CI jobs on one
+# node: an unprivileged account runs its own Docker daemon and the Gitea runner inside it, so
+# jobs never get the root daemon's socket. Procedure and rollback: docs/runbooks/ci-docker.md.
+# Not in site.yml; playbooks/ci.yml runs it, and with the stage below left at `none` the role
+# changes nothing (contract K1).
+
+# none   : print one line and stop.
+# base   : account, subids, egress guard (role ci_egress), slice limits and delegation, linger,
+#          the rootless daemon, the homelab-check drop-in. No Gitea runner, no image. Nothing can run a
+#          job unless ci_docker_github_org is set (that runner has its own gates, below).
+# runner : base + the ci-base image + runner registration and start + the cleanup timer. Refuses
+#          until the Caddy lock, Gitea through Caddy and the reboot proof (K4) are in place.
+ci_docker_stage: none
+
+# --- The account (contract K2) -------------------------------------------------------
+ci_docker_user: ci
+ci_docker_uid: 1200
+# Outside /home/<owner> on purpose; mode 0700. Holds only what the account itself owns: the
+# daemon's data root and its own user-manager state. Root never creates, chowns or chmods
+# anything below it (jobs have the daemon socket and can replant symlinks in any path the account
+# owns, so a root-run task there would turn a job into root-owned files).
+ci_docker_home: /var/lib/ci-docker
+# Everything Ansible templates for this stack lives here, root-owned and not writable by the
+# account: runner config and health script, compose file, daemon.json, the ci-base build
+# context. The user units go to /etc/systemd/user (also root-owned). Mounted read-only where a
+# container needs them.
+ci_docker_conf_dir: /etc/ci-docker
+ci_docker_user_unit_dir: /etc/systemd/user
+# Root-owned programs that come first in the daemon's PATH (templates/ci-busctl.sh.j2).
+ci_docker_libexec_dir: /usr/local/libexec/ci-docker
+# A tiny image, started once per run: the proof that a container can start at all.
+ci_docker_smoke_image: "{{ ci_smoke_image }}"
+ci_docker_subid_start: 165536   # right after the owner's 100000-165535 and localstack's range
+ci_docker_subid_count: 65536
+ci_docker_packages: [uidmap, slirp4netns, dbus-user-session, docker-ce-rootless-extras]
+
+# Pre-flight: a LISTED set of paths where this account must read nothing sensitive. Every regular
+# file (depth 6, same filesystem) under these paths that the account can read, and that does not
+# match the allow list, fails the stage. It is neither exhaustive (sockets, devices, other paths,
+# and anything deeper are not looked at) nor a security boundary: the boundary is the account's
+# lack of privilege; this list only catches the known mistakes. The fix is the owner's (chmod 0600
+# / delete), made by hand before the stage: the role never changes modes.
+# /var/lib is NOT scanned as a whole: 3683 files there are world-readable by design (measured on
+# the former Gitea host), so only the state directories of services that hold credentials are listed. /etc/ci-docker
+# is left out on purpose: its files are this role's own, world-readable and secret-free.
+ci_docker_owner: "{{ ansible_user | default('root') }}"
+ci_docker_forbidden_read_paths:
+  - /opt
+  - "/home/{{ ci_docker_owner }}"
+  - /srv
+  - /etc/wireguard
+  - /etc/homelab-alerts
+  - /root
+  - /mnt
+  - /etc/ssh
+  - /etc/homelab
+  - /var/backups
+  - /var/lib/homelab-check
+  - /var/lib/pulse-agent
+  - /var/lib/fail2ban
+  - /var/lib/docker
+  - /var/lib/containerd
+# Public material that is meant to be readable.
+ci_docker_forbidden_read_allow_regex: >-
+  (^/opt/pulse-agent/|/authorized_keys$|/known_hosts(\.old)?$|\.pub$|/\.mirror-canary$|/\.bashrc$|/\.profile$|/\.bash_logout$|^/etc/ssh/(moduli|ssh_config|sshd_config|ssh_import_id|sshd_config\.d/[^/]+)$|^/var/backups/(dpkg|apt|alternatives)\.[^/]*$|^/var/backups/(passwd|group)\.bak$)
+
+# hidepid is not optional. The account runs untrusted job code as a local uid. Without hidepid
+# every local uid reads
+# /proc/<pid>/cmdline of every process, and Ansible's `environment:` puts KEY=value into the argv
+# of its module wrapper. `hidepid=2` hides other users' /proc/<pid> entries (the spelling kernel
+# 5.15 accepts; `invisible` is the same on newer kernels). No gid= exemption: the CI machine has no
+# non-root service that needs to read other uids' processes (looked at 2026-12-10, see runbook);
+# set ci_docker_hidepid_gid to a group name only if the live gate shows one is needed.
+ci_docker_hidepid_gid: ""
+
+# --- The rootless daemon -------------------------------------------------------------
+ci_docker_data_root: "{{ ci_docker_home }}/docker"
+# Names verified against /usr/bin/dockerd-rootless.sh of docker-ce-rootless-extras 29.4.2 (the
+# script reads exactly these DOCKERD_ROOTLESS_ROOTLESSKIT_* variables) and the slirp4netns 1.0.1
+# flag set (--enable-sandbox, --enable-seccomp, --disable-host-loopback exist since 0.4.0).
+ci_docker_net_driver: slirp4netns
+# `none`: nothing the jobs run can publish a port on the host. `builtin` would let the daemon
+# listen on the host, and an explicit -p 0.0.0.0:X listens on every address, hence the ss
+# assertion and the ci:foreign alert. BUT while the egress guard (role ci_egress) is on, a
+# published port cannot serve a loopback or private peer either: the guard drops every reply
+# (SYN-ACK and data) of a socket owned by the CI uid to those ranges. So `builtin` is not a
+# working fallback for Testcontainers, and the pilot question (plan step 0.4d) is not "none or
+# builtin" but whether Testcontainers can reach its containers on the rootless bridge, inside the
+# daemon's own network namespace (no host socket involved). A failed pilot must never be "fixed"
+# by loosening 127/8 or 10/8 in the guard. Record the decision in docs/runbooks/ci-docker.md.
+ci_docker_port_driver: none
+ci_docker_slirp_sandbox: "true"
+ci_docker_slirp_seccomp: "true"
+ci_docker_disable_host_loopback: "true"
+# Both are overlay-based; vfs (copies every layer) and fuse-overlayfs (slow) would hurt the one
+# spinning disk and are refused. `overlayfs` is the containerd image store, `overlay2` the
+# classic driver.
+ci_docker_allowed_storage_drivers: [overlayfs, overlay2]
+# One spinning disk: few parallel transfers, capped logs.
+ci_docker_max_concurrent_downloads: 2
+ci_docker_max_concurrent_uploads: 1
+ci_docker_log_max_size: 10m
+ci_docker_log_max_file: 3
+
+# --- Limits of the user slice (node1-ci: 2 cores, 3.7 GB, one HDD, no other service) --------
+# Whole slice, constant: the daemon, both runners and every job. STARTING VALUES, not measured: the
+# daemon stack idles near 0.35 GB, one Gitea job is capped at 1.6 GB, a Testcontainers PostgreSQL
+# takes about 0.25 GB and an idle GitHub runner about 0.2 GB. The pilot (plan step 0.4d) measures
+# the idle stack and the peak; a pilot that runs throttled (alert ci:psi-mem, slow first job) is the
+# signal to change the numbers, not before. About 0.9 GB stays for the system and its services.
+ci_docker_slice_memory_high_mib: 2600
+ci_docker_slice_memory_max_mib: 2800
+# Swap on the single HDD is worse than an OOM kill.
+ci_docker_slice_swap_max: 0
+ci_docker_slice_tasks_max: 4096
+# Two cores; a little is kept back so that SSH and monitoring answer while a job builds.
+ci_docker_slice_cpu_quota_pct: 180
+# io.max on the physical disk that holds the data root, starting values to be tuned by measuring.
+# IOWeight is NOT used: it needs bfq or iocost, and the disk uses mq-deadline, so a weight would be
+# accepted and ignored. No database shares this disk, so the caps only keep the system responsive.
+ci_docker_io_read_mib: 80
+ci_docker_io_write_mib: 60
+# Empty: resolved at apply time from the data root's filesystem through LVM to the one
+# physical disk (and refused if that is not exactly one `disk`). Set /dev/sdX to override.
+ci_docker_io_device: ""
+
+# --- The runner (plan P8) ------------------------------------------------------------
+ci_docker_runner_dir: "{{ ci_docker_conf_dir }}/runner"
+ci_docker_runner_container: ci-runner
+ci_docker_runner_data_volume: ci-runner-data
+ci_docker_nuget_volume: ci-nuget
+ci_docker_runner_name: "{{ inventory_hostname }}-ci"
+ci_docker_runner_memory: 256m
+ci_docker_runner_pids: 256
+ci_docker_runner_capacity: 1
+ci_docker_runner_timeout: 100m
+# Both labels run in the local ci-base image; force_pull stays false so that it is never looked
+# up in a registry.
+ci_docker_base_image_name: ci-base:local
+ci_docker_runner_labels:
+  - "ubuntu-24.04:docker://{{ ci_docker_base_image_name }}"
+  - "ubuntu-latest:docker://{{ ci_docker_base_image_name }}"
+# What a job container may use: 1.6 GB (memory and swap alike), both CPUs within the slice quota.
+ci_docker_job_options: "--memory=1600m --memory-swap=1600m --cpus=2 --pids-limit=1024"
+# Runner health check (the runner stops taking jobs while it fails): free space on the
+# workspace filesystem and the PSI limits below.
+ci_docker_runner_min_free_disk_mb: 4096
+ci_docker_runner_psi_io_avg60_full: 10
+ci_docker_runner_psi_mem_avg60_some: 20
+# Environment of every job (plan P10).
+ci_docker_runner_envs:
+  TESTCONTAINERS_RYUK_DISABLED: "true"   # Ryuk would mount the socket by path
+  DOTNET_gcServer: "0"
+  DOTNET_TieredPGO: "0"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  MSBUILDDISABLENODEREUSE: "1"
+  NUGET_XMLDOC_MODE: skip
+  NUGET_PACKAGES: /nuget
+# The Gitea instance, for the registration token (root daemon, container of the gitea role).
+# Own variables on purpose: this role does not read gitea_* or gitea_repos_*.
+ci_docker_gitea_container: gitea
+ci_docker_gitea_config: /data/gitea/conf/app.ini
+# The runner reaches Gitea through Caddy under this name only (the guard allows Caddy:443).
+ci_docker_gitea_url: "https://git.{{ homelab_names }}"
+# Private names on the edge Caddy that must be closed for this host (the Caddy lock). Adapt to
+# edge_private_sites; a name that does not exist is closed as well, which is the point.
+ci_docker_locked_names: [vault, rabbitmq, bulgaria, admin]
+
+# --- GitHub runner (private repositories only; docs/runbooks/ci-node.md) --------------
+# One runner for a GitHub ORGANISATION: it takes the jobs of all its repositories, one at a time. A
+# personal account has no such runner, only one per repository, which is not supported. The value is
+# the organisation's login; empty means no GitHub runner. Set it in the real inventory (git-ignored).
+# Registering needs a token from the organisation's settings, so it is a play of its own:
+# github-runner-register.yml. Refused while the organisation has a public repository other than
+# `.github` (the page's README): a fork's pull request could run code on this machine.
+ci_docker_github_org: ""
+ci_docker_github_dir: "{{ ci_docker_conf_dir }}/github"
+# What the runner's container may use (its jobs run inside it), within the slice.
+ci_docker_github_memory: 1600m
+ci_docker_github_cpus: 2
+ci_docker_github_pids: 1024
+ci_docker_github_labels: [homelab]
+# Environment of every job: the Gitea jobs' one without the shared NuGet volume (the compose file
+# gives the GitHub runner its own, in its work volume). The image would print the whole trace log to
+# the container log, hence the last line.
+ci_docker_github_envs: >-
+  {{ ci_docker_runner_envs | dict2items | rejectattr('key', 'equalto', 'NUGET_PACKAGES') | list
+     | items2dict | combine({'ACTIONS_RUNNER_PRINT_LOG_TO_STDOUT': '0'}) }}
+
+# --- The ci-base image (plan P9) -----------------------------------------------------
+# Versions and checksums looked up on 2026-12-09: Node from nodejs.org/dist/v24.24.0/SHASUMS256.txt
+# (the same value computed locally on the downloaded file), the .NET SDK from the release
+# metadata https://builds.dotnet.microsoft.com/dotnet/release-metadata/10.0/releases.json (SHA512,
+# also computed locally). 10.0.403 is the SDK of the company site's global.json (plan); the newest
+# 10.0.x SDK that day was 10.0.405. NOTHING here proves that these x86-64 binaries start on
+# node1's CPU (Pentium G620: SSE4.2 and POPCNT, no AVX): that is plan gate 0.0.
+ci_docker_node_version: 24.24.0
+ci_docker_node_sha256: e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17
+ci_docker_dotnet_sdk_version: 10.0.403
+ci_docker_dotnet_sdk_sha512: b7b3d8461cf98b07d2552ce9199702fa3ad010ac2671a5f8cd5136f7534e50f6855ba7bbb02b11494563f1d04156276a31cda1103b900e5eecd0d9473dc7b9c5
+# A local image has no registry digest and the apt layer (apt-get update, unpinned packages)
+# floats on every rebuild: the image is TRUST-ON-FIRST-BUILD. After the first accepted build the
+# role prints a ready-to-paste `ci_docker_base_image_id: sha256:...` line; the owner pins it in the
+# inventory before the first job. Empty (default) = print only.
+ci_docker_base_image_id: ""
+ci_docker_base_packages: [ca-certificates, curl, git, jq, unzip, xz-utils, tzdata, python3, libicu74, libssl3t64, libstdc++6, zlib1g]
+
+# --- Cleanup (plan P9), a timer inside the CI user manager ---------------------------
+ci_docker_cleanup_script: /usr/local/libexec/homelab-ci-docker-cleanup
+ci_docker_cleanup_calendar: "Sun *-*-* 03:30:00"
+ci_docker_cleanup_build_cache_keep: 2GB
+
+# --- homelab-check drop-in (contract K3, thresholds are starting values) ------------
+ci_docker_monitor_enabled: true
+ci_docker_checkd_dir: /etc/homelab-check.d
+ci_docker_state_dir: /var/lib/homelab-ci
+ci_docker_monitor_disk_max_gb: 25
+# du over the data root is slow on the one HDD and must not run inside homelab-check (a oneshot
+# unit: systemd kills what is left in its cgroup when the check exits). A role-owned timer
+# measures every N hours and writes a cache; the drop-in only reads it. A missing or stale
+# cache for longer than the staleness limit is ci:probe, never silence. N hours is enough for a
+# 25 GB limit; the idle I/O class is ignored on mq-deadline, so a rarer run is the real saving.
+ci_docker_monitor_disk_interval_h: 6
+ci_docker_monitor_disk_stale_s: 43200
+ci_docker_disk_script: /usr/local/libexec/homelab-ci-disk-measure
+ci_docker_monitor_psi_io_full: 15
+ci_docker_monitor_psi_io_some: 40
+ci_docker_monitor_psi_mem_some: 10
+ci_docker_monitor_psi_mem_full: 1
+ci_docker_monitor_oom_window_s: 86400
+# Host processes of the CI uid that may exist outside a container (kernel comm names, 15
+# characters). Everything else outside a docker scope raises ci:foreign.
+ci_docker_monitor_allowed_comm:
+  - systemd
+  - (sd-pam)
+  - dbus-daemon
+  - dockerd
+  - dockerd-rootles
+  - containerd
+  - containerd-shim
+  - rootlesskit
+  - exe
+  - slirp4netns
+  - runc

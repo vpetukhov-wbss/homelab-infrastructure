@@ -1,0 +1,102 @@
+---
+# Linger, the unit and the daemon, then the proof from the kernel. Order: guard gate -> linger
+# (starts user@<uid> now) -> config -> daemon.
+- name: The guard must be in place before the user manager starts
+  ansible.builtin.import_tasks: guard_gate.yml
+
+# What the root daemon runs now: the stage must not add or remove anything there.
+- name: Remember the root daemon's containers
+  ansible.builtin.command: docker ps -aq --no-trunc
+  register: ci_docker_root_before
+  changed_when: false
+  check_mode: false
+
+# loginctl starts user@<uid> at once and at every boot. The Requires/After drop-in of the guard
+# (and the gate above) are why that is safe.
+- name: Let the user manager run without a login
+  ansible.builtin.command: "loginctl enable-linger {{ ci_docker_user }}"
+  args:
+    creates: "/var/lib/systemd/linger/{{ ci_docker_user }}"
+  tags: [disruptive]
+
+- name: Wait for the user manager's bus
+  ansible.builtin.wait_for:
+    path: "{{ ci_docker_runtime_dir }}/bus"
+    timeout: 60
+  when: not ansible_check_mode
+
+# The unit and daemon.json are root-owned (/etc/systemd/user, /etc/ci-docker): the account, and so
+# every job with the socket, cannot rewrite the daemon's pins between runs, and root never
+# writes inside a tree the account owns. The account can still shadow the unit from its own
+# ~/.config/systemd/user; assert_daemon.yml checks the loaded FragmentPath.
+- name: Template the daemon's user unit and its config
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - {src: docker-rootless.service.j2, dest: "{{ ci_docker_user_unit_dir }}/{{ ci_docker_daemon_unit }}"}
+    - {src: daemon.json.j2, dest: "{{ ci_docker_conf_dir }}/daemon.json"}
+  notify: Restart rootless docker
+  tags: [disruptive]
+
+- name: The directory of the programs that come first in the daemon's PATH
+  ansible.builtin.file:
+    path: "{{ ci_docker_libexec_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: The busctl that lets runc find the user's systemd under hidepid
+  ansible.builtin.template:
+    src: ci-busctl.sh.j2
+    dest: "{{ ci_docker_libexec_dir }}/busctl"
+    owner: root
+    group: root
+    mode: "0755"
+
+# Before the start: the handler only restarts a running daemon, so a first install is one start.
+- name: Apply pending restarts
+  ansible.builtin.meta: flush_handlers
+
+- name: Enable and start the rootless daemon
+  vars:
+    ci_docker_start_script: >-
+      c=0;
+      systemctl --user daemon-reload;
+      systemctl --user is-enabled --quiet {{ ci_docker_daemon_unit }}
+      || { systemctl --user enable {{ ci_docker_daemon_unit }}; c=1; };
+      systemctl --user is-active --quiet {{ ci_docker_daemon_unit }} || { systemctl --user start {{ ci_docker_daemon_unit }}; c=1; };
+      echo changed=$c
+  ansible.builtin.command:
+    argv: "{{ ci_docker_as_ci + ['sh', '-c', ci_docker_start_script] }}"
+  register: ci_docker_start
+  changed_when: "'changed=1' in ci_docker_start.stdout"
+  when: not ansible_check_mode
+  tags: [disruptive]
+
+- name: Wait for the daemon's socket
+  ansible.builtin.wait_for:
+    path: "{{ ci_docker_socket }}"
+    timeout: 120
+  when: not ansible_check_mode
+
+- name: Assert the daemon from the kernel's point of view
+  ansible.builtin.import_tasks: assert_daemon.yml
+  when: not ansible_check_mode
+
+- name: Assert the limits are effective in the cgroup
+  ansible.builtin.import_tasks: assert_limits.yml
+  when: not ansible_check_mode
+
+# `docker info` looks right while every container fails, so one is really started. The memory limit
+# makes the run also prove that a container gets its own cgroup.
+- name: Start a throwaway container, the proof that jobs can start
+  ansible.builtin.command:
+    argv: "{{ ci_docker_as_ci + ['docker', 'run', '--rm', '--memory', '64m', ci_docker_smoke_image, 'true'] }}"
+  changed_when: false
+  check_mode: false
+  when: not ansible_check_mode

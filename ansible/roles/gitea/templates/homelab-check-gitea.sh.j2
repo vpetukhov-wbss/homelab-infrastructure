@@ -1,0 +1,130 @@
+#!/bin/bash
+# Managed by Ansible (homelab), role gitea. A homelab-check drop-in: contract in
+# docs/runbooks/alerts.md ("Drop-ins"). Prints KEY|MESSAGE lines, one per problem. Run as
+# root by homelab-check with a clean environment, stdin from /dev/null, stderr discarded.
+# Planned, not applied.
+set -u
+HEALTH_URL="{{ gitea_monitor_health_url | default('http://' ~ wg_overlay_ip ~ ':' ~ gitea_http_port ~ '/api/healthz') }}"
+DB="{{ gitea_monitor_db | default(stack_dir ~ '/gitea-data/gitea/gitea.db') }}"
+RUNNER_CHECK={{ 1 if (gitea_monitor_runner_offline | default(false) | bool) else 0 }}
+RUNNER_ONLINE_S={{ gitea_monitor_runner_online_s | default(120) | int }}
+QUEUE_MAX_MIN={{ gitea_monitor_queue_max_min | default(15) | int }}
+FAIL_MIN={{ gitea_monitor_failures_min | default(5) | int }}
+FAIL_SAMPLE={{ gitea_monitor_failures_sample | default(10) | int }}
+FAIL_WINDOW_S={{ gitea_monitor_failures_window_s | default(3600) | int }}
+{% raw %}
+
+# 1. Is Gitea itself answering? Two tries: a restart of the container is not an outage.
+code=000
+for try in 1 2; do
+  code=$(curl -sS -m 5 --connect-timeout 3 -o /dev/null -w '%{http_code}' "$HEALTH_URL" 2>/dev/null) || code=000
+  [ "$code" = 200 ] && break
+  [ "$try" = 1 ] && sleep 5
+done
+[ "$code" = 200 ] || echo "gitea:health|Gitea does not answer 200 at $HEALTH_URL (got $code)"
+
+# 2. Actions state, read straight from Gitea's SQLite file, read-only: the API lists
+# runners and jobs only to an organisation owner's token, which is more privilege than a
+# read-only file. Never takes a write lock, gives up after seconds, trusts no schema:
+# every table, column and status number is checked, and anything unexpected is reported
+# as gitea:probe instead of being counted wrongly. Works on the 1.22 and the 28.x schema.
+python3 -I - "$DB" "$RUNNER_CHECK" "$RUNNER_ONLINE_S" "$QUEUE_MAX_MIN" "$FAIL_MIN" "$FAIL_SAMPLE" "$FAIL_WINDOW_S" <<'PY'
+import sqlite3
+import sys
+import time
+from contextlib import closing
+from pathlib import Path
+
+db, runner_check, online_s, queue_min, fail_min, fail_sample, fail_window = sys.argv[1:8]
+runner_check = runner_check == "1"
+online_s, queue_min, fail_min, fail_sample, fail_window = (
+    int(v) for v in (online_s, queue_min, fail_min, fail_sample, fail_window)
+)
+
+# models/actions/status.go: 0 unknown, 1 success, 2 failure, 3 cancelled, 4 skipped,
+# 5 waiting (for a runner), 6 running, 7 blocked, 8 cancelling and 9 pending (28.x; both
+# mean the job is not waiting for a runner: 9 = its needs are unfinished). 1.22.6 stops at 7.
+KNOWN = tuple(range(10))
+FINISHED = (1, 2, 3)  # success, failure, cancelled; a skipped job did not run
+WAITING = 5
+FAILURE = 2
+
+
+class Probe(Exception):
+    pass
+
+
+def columns(con, table):
+    cols = {row[1] for row in con.execute(f'PRAGMA table_info("{table}")')}
+    if not cols:
+        raise Probe(f"table {table} is missing")
+    return cols
+
+
+def require(cols, table, *needed):
+    missing = [c for c in needed if c not in cols]
+    if missing:
+        raise Probe(f"{table} lacks column {', '.join(missing)}")
+
+
+def check(now):
+    out = []
+    deadline = time.monotonic() + 5
+    try:
+        uri = Path(db).resolve(strict=True).as_uri() + "?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True, timeout=2)) as con:
+            con.set_progress_handler(lambda: int(time.monotonic() >= deadline), 1000)
+            con.execute("PRAGMA query_only=ON")
+            con.execute("PRAGMA trusted_schema=OFF")
+            con.execute("BEGIN")
+            jobs = columns(con, "action_run_job")
+            runners = columns(con, "action_runner")
+            require(jobs, "action_run_job", "status", "updated")
+            require(runners, "action_runner", "last_online", "deleted")
+            # A caller row of a reusable workflow (28.x) never waits for a runner itself.
+            real = " AND coalesce(is_reusable_caller, 0) = 0" if "is_reusable_caller" in jobs else ""
+            enabled = " AND coalesce(is_disabled, 0) = 0" if "is_disabled" in runners else ""
+            placeholders = ",".join("?" * len(KNOWN))
+            odd = con.execute(
+                f"SELECT status FROM action_run_job WHERE status IS NULL OR status NOT IN ({placeholders}) LIMIT 1",
+                KNOWN,
+            ).fetchone()
+            if odd is not None:
+                raise Probe(f"a job has status {odd[0]}, outside the known 0-9")
+            if runner_check:
+                total, online = con.execute(
+                    "SELECT count(*), count(CASE WHEN last_online >= ? THEN 1 END) FROM action_runner "
+                    f"WHERE coalesce(deleted, 0) = 0{enabled}",
+                    (now - online_s,),
+                ).fetchone()
+                # No runner row at all (none registered yet) is not an outage.
+                if total > 0 and online == 0:
+                    out.append(("ci:runner-offline", f"none of {total} CI runner(s) was seen in the last {online_s} s"))
+            oldest = con.execute(
+                f"SELECT min(updated) FROM action_run_job WHERE status = ?{real}", (WAITING,)
+            ).fetchone()[0]
+            if oldest and now - oldest > queue_min * 60:
+                out.append(("ci:queue", f"the oldest waiting CI job has waited {(now - oldest) // 60} min"))
+            fin = ",".join("?" * len(FINISHED))
+            recent = con.execute(
+                f"SELECT status FROM action_run_job WHERE status IN ({fin}) AND updated >= ?{real} "
+                "ORDER BY updated DESC LIMIT ?",
+                (*FINISHED, now - fail_window, fail_sample),
+            ).fetchall()
+            failed = sum(1 for (s,) in recent if s == FAILURE)
+            if failed >= fail_min:
+                out.append(("ci:failures", f"{failed} of the last {len(recent)} finished CI jobs failed in the last hour"))
+    except Probe as error:
+        return [("gitea:probe", f"cannot trust the Gitea database: {error}")]
+    except (sqlite3.Error, OSError, ValueError) as error:
+        return [("gitea:probe", f"cannot read the Gitea database: {type(error).__name__}: {str(error)[:120]}")]
+    return out
+
+
+for key, message in check(int(time.time())):
+    print(f"{key}|{message}")
+PY
+rc=$?
+[ "$rc" -eq 0 ] || echo "gitea:probe|the Gitea database check itself failed (python exit status $rc)"
+exit 0
+{% endraw %}

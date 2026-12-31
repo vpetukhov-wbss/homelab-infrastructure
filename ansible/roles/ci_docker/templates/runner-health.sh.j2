@@ -1,0 +1,19 @@
+#!/bin/sh
+# Managed by Ansible (homelab), role ci_docker. PLANNED, NOT YET APPLIED.
+# Runner health check (runner.health_check.script): non-zero = take no new job. Pressure is
+# read from /proc/pressure, which is system-wide, so it also sees pressure from outside the
+# runner. UNVERIFIED (gate 0.4d): that /proc/pressure is readable inside the runner
+# container; when it is not, this exits 0 and only the free-space check applies.
+avg60() { awk -v k="$2" '$1 == k { for (i = 2; i <= NF; i++) if ($i ~ /^avg60=/) { sub("avg60=", "", $i); print $i } }' "$1" 2>/dev/null; }
+over() { awk -v a="$1" -v b="$2" 'BEGIN { exit !(a + 0 > b + 0) }'; }
+io=$(avg60 /proc/pressure/io full)
+mem=$(avg60 /proc/pressure/memory some)
+if [ -n "$io" ] && over "$io" {{ ci_docker_runner_psi_io_avg60_full }}; then
+  echo "io pressure avg60 full=$io" >&2
+  exit 1
+fi
+if [ -n "$mem" ] && over "$mem" {{ ci_docker_runner_psi_mem_avg60_some }}; then
+  echo "memory pressure avg60 some=$mem" >&2
+  exit 1
+fi
+exit 0

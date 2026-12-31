@@ -1,0 +1,113 @@
+---
+# ci-base is built inside the rootless daemon (so jobs can find it locally) from a root-owned
+# context (ci_docker_conf_dir) that holds nothing but the Dockerfile; every version and checksum is in the file, so the file's
+# hash is the hash of all inputs. Heavy on the single disk: run at a quiet hour (tag ci_image).
+- name: Create the build context
+  ansible.builtin.file:
+    path: "{{ ci_docker_conf_dir }}/ci-base"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Template the Dockerfile
+  ansible.builtin.template:
+    src: Dockerfile.ci-base.j2
+    dest: "{{ ci_docker_conf_dir }}/ci-base/Dockerfile"
+    owner: root
+    group: root
+    mode: "0644"
+  register: ci_docker_dockerfile
+
+- name: Read the hash label of the current image
+  ansible.builtin.command:
+    argv: "{{ ci_docker_as_ci + ['docker', 'image', 'inspect', '--format', ci_docker_fmt_label_hash, ci_docker_base_image_name] }}"
+  register: ci_docker_base_label
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Work out the hash of every input of the image
+  ansible.builtin.set_fact:
+    ci_docker_base_hash: "{{ lookup('ansible.builtin.template', 'Dockerfile.ci-base.j2') | hash('sha256') }}"
+
+- name: Build the ci-base image when it is absent or its inputs changed
+  ansible.builtin.command:
+    argv: >-
+      {{ ci_docker_as_ci + ['nice', '-n', '19', 'ionice', '-c3', 'docker', 'build',
+         '--label', 'homelab.ci-base.hash=' ~ ci_docker_base_hash,
+         '--tag', ci_docker_base_image_name, ci_docker_conf_dir ~ '/ci-base'] }}
+  when:
+    - not ansible_check_mode
+    - ci_docker_base_label.rc != 0 or ci_docker_base_label.stdout | trim != ci_docker_base_hash
+  register: ci_docker_base_build
+  changed_when: true
+  async: 3600
+  poll: 20
+  tags: [disruptive]
+
+- name: Read the image id
+  ansible.builtin.command:
+    argv: "{{ ci_docker_as_ci + ['docker', 'image', 'inspect', '--format', ci_docker_fmt_id, ci_docker_base_image_name] }}"
+  register: ci_docker_base_id
+  changed_when: false
+  check_mode: false
+  when: not ansible_check_mode
+
+- name: Assert the image id matches the pin (a local image has no registry digest)
+  ansible.builtin.assert:
+    that: ci_docker_base_id.stdout | trim == ci_docker_base_image_id
+    fail_msg: >-
+      {{ ci_docker_base_image_name }} is {{ ci_docker_base_id.stdout | trim }}, the pin is {{ ci_docker_base_image_id }}.
+      A rebuild is not reproducible byte for byte (apt packages move): decide, then update ci_docker_base_image_id.
+    quiet: true
+  when: not ansible_check_mode and ci_docker_base_image_id | length > 0
+
+# Trust-on-first-build: the apt layer floats on every rebuild, so the owner accepts this image
+# and pins it BEFORE the first job. The line is ready to paste into the real inventory.
+- name: Report the image id to pin
+  ansible.builtin.debug:
+    msg:
+      - "{{ ci_docker_base_image_name }} is not pinned (trust-on-first-build: its apt layer floats on every rebuild)."
+      - "After you accept it, add to the real inventory BEFORE the first job:"
+      - "ci_docker_base_image_id: {{ ci_docker_base_id.stdout | trim }}"
+  when: not ansible_check_mode and ci_docker_base_image_id | length == 0
+
+# The first real test of the CPU question (plan gate 0.0): the binaries must start here.
+- name: Smoke-test the toolchain in the image (small limits, removed afterwards)
+  ansible.builtin.command:
+    argv: >-
+      {{ ci_docker_as_ci + ['docker', 'run', '--rm', '--cpus=1', '--memory=512m', ci_docker_base_image_name,
+         'sh', '-c', 'node --version && dotnet --list-sdks'] }}
+  register: ci_docker_smoke
+  changed_when: false
+  check_mode: false
+  when: not ansible_check_mode
+
+- name: Assert Node and the .NET SDK are the pinned versions
+  ansible.builtin.assert:
+    that:
+      - ci_docker_smoke.stdout_lines[0] == 'v' ~ ci_docker_node_version
+      - ci_docker_smoke.stdout is search('^' ~ ci_docker_dotnet_sdk_version ~ ' ', multiline=true)
+    fail_msg: "toolchain in the image: {{ ci_docker_smoke.stdout_lines | default([]) }}"
+    quiet: true
+  when: not ansible_check_mode
+
+# Pre-pull the Testcontainers PostgreSQL outside any job: a pull hits the one spinning disk
+# together with the standby. The client's nice/ionice is symbolic (the daemon writes); what
+# really limits it is io.max of the slice.
+- name: Look for the test image
+  ansible.builtin.command:
+    argv: "{{ ci_docker_as_ci + ['docker', 'image', 'inspect', '--format', ci_docker_fmt_id, ci_test_image_postgres] }}"
+  register: ci_docker_pg_image
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Pre-pull the test PostgreSQL image
+  ansible.builtin.command:
+    argv: "{{ ci_docker_as_ci + ['nice', '-n', '19', 'ionice', '-c3', 'docker', 'pull', ci_test_image_postgres] }}"
+  when: not ansible_check_mode and ci_docker_pg_image.rc != 0
+  changed_when: true
+  async: 1800
+  poll: 20

@@ -341,6 +341,11 @@ primary still writes the other parts, node1's key cannot delete on node3 (done
   so a job can open connections to PostgreSQL, Redis and RabbitMQ, and only their
   passwords stand in the way. Before the first pipeline: a fixed job network and rules
   that drop job traffic to `10.44.0.0/24` and the LAN, except Gitea's own address.
+  *Status 2026-12-09 (planned, not applied):* the design changed with the owner's decision
+  to run jobs on a rootless Docker daemon of the account `ci`: its traffic never crosses
+  `DOCKER-USER`, so the rules are an iptables `raw OUTPUT` chain matched by uid, plus a
+  Caddy lock. Built and tested offline ([runbook](runbooks/ci-egress-guard.md), roadmap
+  M10); still open until proven live along the attacker's path.
 - [x] R4.9 Owner. ~~On the router: check that IPv6 inbound is off or firewalled, and that
   no UDP forward points at 51820.~~ Done on 2026-12-04: the IPv6 firewall is on, the
   provider assigns no global IPv6 address, and the UDP 51820 forward to node4, where
@@ -423,6 +428,10 @@ Each of these restarts a service. Each gets its own go-ahead and a fresh backup 
   runner, and register the runner again. Then the owner creates the first admin
   (checklist step 1), the stale runner entry is deleted and the registration token is
   reset.
+  *Status 2026-12-09 (planned, not applied):* the role, the upgrade guard and the runbook
+  for Gitea 28.4.0 are written and tested offline; the owner's go-ahead phrase is
+  „обнови Gitea“ ([runbook](runbooks/gitea-upgrade.md), roadmap M10). The old runner leaves
+  in the same step; the new one comes with the rootless CI. Gitea is still 1.22.6.
 - [ ] R6.2 RabbitMQ 3.13 is end of life. There are no queues and no clients. Change the
   pin to a 4.x line, run the play, check the user, the vhost and the permissions, run
   the drill. The broker is down for about a minute.
@@ -483,6 +492,10 @@ report the same Docker version, and the restore drill passes after the upgrades.
 - [ ] R7.7 The pipeline for the quality gates stays in the roadmap's backlog. It needs
   R6.1, R4.8 and the decision on how code reaches Gitea. Its first job also proves the
   runner's limits: no Docker socket, 1 GB of memory, 512 processes.
+  *Status 2026-12-09 (planned, not applied):* superseded by roadmap M10: light CI in Gitea
+  on a rootless-daemon runner (the Docker-socket limit above becomes the owner's accepted
+  deviation, with the egress guard as the compensating control), shadowed for two weeks
+  before it gates anything.
 
 **Done when** every gate passes on node4 from a clean checkout and `site.yml` runs end
 to end at any hour.

@@ -4,7 +4,6 @@
 # panic leaves its last lines in another machine's journal.
 # The receiver keeps them; each sender gets its own UDP port, base port first.
 netconsole_receiver: node3-data
-netconsole_senders:
-  - node1-gateway
-  - node2
+# The CI machine stopped by itself while it carried the gateway, so it keeps sending (group ci).
+netconsole_senders: "{{ ['node1-gateway', 'node2'] + (groups['ci'] | default([])) }}"
 netconsole_base_port: 6666

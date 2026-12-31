@@ -1,0 +1,137 @@
+---
+# The CLI, not POST /admin/users: that endpoint needs a site-admin token (write:admin)
+# which must not be kept anywhere. Neither command's output is used: the provisioner's
+# random password is printed once by the CLI and thrown away with no_log, so nobody can
+# sign in as it until the owner sets a password (runbook).
+- name: Gitea container is running
+  ansible.builtin.command:
+    cmd: docker container inspect --format '{% raw %}{{.State.Running}}{% endraw %}' {{ gitea_repos_container }}
+  register: gitea_repos_running
+  changed_when: false
+  failed_when: gitea_repos_running.stdout | trim != 'true'
+  check_mode: false
+
+# --user-type and --restricted below exist in the 28.x line. Before the upgrade (plan step 0.1)
+# the 1.22 CLI refuses them or reads them differently: stop with the reason instead.
+- name: Read the running Gitea version
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - -u
+      - git
+      - "{{ gitea_repos_container }}"
+      - gitea
+      - --version
+  register: gitea_repos_version
+  changed_when: false
+  check_mode: false
+
+- name: Assert Gitea is on the upgraded line
+  ansible.builtin.assert:
+    that: gitea_repos_found is version('28.0', '>=')
+    fail_msg: >-
+      This role needs Gitea 28.x ('{{ gitea_repos_version.stdout | trim | truncate(80) }}' is running).
+      Upgrade first (docs/runbooks/gitea-upgrade.md), then set gitea_repos_stage again.
+    quiet: true
+  vars:
+    # 1.22 prints "Gitea version 1.22.6", 28.4.0 prints "gitea version 28.4.0": match both (the gitea role's own
+    # assert.yml lowercases the output for the same reason).
+    gitea_repos_found: "{{ gitea_repos_version.stdout | regex_search('(?i)gitea version ([0-9.]+)', '\\1') | default([], true) | first | default('0') }}"
+
+- name: List the accounts
+  ansible.builtin.command:
+    argv: &gitea_cli
+      - docker
+      - exec
+      - -u
+      - git
+      - "{{ gitea_repos_container }}"
+      - gitea
+      - --config
+      - "{{ gitea_repos_config }}"
+      - admin
+      - user
+      - list
+  register: gitea_repos_users
+  changed_when: false
+  check_mode: false
+
+# Columns: ID Username Email IsActive IsAdmin 2FA Type (verified on 28.4.0).
+- name: Parse the account list
+  ansible.builtin.set_fact:
+    gitea_repos_user_names: "{{ gitea_repos_users.stdout_lines[1:] | map('split') | map(attribute=1) | list }}"
+
+# A Bot cannot have a password at all ("password can only be set for user accounts").
+- name: Create the restricted deployer (Bot) if absent
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - -u
+      - git
+      - "{{ gitea_repos_container }}"
+      - gitea
+      - --config
+      - "{{ gitea_repos_config }}"
+      - admin
+      - user
+      - create
+      - --username
+      - "{{ gitea_repos_deployer }}"
+      - --email
+      - "{{ gitea_repos_deployer }}@{{ gitea_repos_email_domain }}"
+      - --user-type
+      - Bot
+      - --restricted
+  when: gitea_repos_deployer not in gitea_repos_user_names
+  changed_when: true
+  no_log: true
+
+- name: Create the organisation owner if absent
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - -u
+      - git
+      - "{{ gitea_repos_container }}"
+      - gitea
+      - --config
+      - "{{ gitea_repos_config }}"
+      - admin
+      - user
+      - create
+      - --username
+      - "{{ gitea_repos_provisioner }}"
+      - --email
+      - "{{ gitea_repos_provisioner }}@{{ gitea_repos_email_domain }}"
+      - --random-password
+      - --must-change-password=false
+  when: gitea_repos_provisioner not in gitea_repos_user_names
+  changed_when: true
+  no_log: true
+
+- name: List the accounts again
+  ansible.builtin.command:
+    argv: *gitea_cli
+  register: gitea_repos_users_after
+  changed_when: false
+  check_mode: false
+
+# IsAdmin and Type only; "restricted" is not in the list, org.yml asserts it through the API.
+- name: Assert the accounts exist, are not admins and have the right type
+  ansible.builtin.assert:
+    that:
+      - gitea_repos_after[gitea_repos_deployer] is defined
+      - gitea_repos_after[gitea_repos_provisioner] is defined
+      - gitea_repos_after[gitea_repos_deployer][4] == 'false'
+      - gitea_repos_after[gitea_repos_deployer][-1] == 'Bot'
+      - gitea_repos_after[gitea_repos_provisioner][4] == 'false'
+      - gitea_repos_after[gitea_repos_provisioner][-1] == 'User'
+    fail_msg: A machine account is missing, is an admin or has the wrong type (gitea admin user list).
+    quiet: true
+  vars:
+    gitea_repos_rows: "{{ gitea_repos_users_after.stdout_lines[1:] | map('split') | list }}"
+    gitea_repos_after: "{{ dict(gitea_repos_rows | map(attribute=1) | zip(gitea_repos_rows)) }}"
+  when: not ansible_check_mode

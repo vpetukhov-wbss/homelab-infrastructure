@@ -1,0 +1,72 @@
+---
+# Branch protection, plan 1.4: only the owner pushes, nobody force-pushes. No required signed
+# commits (the signature is verified on node4) and no status-check contexts: those are added
+# only after a real run shows the context name. An existing rule is compared, never edited.
+- name: Remember the repository's API path
+  ansible.builtin.set_fact:
+    gitea_repos_rpath: "/repos/{{ gitea_org }}/{{ gitea_repos_item.name }}"
+    gitea_repos_protected: []
+
+- name: "Look for {{ gitea_repos_item.name }}"
+  ansible.builtin.include_tasks: api.yml
+  vars:
+    gitea_repos_call_method: GET
+    gitea_repos_call_path: "{{ gitea_repos_rpath }}"
+    gitea_repos_call_ok: [200, 404]
+
+- name: Remember whether it exists
+  ansible.builtin.set_fact:
+    gitea_repos_repo_found: "{{ gitea_repos_last.status == 200 }}"
+
+- name: Say that there is nothing to protect yet (check mode before a first migration)
+  ansible.builtin.debug:
+    msg: "check mode: '{{ gitea_repos_item.name }}' does not exist yet; its branches would be protected after the migration."
+  when:
+    - gitea_repos_last.status == 404
+    - ansible_check_mode
+
+- name: Assert the repository exists
+  ansible.builtin.assert:
+    that: gitea_repos_last.status == 200
+    fail_msg: "'{{ gitea_repos_item.name }}' does not exist in Gitea: migrate it first (tag gitea_repos_migrate)."
+    quiet: true
+  when: not ansible_check_mode
+
+# Gitea silently drops whitelist users without write access, so a rule created for a user who has
+# none locks everybody out, and this role never edits a rule afterwards. Check the owner's
+# permission BEFORE any rule is created. (An organization owner is expected to report admin.)
+- name: "Look for the owner's permission on {{ gitea_repos_item.name }}"
+  ansible.builtin.include_tasks: api.yml
+  vars:
+    gitea_repos_call_method: GET
+    gitea_repos_call_path: "{{ gitea_repos_rpath }}/collaborators/{{ gitea_repos_owner_user }}/permission"
+    gitea_repos_call_ok: [200, 404]
+  when: gitea_repos_repo_found | bool
+
+- name: Assert that the owner may push to the repository
+  ansible.builtin.assert:
+    that:
+      - gitea_repos_last.status == 200
+      - (gitea_repos_last.json.permission | default('none')) in ['write', 'admin', 'owner']
+    fail_msg: >-
+      '{{ gitea_repos_owner_user }}' has no write access to '{{ gitea_repos_item.name }}' (answer {{ gitea_repos_last.status }},
+      permission '{{ gitea_repos_last.json.permission | default('none') }}'), so no protection rule was created: Gitea would keep an
+      empty push whitelist and nobody could push. Make the owner a member of the organization's Owners team (Gitea UI,
+      Organizations, Teams) or add the user as a collaborator with write access, then run this stage again.
+    quiet: true
+  when: gitea_repos_repo_found | bool
+
+- name: Protect the branches
+  ansible.builtin.include_tasks: protect_branch.yml
+  loop: "{{ gitea_repos_item.branches | default(['main']) }}"
+  loop_control:
+    loop_var: gitea_repos_branch
+  when: gitea_repos_repo_found | bool
+
+- name: Remember the outcome
+  ansible.builtin.include_tasks: note.yml
+  vars:
+    gitea_repos_note_name: "{{ gitea_repos_item.name }}"
+    gitea_repos_note_key: protect
+    gitea_repos_note_value: "{{ (gitea_repos_item.branches | default(['main'])) | join(',') }}"
+  when: gitea_repos_repo_found | bool
