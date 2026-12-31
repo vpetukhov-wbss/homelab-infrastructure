@@ -83,7 +83,11 @@ that disappears between two nightly runs ([below](#usb-alerts)).
 node4's stick has one more folder, `/srv/usb-backup/recovery/`, with a copy of the controller's
 [recovery bundle](controller-recovery.md). It was put there by hand; the job never touches it.
 
-Each machine has one 57.7 GB Kingston stick, ext4, label `HLBACKUP`, mounted at `/srv/usb-backup`
+Since 2026-12-31 the sticks are in node2, node3, node4 and the gateway (the Dell), which has the
+one the old node1 had; both changed sticks passed the role's checks that day. `node1-ci`, the old
+node1, has none, and `playbooks/usb-backup.yml` skips the CI machine.
+
+Each of those four has one 57.7 GB Kingston stick, ext4, label `HLBACKUP`, mounted at `/srv/usb-backup`
 by label (`nofail`, so a missing stick never stops a boot; the boot waits up to 30 s for a slow
 one). The owner is told in the
 [owner-checklist](../owner-checklist.md) not to pull one without saying so. The stick holds archives that are already encrypted. The
