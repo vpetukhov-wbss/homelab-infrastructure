@@ -93,13 +93,14 @@
       check_mode: false
       failed_when: ci_node_running.rc != 0 or ci_node_running.stdout | length > 0
 
-    - name: Require that the backup stick has left this machine
-      ansible.builtin.command: blkid --label HLBACKUP
-      register: ci_node_stick_here
+    # A stick may stay plugged in (the play only drops its fstab line and empty mount point, and writes
+    # nothing to it), but not mounted: the mount point is about to be removed.
+    - name: Require that the backup stick is not mounted here
+      ansible.builtin.command: findmnt --source LABEL=HLBACKUP
+      register: ci_node_stick_mounted
       changed_when: false
       check_mode: false
-      failed_when: ci_node_stick_here.rc == 0
-
+      failed_when: ci_node_stick_mounted.rc == 0
     - name: List the backups here
       ansible.builtin.find:
         paths: "{{ backup_dir_here }}"

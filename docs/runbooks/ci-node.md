@@ -83,7 +83,8 @@ Run from `ansible/` on node4. Every live step waits for the owner's go-ahead.
 
 Step 2 runs only once: it refuses a machine that has its CI identity. It also refuses until the
 new gateway's own nightly unit has made a whole archive (not newer than it, not incomplete) and the
-stick holds it; after a reboot of the gateway that means waiting for the next night.
+stick holds it; after a reboot of the gateway that means waiting for the next night. The machine's own `HLBACKUP` stick may stay
+plugged in, unmounted: the play drops its `fstab` line and mount point and writes nothing to it.
 
 Step 5 refuses to go on while the account `ci` could read files under `/srv`, `/opt` or the owner's
 home (old data kept at step 2 is the likely case): remove it by hand or fix its modes.
