@@ -769,6 +769,10 @@ endpoint fixed it.
 
 ### Smaller ones
 
+- **A tmpfs counts against the container's memory limit.** SQLite spilled its sorting to Pulse's `/tmp`
+  tmpfs, so the receiver was killed for memory in a loop under 384 MB once the database reached 830 MB
+  (2026-12-31). The dashboard answered 502 in between, and both the deploy and its rollback failed on it.
+  `journalctl -k | grep oom-kill` names it; a health check that says healthy between two kills does not.
 - **An old `docker.list` with another `signed-by` path stops apt** ("Conflicting values set for
   option Signed-By"). A machine from before this repository had one; role `docker` removes it.
 
