@@ -5,9 +5,8 @@
 > gateway (`node1-gateway`, now the Dell). Gitea stays on node3. Facts measured on node3 are node3's.
 > The order of work is in [ci-node](ci-node.md).
 
-**Status: planned, not applied.** The role (`ansible/roles/ci_egress`), the tests and this
-page are written and tested offline (Gitea migration, Phase 0, plan step 0.4). Nothing is
-installed on any node. Every statement about live behaviour below is marked
+**Status: applied on node1-ci on 2026-12-31** ([ci-node](ci-node.md)) and checked from inside containers; the full in-job matrix has not run, so the `UNVERIFIED` marks below stay, and where they say node3 read node1-ci. The role (`ansible/roles/ci_egress`), the tests and this
+page are written and tested offline (Gitea migration, Phase 0, plan step 0.4). Every statement about live behaviour below is marked
 `UNVERIFIED (gate: 0.4д)` until the lead has run the in-job matrix (step 0.4д of the plan)
 and recorded the result here.
 

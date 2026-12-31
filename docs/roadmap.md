@@ -1,6 +1,6 @@
 # Roadmap
 
-> Last updated **2026-12-29** (M10: the Phase 0 and Phase 1 code is written and tested offline; nothing is applied). A box is ticked only when the result was verified on the
+> Last updated **2026-12-31** (M10: the CI machine node1-ci is set up; nothing of the Gitea steps is applied). A box is ticked only when the result was verified on the
 > running systems, not when the code exists. Evidence for the ticked items is in
 > [`PROJECT-CONTEXT.md` §9](PROJECT-CONTEXT.md#9-current-state).
 
@@ -26,7 +26,7 @@ One owner, four machines:
 
 | Node | Today | Target |
 |---|---|---|
-| node1 | Caddy, Vault, SFTP, RabbitMQ, Sentinel, backup job | CI runners only, after the gateway moves to node5 ([ci-node](runbooks/ci-node.md), planned) |
+| node1 | Caddy, Vault, SFTP, RabbitMQ, Sentinel, backup job | CI runners only; base applied 2026-12-31 as `node1-ci` ([ci-node](runbooks/ci-node.md)) |
 | node2 | PostgreSQL primary, Redis, Sentinel | unchanged |
 | node3 | PostgreSQL standby, Redis, Sentinel, app host, Gitea + runner, SFTP mirror, backup copy | the runner leaves for node1 |
 | node4 | reinstalled headless 2026-11-22: controller on Wi-Fi, firewall, Fail2Ban and `wg1` since 2026-11-24; LocalStack since 2026-12-06; HomeLab Pulse, the company's site (behind the edge), MongoDB 8 and TheBulgariaWeLost (private) since 2026-12-07; a test copy of The Cunning Bears (public) since 2026-12-13; Seq (private) since 2026-12-15; WBSS Content Studio (private) since 2026-12-22 | headless server on `wg1` (10.44.0.4): controller + MongoDB 8, Vaultwarden, LocalStack, Seq, Content Studio, monitoring |
@@ -707,8 +707,11 @@ running.
 
 ## M10 — Repositories to Gitea, light CI in Gitea, heavy CI stays in GitHub
 
-**Status: planned. The Phase 0 and Phase 1 code is written and tested offline on branch
-`feat/node1-ci` (ported from `feat/gitea-migration`, uncommitted); nothing is applied to any host.**
+**Status: started. On 2026-12-31 the CI machine was set up: node1 cleaned in place as `node1-ci`,
+the account `ci` with its rootless Docker daemon, the slice, the egress guard, the Caddy lock and a
+reboot proof; from inside containers Gitea and GitHub answer while the LAN, the overlay, Vault and
+RabbitMQ do not. Nothing of the Gitea steps is applied.** The full egress matrix, the
+Testcontainers pilot and the feasibility gate have not run.
 Since 2026-12-29 the CI machine is node1 (cleaned in place after the gateway move, not node3) and
 self-hosted GitHub runners for private repositories are added: [ci-node](runbooks/ci-node.md). Gitea is still 1.22.6
 with the old runner. Two independent reviews of the code (one per phase; read-only agents that
@@ -754,10 +757,10 @@ each live step. The plan uses Cyrillic letters for the sub-steps of 0.4.
 | 0.1 | Backup and upgrade of Gitea 1.22.6 to 28.4.0 at a pinned digest, hardening block, old runner removed; the guard stops a normal run on a node still on the old image | role `gitea`, [gitea-upgrade](runbooks/gitea-upgrade.md); rehearsal of 28.4.0 on a real dump still to do | „обнови Gitea“ |
 | 0.2 | The owner: first admin, TOTP, SSH keys, delete the old runner's row | [checklist](owner-checklist.md) items 4 and 14 | — |
 | 0.3 | Organisation, read-only bot `homelab-deployer`, non-admin `homelab-provisioner`; tokens by `scripts/gitea-new-token.sh` | role `gitea_repos` (stage `org`, inert by default), rehearsed on a throwaway 28.4.0 on node4; [gitea-repos](runbooks/gitea-repos.md) | after 0.1; the token script is the owner's own terminal |
-| 0.4 (а–в) | Rootless CI: `ci` account, egress guard by uid, Caddy lock, slice limits, the rootless daemon, **no runner** | roles `ci_docker` (stages `none`/`base`/`runner`; offline tests, never run against a real rootless daemon) and `ci_egress`; offline netns test 97 of 97 on node4's iptables, not run on node3's; [ci-egress-guard](runbooks/ci-egress-guard.md), [ci-docker](runbooks/ci-docker.md) | „приложи ci на node1“ |
-| 0.4г | One reboot of node1: proof that the guard starts before `user@<uid>` | the boot proof is written and asserted in code | „рестартирай node1“ |
+| 0.4 (а–в) | Rootless CI: `ci` account, egress guard by uid, Caddy lock, slice limits, the rootless daemon, **no runner** | roles `ci_docker` (stages `none`/`base`/`runner`; **applied on node1-ci 2026-12-31**) and `ci_egress`; offline netns test 97 of 97 on node4's iptables, not run on node3's; [ci-egress-guard](runbooks/ci-egress-guard.md), [ci-docker](runbooks/ci-docker.md) | „приложи ci на node1“ |
+| 0.4г | One reboot of node1: proof that the guard starts before `user@<uid>` | **done 2026-12-31**: rebooted, the assertion passed, a container started | „рестартирай node1“ |
 | 0.4д | Scratch runner and repository: the matrix of blocked destinations, Testcontainers pilot, limits, cleanup, `actions/checkout`, re-run | `scripts/ci-egress-matrix.sh` | within the 0.4 go-ahead; the runner starts only at stage `runner` |
-| GitHub | One self-hosted GitHub runner for the private repositories of the owner's organisation, in the same rootless daemon | role `ci_docker` (`github_*` tasks) and `playbooks/github-runner-register.yml`; offline tests only ([ci-node](runbooks/ci-node.md)) | the organisation, the transfer, one registration token |
+| GitHub | One self-hosted GitHub runner for the private repositories of the owner's organisation, in the same rootless daemon | role `ci_docker` (`github_*` tasks) and `playbooks/github-runner-register.yml`; prepared on node1-ci 2026-12-31; registration next ([ci-node](runbooks/ci-node.md)) | the organisation, the transfer, one registration token |
 | 0.4е | Actions enabled on a real repository, only after 0.4д | | „пусни Actions на <repo>“ |
 | 0.5 | Persistence and restore: a standing canary repository, the Gitea restore drill extended to real repositories | `scripts/gitea-restore.sh`, [gitea-restore](runbooks/gitea-restore.md), the extended drill and exports; the restore itself not exercised | — |
 | 1 | Migration of the five repositories (code only), identical refs, branch protection, dual push (GitHub first, Gitea second), a divergence guard, backup sized by measured repository size | **code written, tested offline** against stub servers and local git, never against GitHub or a real Gitea: `scripts/github-repo-inventory.sh`, role `gitea_repos` stage `migrate` with `playbooks/gitea-migrate.yml` (not in `site.yml`: it asks for a token), `scripts/dual-push-setup.sh`, role `repo_sync_check` (in `site.yml`, inert); runbooks [gitea-migration](runbooks/gitea-migration.md), [dual-push](runbooks/dual-push.md), [repo-sync-check](runbooks/repo-sync-check.md); Pulse's Gitea probe adapted to 28.x. Needs steps 0.1 and 0.3, **not** the rootless CI: the live order is the owner's decision (see Open) | the owner's token in a hidden prompt, per batch |
@@ -765,15 +768,15 @@ each live step. The plan uses Cyrillic letters for the sub-steps of 0.4.
 | 3 | What stays in GitHub: heavy workflows and pull requests; no GitHub Actions are switched off without the owner's explicit command per repository | not started | per repository |
 | 4 | Vault for CI secrets | **not built on purpose**: starts only when the M7 drill with the paper key has passed, a secret exists, and at least two repositories share it | — |
 
-**Monitoring built, not applied.** A drop-in loader for `homelab-check` (`/etc/homelab-check.d`),
+**Monitoring: live on node1-ci only (2026-12-31).** A drop-in loader for `homelab-check` (`/etc/homelab-check.d`),
 alerts for Gitea health, the runner, queue, failures, disk, pressure, OOM, foreign
 processes and a missing guard, and `pg:replay-lag` for the standby; the CI and Gitea
 drop-ins install only when staged. **The loader itself goes live on all four nodes with the next
 normal `site.yml` run** (the dry run shows two changes per node); only the drop-ins are staged.
 Alerts go to ntfy, not Pulse ([alerts](runbooks/alerts.md)).
 
-**Budget on node1** (planned): a CI slice with a 2.8 GB ceiling on a machine that runs nothing
-else; I/O limits on the single spindle ([overview](architecture/overview.md#planned-gitea-and-ci-m10)).
+**Budget on node1-ci:** a CI slice with a 2.8 GB ceiling on a machine that runs nothing
+else; I/O limits on the single spindle ([overview](architecture/overview.md#gitea-and-ci-m10)).
 
 **Review of the code (2026-12-10).** The first review found three defects on the live path and
 fixes were made: the documented rollback of the egress guard selected no task and exited green (now
@@ -878,7 +881,7 @@ The audit added more, with recommendations, in
 | ~~Who sees the Pulse dashboard~~ | decided 2026-12-06: public behind Caddy with TLS (its anonymous read endpoints are written for it), so after M6 | — |
 | Host for OpenGeoForge staging | a new SSD machine with about 16 GiB (recommended; the stack needs about 3.7 GiB of ceilings, no current node qualifies) | the OpenGeoForge staging runbook |
 | TheBulgariaWeLost in public | today private over WireGuard, in staging mode. Going public needs a public name, the project's own launch gates and the owner's word; node4's RAM budget would be revisited with it | nothing today |
-| ~~The public edge on a machine that stops~~ | answered 2026-12-29: the edge moved to the Dell; the Lenovo is parked. Before the move: node1 is the only public edge and its journal has ended without a shutdown ten times since 2026-11-05; on 2026-12-11 it stayed off for 85 minutes and every public and private name was down. Cheapest first: another socket, a new power supply, memtest86+ ([plan R2.6](audit-remediation-plan.md)). If it keeps stopping: a second machine ready to take the edge (its own certificate copy by the edge role; the router forward is the owner's step), or a replacement for node1. On 2026-12-25 it was off again, about 15:16 to 15:48 UTC, without a shutdown record; the Dell of the next row could replace it | every stop takes all names with it |
+| ~~The public edge on a machine that stops~~ | answered 2026-12-29: the edge moved to the Dell; the Lenovo left the edge (since 2026-12-31 it is the CI machine). Before the move: node1 is the only public edge and its journal has ended without a shutdown ten times since 2026-11-05; on 2026-12-11 it stayed off for 85 minutes and every public and private name was down. Cheapest first: another socket, a new power supply, memtest86+ ([plan R2.6](audit-remediation-plan.md)). If it keeps stopping: a second machine ready to take the edge (its own certificate copy by the edge role; the router forward is the owner's step), or a replacement for node1. On 2026-12-25 it was off again, about 15:16 to 15:48 UTC, without a shutdown record; the Dell of the next row could replace it | every stop takes all names with it |
 | ~~The role of the fifth machine, the Dell Latitude E6410~~ | decided 2026-12-25, confirmed 2026-12-29: the gateway in place of node1 (Caddy, Vault, RabbitMQ, SFTP, Sentinel, the backup job and node1's WireGuard identity), with no application or CI beside it. **Moved 2026-12-29** ([runbook](runbooks/gateway-move.md)) | — |
 | ~~Where the Gitea CI runner runs~~ | decided 2026-12-29: node1, once the gateway has moved to node5, cleaned in place without a reinstall (Ubuntu 22.04.5 stays); Gitea stays on node3. The M10 code, applied nowhere, targets node1 (`node1-ci`, [ci-node](runbooks/ci-node.md)) | the go-ahead for the cleanup: it removes the gateway move's rollback |
 | ~~GitHub runners~~ | decided 2026-12-29: self-hosted on node1, for private repositories only; 2026-12-30: one runner for a free organisation that the private repositories move to (a personal account allows only one runner per repository) | the organisation's name, the transfer and a registration token |

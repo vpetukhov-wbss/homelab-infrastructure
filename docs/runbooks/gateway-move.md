@@ -13,7 +13,7 @@ meets the new machine's host key once; SFTP keeps its old one. RabbitMQ starts e
 queues or definitions of its own at the last check).
 
 **Status:** run on 2026-12-29, from node1 (Lenovo) to node5 (Dell Latitude E6410): the Dell is the
-gateway, the Lenovo is parked. The move play took 4 minutes and the converge 17; the public names
+gateway, the Lenovo was parked (cleaned for CI on 2026-12-31). The move play took 4 minutes and the converge 17; the public names
 were down about 7 minutes (19:27 to 19:34 UTC). Every name and port answered as before, and the
 SFTP host keys and certificates are the same. The first backup from the Dell, through its systemd unit,
 and its copy on the stick were verified on 2026-12-30. Rolling back has not been tried.
@@ -90,6 +90,9 @@ Then set `ansible_host` in `inventory/local.yml`: `node1-lenovo` `.105`, `node5-
 - Vault is unsealed and `systemctl --failed` is empty on the new machine.
 
 ## Roll back
+
+**Since 2026-12-31 there is no way back to the Lenovo:** it was cleaned and is the CI machine
+([ci-node](ci-node.md)). What follows is how it was possible before that.
 
 The parked machine keeps its data: its containers, timers and services are stopped, `wg1` is masked
 (the converge unmasks it) and it sits on its park address. Data written on the new machine after the

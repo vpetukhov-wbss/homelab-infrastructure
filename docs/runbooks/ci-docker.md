@@ -5,7 +5,7 @@
 > Gitea stays on node3. The order of work, the machine's budget and the GitHub runners are in
 > [ci-node](ci-node.md). Facts measured on node3 (versions, sockets, the CPU) are node3's.
 
-**Status: planned, not applied.** Nothing in this document has run on node3. The role
+**Status: stage `base` applied on node1-ci on 2026-12-31** ([ci-node](ci-node.md)); this page was written for node3 and its `UNVERIFIED` marks have not been revisited. Stage `runner` (the Gitea runner) is not applied. The role
 (`ansible/roles/ci_docker`), the playbook (`ansible/playbooks/ci.yml`) and the tests exist and
 were checked offline. Every statement about live behaviour is marked `UNVERIFIED (gate: 0.4д)`
 (or the gate that decides it) until the step has run. The playbook is in `site.yml` and inert at

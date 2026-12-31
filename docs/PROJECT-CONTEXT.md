@@ -69,8 +69,10 @@ rating, so watch that count. It was installed by hand with stock Ubuntu: the ins
 for it ([`installer/README.md`](../installer/README.md)) did not boot from one USB stick, and the
 cause is not known.
 
-**The Lenovo is parked** at `192.168.0.105`, SSH 2222: containers stopped, timers disabled,
-`wg1` masked, its data as it was at the move. It is the way back and serves nothing.
+**The Lenovo is the CI machine since 2026-12-31**, `node1-ci` at `192.168.0.105`, SSH 2222,
+overlay `10.44.0.5` (Pentium G620: SSE4.2, no AVX; 3.7 GB; one 250 GB HDD; Ubuntu 22.04.5). It
+was cleaned in place, so it is no longer the way back from the move. It still stops on its own
+now and then (§2 above, the reason for the move), which now costs a CI job, not the edge.
 
 Four facts from that table drive almost every decision:
 
@@ -88,13 +90,12 @@ Four facts from that table drive almost every decision:
    machine with AVX**, which MongoDB 5.0+ requires; the Pentium G630, the i5 M520 and the Core 2
    Duo do not have it. See `installer/README.md`.
 
-**Planned CI machine: node1 (M10, nothing applied).** Once node5 carries the gateway, node1 is
-cleaned in place and runs only CI: a rootless daemon for the Gitea runner and for GitHub runners of
-private repositories, in one slice of at most **2.8 GB** (`MemoryHigh` 2600 MiB, no swap, 180% CPU,
-`io.max` 80/60 MiB/s), leaving about 0.9 GB for the system. Its Pentium G620 has SSE4.2 and no AVX,
-so MongoDB 5+ cannot run there. These are starting values, not measured. Runbook:
-[ci-node](runbooks/ci-node.md); details:
-[architecture overview](architecture/overview.md#planned-gitea-and-ci-m10).
+**CI machine: node1-ci (M10, base applied 2026-12-31).** It runs only CI: a rootless daemon of
+the account `ci` in one slice of at most **2.8 GB** (`MemoryHigh` 2600 MiB, no swap, 180% CPU,
+`io.max` 80/60 MiB/s), leaving about 0.9 GB for the system, behind an egress guard by uid and a
+Caddy lock. The limits are starting values, not measured. **No Gitea runner** (Gitea is not
+upgraded). MongoDB 5+ cannot run there (no AVX). Runbook: [ci-node](runbooks/ci-node.md);
+details: [architecture overview](architecture/overview.md#gitea-and-ci-m10).
 
 **All three servers have static addresses from one role**, `lan_address`, since
 2026-12-04. It writes `/etc/netplan/90-homelab-lan.yaml`, which sorts after
@@ -128,7 +129,7 @@ addresses (narrowed from .10–.254 on 2026-12-04).
 |---|---|---|
 | **node1** | Caddy (public 80/443), Vault, SFTP primary, Redis Sentinel, RabbitMQ, backup job | The security boundary. Its disk is the least busy, which is why the broker and backups live here. |
 | **node2** | PostgreSQL **primary**, Redis, Sentinel | Newest CPU of the three. (It does *not* have a second data disk — see §2.) |
-| **node3** | PostgreSQL standby, Redis, Sentinel, nginx app host, SQLite, Gitea + Actions runner (planned, not applied: Gitea 28.4.0; the rootless runner goes to node1, M10), SFTP mirror | Twice the disk of the others (466 G) — repositories, application data and the mirror all need space. Read-mostly database load leaves headroom. |
+| **node3** | PostgreSQL standby, Redis, Sentinel, nginx app host, SQLite, Gitea + Actions runner (planned, not applied: Gitea 28.4.0 and its runner, which goes to node1-ci, M10), SFTP mirror | Twice the disk of the others (466 G) — repositories, application data and the mirror all need space. Read-mostly database load leaves headroom. |
 | **laptop → node4** | Ansible controller, LocalStack (since 2026-12-06), HomeLab Pulse receiver and dashboard (since 2026-12-07), the company's site (since 2026-12-07: its own deployment kit, a Caddy, three ASP.NET sites and PostgreSQL 18, on the overlay only behind node1's Caddy; about 330 MB of RAM, measured as the development server), MongoDB 8 (since 2026-12-07: single-node replica set, no HA, ~140 MB idle), TheBulgariaWeLost (since 2026-12-07: the owner's community archive, private, ~1.5 GB idle; [runbook](runbooks/bulgaria-archive.md)), a test copy of The Cunning Bears (since 2026-12-13: five containers, public behind node1's Caddy, ~320 MB idle; [runbook](runbooks/cunning-bears-test.md)) Seq (since 2026-12-15: the log server, on the overlay only, ~60 to 85 MiB idle and capped at 768 MiB; [runbook](runbooks/seq.md)) and Content Studio (since 2026-12-22: the owner's video studio and its PostgreSQL 17, on the overlay only behind node1's Caddy, ~120 MiB idle and ~770 MiB while it renders, capped at 2 GiB and 512 MiB; [runbook](runbooks/studio.md)) and Route Racoon staging (since 2026-12-23: a private API-gateway platform with its own PostgreSQL and Redis, loopback only behind an SSH tunnel, ~300 MiB a minute after the start and capped at about 2.7 GiB together, built under a 2 GiB ceiling because node4 had 2.3 GiB available; [runbook](runbooks/route-racoon.md)). Planned: Vaultwarden | Only AVX CPU, only SSD, most RAM (7.3 GB). CI stays on node3 so the password manager and MongoDB never share a host with CI. The company's site stayed where it already ran as a development server. |
 
 ### Placement decisions worth understanding
@@ -599,7 +600,7 @@ booted without a watchdog. The role now asks which driver owns `watchdog0`.
 
 ### Rootless CI: the egress filter is by uid in `raw OUTPUT`, not in `DOCKER-USER`
 
-*Planned, not applied; the capture is UNVERIFIED until plan gate 0.4д.* A rootless Docker
+*Applied on node1-ci on 2026-12-31 (it was written for node3); the capture was proven the same day from inside containers: the DROP counters grow.* A rootless Docker
 daemon runs its containers' networking in user space (slirp4netns), so a job's packets leave
 node3 as ordinary connections of the unprivileged account `ci`. They never cross `docker0`
 or the `DOCKER-USER` chain, so a rule there filters nothing, and ufw does not see them
@@ -678,7 +679,7 @@ runner-offline check has its own switch.
 
 ### Root Ansible must not write inside a tree that a CI job can write
 
-Planned, not applied. A job holds the rootless daemon's socket and can bind-mount any path
+Applied on node1-ci (`ci_docker`). A job holds the rootless daemon's socket and can bind-mount any path
 the account `ci` owns, so it can plant a symlink there; a root-run task that creates,
 chowns or chmods under the account's home would follow it and hand job code a root-owned
 file. The `ci_docker` role therefore writes nothing inside the account's tree as root: the
@@ -730,11 +731,11 @@ is case-insensitive.
 `sh -c` wrapper, so `ps` and `/proc/<pid>/cmdline` show it for as long as the task runs, also
 under `no_log` (shown on this controller with ansible-core 2.22; the SSH connection builds the
 same command). On a node without `hidepid` every local uid can read it. Today that is harmless
-because no untrusted uid exists; the planned CI account on node3 is one. The roles that pass
-Redis or Mongo passwords this way (`redis_topology`, `redis_sentinel`, `mongodb`,
-`restore_drill_schedule`) are therefore not covered by "no secret in argv" until node3 mounts
-`/proc` with `hidepid=2` (planned in `ci_docker`, not applied); new code passes secrets on
-stdin, through a file descriptor or a 0600 file removed in a trap.
+because the nodes where these roles run have no untrusted uid; the CI account is on node1-ci,
+where `ci_docker` mounts `/proc` with `hidepid`. The roles that pass Redis or Mongo passwords this
+way (`redis_topology`, `redis_sentinel`, `mongodb`, `restore_drill_schedule`) are still not covered
+by "no secret in argv": new code passes secrets on stdin, through a file descriptor or a 0600 file
+removed in a trap.
 
 ### A host that stops at a guard leaves its partner's plays running
 
@@ -745,7 +746,30 @@ the nightly backup red. A change that couples two hosts tolerates the old format
 until the owner applies both together (the new parts are required only once the new exporter
 has published its marker file).
 
+### `hidepid` on `/proc` stops rootless Docker from starting any container
+
+On node1-ci (2026-12-31) `docker info` looked right, every check of the role passed, and no
+container could start: `unable to start unit "docker-….scope": Interactive authentication
+required`. With `hidepid` the account cannot read `/proc/1/cgroup`, so `busctl --user status`
+prints no `OwnerUID`; runc then takes itself for the real root and asks the **system** systemd.
+The fix keeps `hidepid`: a root-owned `busctl` first in the daemon's `PATH` adds the line, and
+every run of `ci_docker` now starts a throwaway container.
+
+### WireGuard's encrypted packets carry the uid of the socket that sent the inner one
+
+The CI egress guard matches by uid in `raw OUTPUT` and allowed the job's traffic to Caddy over
+`wg1`, yet the connection died. The outer UDP packet to the edge's LAN address keeps the same
+owner, so the rule for private ranges dropped it. An allow rule for the edge's WireGuard
+endpoint fixed it.
+
+### systemd reads `M` in an I/O bandwidth limit as 1000000
+
+`IOReadBandwidthMax=… 80M` gave 80 MB/s, not the 80 MiB/s the check expected. Write bytes.
+
 ### Smaller ones
+
+- **An old `docker.list` with another `signed-by` path stops apt** ("Conflicting values set for
+  option Signed-By"). A machine from before this repository had one; role `docker` removes it.
 
 - **The drop-in loader must not read output through a pipe.** A drop-in that starts a
   background `sleep` keeps the pipe open and a `$(...)` or `|` collecting its output hangs
@@ -1287,9 +1311,9 @@ a link.
 - RabbitMQ 3.13.7. nginx app host + SQLite on node3.
 - Gitea 1.22.6 + act_runner 0.6.1: runner declared to Gitea, stable (0 restarts), jobs
   without the Docker socket and resource-capped. No job has been run as a test yet.
-  **Planned, not applied (M10):** Gitea 28.4.0 at a pinned digest, and a runner in a
-  rootless Docker daemon of the account `ci` instead of act_runner and the root socket; the
-  code is written and tested offline on branch `feat/node1-ci`, where the runners go to node1
+  **Planned, not applied (M10):** Gitea 28.4.0 at a pinned digest, and its runner in the
+  rootless Docker daemon of the account `ci` on node1-ci (that daemon is live since
+  2026-12-31) instead of act_runner and the root socket
   ([roadmap M10](roadmap.md#m10--repositories-to-gitea-light-ci-in-gitea-heavy-ci-stays-in-github)).
   Until the owner's go-ahead, the live state is the line above.
 - SFTP mirror node1 → node3 through the rrsync-confined `homelab-sync` account; shell

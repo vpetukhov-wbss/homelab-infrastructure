@@ -1,7 +1,8 @@
 # Runbook: node1-ci, the machine for the CI runners
 
-**Status: planned, not applied (2026-12-29).** The code and its offline tests exist; nothing here has
-run on the machine.
+**Status: steps 1 to 6 run on 2026-12-31** (the machine is `node1-ci`, the rootless daemon is up,
+a container starts, the guard held from inside containers and after a reboot). Step 1's old data was
+kept. The Gitea runner (step 8) is not applied.
 
 The owner's decisions of 2026-12-29: once node5 carries the gateway, node1 (the Lenovo, Pentium
 G620, 3.7 GB, one HDD) is **cleaned in place**, without a reinstall (Ubuntu 22.04.5 stays), and
@@ -34,6 +35,13 @@ separate and can run a job at the same time. The idle footprint is not measured.
 
 The machine holds nothing that needs a backup: caches, images, work directories and runner
 registrations, which a new token re-creates.
+
+## `hidepid` and runc
+
+`ci_docker` mounts `/proc` with `hidepid`, which hides from `busctl` the owner of the user bus; runc
+then asks the system's systemd and no container starts (`Interactive authentication required`).
+`/usr/local/libexec/ci-docker/busctl`, first in the daemon's `PATH`, adds the missing line. Every
+run of `ci.yml` starts a throwaway container, so a broken daemon fails the run.
 
 ## What a self-hosted job does not get
 
@@ -74,7 +82,7 @@ Run from `ansible/` on node4. Every live step waits for the owner's go-ahead.
 |---|---|---|
 | 1 | On node1, look at what the gateway move did **not** take: `sudo du -sh /srv/node1-data/* ~/sftp` (on 2026-12-29: old Gitea, WireGuard, SFTP, Portainer and Jenkins data from before this repository, about 318 MB, and `~/sftp`) and `sudo docker system df -v` (volumes of no gateway stack). There is no other copy: **decide now** whether it goes | none |
 | 2 | `ansible-playbook playbooks/ci-node-clean.yml -e ci_node_clean_confirmed=true` (add `-e ci_node_clean_old_data=true` to remove step 1's data too) | **One way:** deletes what the move left for a rollback: Vault, certificates, SFTP, RabbitMQ, backups, wg1's key |
-| 3 | `base.yml`, `lan.yml`, each with `--limit node1-ci`; then `overlay.yml` (the whole mesh, never limited); then `security.yml` and `fail2ban.yml` with `--limit node1-ci`, `netconsole.yml --limit node1-ci,node3-data`, `alerts.yml --limit node1-ci` | a new key on the overlay as 10.44.0.5 |
+| 3 | `base.yml`, `lan.yml`, each with `--limit node1-ci`; then `overlay.yml` (the whole mesh, never limited); then `security.yml` and `fail2ban.yml` with `--limit node1-ci`, `netconsole.yml` (without `--limit`: the role needs every sender), `alerts.yml --limit node1-ci` | a new key on the overlay as 10.44.0.5 |
 | 4 | `edge.yml --limit node1-gateway` (the Caddy lock, [guard runbook](ci-egress-guard.md)) | Caddy restarts: every name behind it is down for seconds |
 | 5 | On node1: `sudo bash scripts/test-ci-egress-rules.sh`; set `ci_docker_stage: base` for the group `ci` in the inventory; `ansible-playbook playbooks/ci.yml` | the rootless daemon; no runner |
 | 6 | `sudo reboot` on node1 (the guard must be up before the account after a boot) | node1 only; nothing runs on it |
