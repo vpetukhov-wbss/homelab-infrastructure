@@ -50,6 +50,14 @@
   changed_when: false
   check_mode: false
 
+# On Ubuntu 22.04 /etc/xdg/systemd/user is a link to /etc/systemd/user, and the user manager (systemd
+# 249) reports the unit through the link.
+- name: Resolve the two names of the user units' directory
+  ansible.builtin.command: readlink -f {{ ci_docker_user_unit_dir }} /etc/xdg/systemd/user
+  register: ci_docker_unit_dirs
+  changed_when: false
+  check_mode: false
+
 - name: Read the root daemon's containers again
   ansible.builtin.command: docker ps -aq --no-trunc
   register: ci_docker_root_after
@@ -87,7 +95,13 @@
       - ci_docker_cmd_text is search('slirp4netns [^\n]*--enable-sandbox') or ci_docker_slirp_sandbox != 'true'
       - ci_docker_cmd_text is search('slirp4netns [^\n]*--enable-seccomp') or ci_docker_slirp_seccomp != 'true'
       - ci_docker_cmd_dockerd is search('--config-file=' ~ ci_docker_conf_dir ~ '/daemon.json')
-      - ci_docker_unit_show.stdout_lines | sort == ['DropInPaths=', 'FragmentPath=' ~ ci_docker_user_unit_dir ~ '/' ~ ci_docker_daemon_unit] | sort
+      - ci_docker_unit_show.stdout_lines | length == 2
+      - "'DropInPaths=' in ci_docker_unit_show.stdout_lines"
+      - >-
+        (ci_docker_unit_show.stdout_lines | reject('equalto', 'DropInPaths=') | first) in
+        ([ci_docker_user_unit_dir]
+         + (['/etc/xdg/systemd/user'] if ci_docker_unit_dirs.stdout_lines | unique | length == 1 else []))
+        | map('regex_replace', '^(.*)$', 'FragmentPath=\\1/' ~ ci_docker_daemon_unit) | list
       # Nothing of the account listens in the host namespace (port driver none).
       - ci_docker_listeners.stdout | trim | length == 0 or ci_docker_port_driver != 'none'
       # The stage touched nothing in the root daemon.

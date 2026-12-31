@@ -12,6 +12,7 @@
   loop:
     - {path: "{{ ci_docker_checkd_dir }}", mode: "0700"}
     - {path: "{{ ci_docker_state_dir }}", mode: "0755"}
+    - {path: "{{ ci_docker_disk_script | dirname }}", mode: "0755"}   # not there on 22.04
 
 - name: Install the data-root measurement script
   ansible.builtin.copy:

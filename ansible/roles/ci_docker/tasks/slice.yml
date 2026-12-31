@@ -133,7 +133,11 @@
       - >-
         (ci_docker_io_path ~ ' ' ~ ci_docker_io_write_bps) in ci_docker_loaded.IOWriteBandwidthMax
         or (ci_docker_io_disk ~ ' ' ~ ci_docker_io_write_bps) in ci_docker_loaded.IOWriteBandwidthMax
-      - ci_docker_loaded.CPUQuotaPerSecUSec == (ci_docker_slice_cpu_quota_pct | int / 100) | string | regex_replace('\\.0$', '') ~ 's'
+      # systemd 249 prints 1.800000s where newer ones print 1.8s: compare the number.
+      - >-
+        (ci_docker_loaded.CPUQuotaPerSecUSec | regex_replace('m?s$', '') | float)
+        == (ci_docker_slice_cpu_quota_pct | int / 100)
+        * (1000 if ci_docker_loaded.CPUQuotaPerSecUSec is search('ms$') else 1)
       - ci_docker_loaded_delegate.DelegateControllers.split() | sort == ['cpu', 'cpuset', 'io', 'memory', 'pids']
     fail_msg: >-
       systemd loaded something other than the drop-ins: MemoryHigh={{ ci_docker_loaded.MemoryHigh }}

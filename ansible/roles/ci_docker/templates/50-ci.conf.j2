@@ -13,5 +13,6 @@ CPUQuota={{ ci_docker_slice_cpu_quota_pct }}%
 # by measuring (docs/runbooks/ci-docker.md). The path is a /dev/disk/by-id name when the disk has
 # one (a kernel name can move to a USB stick at a boot); the ci:limits drop-in checks io.max.
 IOAccounting=yes
-IOReadBandwidthMax={{ ci_docker_io_path }} {{ ci_docker_io_read_mib }}M
-IOWriteBandwidthMax={{ ci_docker_io_path }} {{ ci_docker_io_write_mib }}M
+# In bytes: systemd reads an "M" here as 1000000, and the checks expect MiB.
+IOReadBandwidthMax={{ ci_docker_io_path }} {{ ci_docker_io_read_mib | int * 1048576 }}
+IOWriteBandwidthMax={{ ci_docker_io_path }} {{ ci_docker_io_write_mib | int * 1048576 }}
