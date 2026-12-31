@@ -29,7 +29,8 @@ for t in hp:
     t.pop("when", None)
     t.pop("check_mode", None)
 common = {"hosts": "localhost", "gather_facts": False, "connection": "local"}
-vars_ = {"ci_docker_user": "ci", "ci_docker_as_ci": ["env"]}
+vars_ = {"ci_docker_user": "ci", "ci_docker_as_ci": ["env"],
+         "ci_docker_subid_start": 165536, "ci_docker_subid_count": 65536}
 yaml.safe_dump([dict(common, vars=vars_, tasks=hp)], open(work + "/hidepid.yml", "w"))
 og = yaml.safe_load(open(here + "/tasks/os_gate.yml"))
 assertion = [t for t in og if t["name"].startswith("Assert a distribution")][0]
@@ -58,6 +59,12 @@ echo "rw,relatime,hidepid=1" > "$work/mount"
 want "hidepid=1 (names visible) is not enough" 1 "$work/hidepid.yml"
 echo "rw,relatime,hidepid=2" > "$work/mount"; printf '1234 ci\n 1 root\n' > "$work/ps"
 want "the mount says hidepid but the account sees root: stops" 1 "$work/hidepid.yml"
+printf '1234 ci\n 2 165536\n 3 231071\n' > "$work/ps"
+want "processes of the account's own subordinate uids are its own" 0 "$work/hidepid.yml"
+printf '1234 ci\n 2 165535\n' > "$work/ps"
+want "a uid below the subordinate range stops" 1 "$work/hidepid.yml"
+printf '1234 ci\n 2 231072\n' > "$work/ps"
+want "a uid above the subordinate range stops" 1 "$work/hidepid.yml"
 : > "$work/ps"
 want "an empty process list is a failed probe, not a pass" 1 "$work/hidepid.yml"
 for c in u2204 u2404_open u2604_absent; do want "OS gate passes: $c" 0 "$work/os-$c.yml"; done

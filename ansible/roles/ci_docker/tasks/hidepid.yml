@@ -51,7 +51,9 @@
   changed_when: false   # read-only probe
   check_mode: false
 
-# From the account's point of view, not from the file: it must see no process of another uid.
+# From the account's point of view, not from the file: it must see no process of another uid. The
+# processes of its own containers that do not run as root (the GitHub runner does not) carry a uid of
+# its subordinate range, which `ps` prints as a number: those are its own.
 - name: List the processes the account can see
   ansible.builtin.command:
     argv: "{{ ci_docker_as_ci + ['ps', '-eo', 'pid=,user:32='] }}"
@@ -65,11 +67,16 @@
   vars:
     ci_docker_proc_rows: "{{ ci_docker_proc_visible.stdout_lines | map('trim') | reject('equalto', '') | list }}"
     ci_docker_proc_users: "{{ ci_docker_proc_rows | map('split') | map('last') | unique | list }}"
+    ci_docker_proc_own: >-
+      {{ [ci_docker_user] + (ci_docker_proc_users | select('match', '^[0-9]+$') | map('int')
+         | select('ge', ci_docker_subid_start | int)
+         | select('lt', (ci_docker_subid_start | int) + (ci_docker_subid_count | int))
+         | map('string') | list) }}
   ansible.builtin.assert:
     that:
       - ci_docker_proc_mount_after.stdout is search('hidepid=(2|invisible)')
       - ci_docker_proc_rows | length > 0
-      - ci_docker_proc_users | difference([ci_docker_user]) | length == 0
+      - ci_docker_proc_users | difference(ci_docker_proc_own) | length == 0
     fail_msg: >-
       /proc is mounted '{{ ci_docker_proc_mount_after.stdout | trim }}' and {{ ci_docker_user }} sees processes of:
       {{ ci_docker_proc_users }}. Refusing to start the rootless daemon while job code could read
