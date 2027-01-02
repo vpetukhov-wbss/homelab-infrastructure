@@ -12,7 +12,7 @@
 # It refuses, and changes nothing, unless all of these hold:
 #   - exactly one Kingston DataTraveler 3.0 stick is attached (a Windows installer or any
 #     other stick is never touched);
-#   - it is a USB disk of 50 to 70 GB with nothing mounted;
+#   - it is a USB disk of 25 to 70 GB (the sticks are 32 or 64 GB) with nothing mounted;
 #   - no filesystem labelled HLBACKUP exists yet (a second run is a no-op error).
 # Afterwards it checks that the label resolves to the new partition and to nothing else.
 set -Eeuo pipefail
@@ -38,7 +38,7 @@ if blkid -L HLBACKUP >/dev/null 2>&1; then
   echo "ERROR: a filesystem labelled HLBACKUP already exists"; exit 1
 fi
 size=$(lsblk -dbno SIZE "$dev")
-if [ "$size" -le 50000000000 ] || [ "$size" -ge 70000000000 ]; then
+if [ "$size" -le 25000000000 ] || [ "$size" -ge 70000000000 ]; then
   echo "ERROR: unexpected size $size bytes"; exit 1
 fi
 
