@@ -145,6 +145,18 @@
         mode: "0644"
         force: false
 
+    # A machine that was retired or got a new overlay address leaves its key behind. The list
+    # comes from the inventory, not from this run, so --limit does not remove anyone's key.
+    - name: Remove the keys of addresses that no fetching machine has
+      vars:
+        usb_backup_fetch_addresses: >-
+          {{ groups['homelab'] | difference(groups['data_replica'])
+             | map('extract', hostvars, 'wg_overlay_ip') | map('regex_escape') | join('|') }}
+      ansible.builtin.lineinfile:
+        path: "{{ usb_backup_feed_root }}/.ssh/authorized_keys"
+        regexp: '^(?!#|restrict,from="(?:{{ usb_backup_fetch_addresses }})",)'
+        state: absent
+
 # --- node1, node2, node4: a key of their own, read-only, from their own overlay address ------
 - name: Set up the fetch from node3
   when: not (usb_backup_feed | bool)
@@ -175,11 +187,24 @@
         mode: "0600"
       become: true
 
+    # One line per overlay address. A regenerated key, a reinstall or another machine that took
+    # the address over replaces the line: every other key for this address goes. (The public key
+    # carries no comment, so a line cannot be found by the machine's name.) throttle: the
+    # machines edit the same file on node3, one at a time.
+    - name: Remove earlier keys for this node's address on node3
+      ansible.builtin.lineinfile:
+        path: "{{ usb_backup_feed_root }}/.ssh/authorized_keys"
+        regexp: >-
+          ^restrict,from="{{ wg_overlay_ip | regex_escape }}",(?!.* {{ usb_backup_key.public_key | regex_escape }}$)
+        state: absent
+      delegate_to: "{{ usb_backup_feed_host }}"
+      become: true
+      throttle: 1
+
     # rrsync -ro: the key can read the feed and nothing else; from=: only from this node.
     - name: Authorise the key on node3, read-only and from this node's overlay address
       ansible.builtin.lineinfile:
         path: "{{ usb_backup_feed_root }}/.ssh/authorized_keys"
-        regexp: " usb-backup {{ inventory_hostname }}$"
         line: >-
           restrict,from="{{ wg_overlay_ip }}",command="/usr/bin/rrsync -ro {{ usb_backup_feed_dir }}"
           {{ usb_backup_key.public_key }}
@@ -188,6 +213,28 @@
         mode: "0644"
       delegate_to: "{{ usb_backup_feed_host }}"
       become: true
+      throttle: 1
+
+    - name: Read node3's authorised keys
+      ansible.builtin.slurp:
+        src: "{{ usb_backup_feed_root }}/.ssh/authorized_keys"
+      delegate_to: "{{ usb_backup_feed_host }}"
+      become: true
+      register: usb_backup_authorized
+      when: not ansible_check_mode
+
+    - name: Assert that this node's key is the only one for its address
+      vars:
+        usb_backup_own_lines: >-
+          {{ (usb_backup_authorized.content | b64decode).splitlines()
+             | select('search', 'from="' ~ (wg_overlay_ip | regex_escape) ~ '"') | list }}
+      ansible.builtin.assert:
+        that:
+          - usb_backup_own_lines | length == 1
+          - usb_backup_own_lines[0].endswith(usb_backup_key.public_key)
+        fail_msg: "{{ usb_backup_own_lines }}"
+        quiet: true
+      when: not ansible_check_mode
 
 # --- the job ----------------------------------------------------------------------------
 - name: Install the checksum helper
