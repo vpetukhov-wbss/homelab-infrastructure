@@ -109,6 +109,8 @@ Pull, never push: no machine can write to another's copies. node2, node4 and nod
 limited to their overlay address and forced to `rrsync -ro` on the feed. The feed is a copy of
 the newest 21 archives and their `SHA256SUMS`; the store itself stays root-only and out of that
 account's reach. node3 pins its host key in `/etc/homelab/usb-backup.known_hosts` on the pullers.
+The role keeps one key per overlay address in node3's list: a new key replaces the old line, and a
+line for an address that no fetching machine in the inventory has is removed.
 
 `/etc/homelab/usb-backup.sh` does, in this order, and stops at the first failure:
 
