@@ -846,6 +846,12 @@ node3's host key is pinned on them. node3's store is not reachable with those ke
 refuses to write unless the filesystem labelled `HLBACKUP` is mounted, and an empty mount point is
 immutable, so a missing stick cannot fill the system disk.
 
+**A stick in the CI machine** (since 2027-01-02, the owner's decision). `node1-ci` holds a stick
+and one more such key (from 10.44.0.5). The key, the job and the mount are root-only, and the
+account the CI jobs run under cannot read them. Accepted risk: a job that becomes root on node1-ci
+gets every archive on the stick and in node3's feed, as ciphertext; no passphrase is on that
+machine.
+
 **The recovery bundle on sticks** (since 2026-12-25). node4's stick also holds the controller's
 [recovery bundle](secrets-management.md) in `/srv/usb-backup/recovery/` (root only), and so does
 the installer stick. It holds every key of the platform and is encrypted with the homelab

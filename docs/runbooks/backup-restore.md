@@ -84,10 +84,14 @@ node4's stick has one more folder, `/srv/usb-backup/recovery/`, with a copy of t
 [recovery bundle](controller-recovery.md). It was put there by hand; the job never touches it.
 
 Since 2026-12-31 the sticks are in node2, node3, node4 and the gateway (the Dell), which has the
-one the old node1 had; both changed sticks passed the role's checks that day. `node1-ci`, the old
-node1, has none, and `playbooks/usb-backup.yml` skips the CI machine.
+one the old node1 had; both changed sticks passed the role's checks that day. Since 2027-01-02
+`node1-ci`, the old node1, has a fifth one (28.8 GB, Kingston) and fetches from node3 like node2
+and node4; the owner asked for it although the machine runs CI jobs
+([posture](../security/posture.md)). On it the role passed, a second run changed nothing, both
+checksum lists verified and the account `ci` could not read the stick. A reboot with it in and its
+alerts have not been tried.
 
-Each of those four has one 57.7 GB Kingston stick, ext4, label `HLBACKUP`, mounted at `/srv/usb-backup`
+Each of the first four has one 57.7 GB Kingston stick, ext4, label `HLBACKUP`, mounted at `/srv/usb-backup`
 by label (`nofail`, so a missing stick never stops a boot; the boot waits up to 30 s for a slow
 one). The owner is told in the
 [owner-checklist](../owner-checklist.md) not to pull one without saying so. The stick holds archives that are already encrypted. The
@@ -98,9 +102,9 @@ protect against fire, theft or a surge through the house. The off-site copy stay
 |---|---|---|
 | node1 | its own `~/backups/` | 01:00 |
 | node3 | its own store `/srv/homelab-backups/` (and refreshes the feed first) | 01:00 |
-| node2, node4 | node3's feed `/srv/homelab-usb/feed/`, over the overlay | 01:30 |
+| node2, node4, node1-ci | node3's feed `/srv/homelab-usb/feed/`, over the overlay | 01:30 |
 
-Pull, never push: no machine can write to another's copies. node2 and node4 log in to node3 as
+Pull, never push: no machine can write to another's copies. node2, node4 and node1-ci log in to node3 as
 `homelab-usb`, an account outside the docker and sudo groups, with a key of their own that is
 limited to their overlay address and forced to `rrsync -ro` on the feed. The feed is a copy of
 the newest 21 archives and their `SHA256SUMS`; the store itself stays root-only and out of that
